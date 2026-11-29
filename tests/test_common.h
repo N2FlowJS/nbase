@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 
 extern int g_tests_run;
 extern int g_tests_failed;
@@ -67,13 +68,21 @@ extern int g_tests_failed;
 #define RUN_TEST(fn)                                                                       \
   do {                                                                                     \
     int _before = g_tests_failed;                                                          \
+    struct timespec _ts_start, _ts_end;                                                    \
+    clock_gettime(CLOCK_MONOTONIC, &_ts_start);                                            \
     g_tests_run++;                                                                         \
+    printf("  [RUN] %s\n", #fn);                                                           \
+    fflush(stdout);                                                                        \
     fn();                                                                                  \
+    clock_gettime(CLOCK_MONOTONIC, &_ts_end);                                              \
+    double _elapsed = (double)(_ts_end.tv_sec - _ts_start.tv_sec) +                        \
+                      (double)(_ts_end.tv_nsec - _ts_start.tv_nsec) / 1e9;                 \
     if (g_tests_failed == _before) {                                                       \
-      printf("  [PASS] %s\n", #fn);                                                        \
+      printf("  [PASS] %s (%.3fs)\n", #fn, _elapsed);                                      \
     } else {                                                                               \
-      printf("  [FAIL] %s\n", #fn);                                                        \
+      printf("  [FAIL] %s (%.3fs)\n", #fn, _elapsed);                                      \
     }                                                                                      \
+    fflush(stdout);                                                                        \
   } while (0)
 
 void test_fill_vectors(float *out, uint32_t count, uint32_t dim, uint64_t seed);

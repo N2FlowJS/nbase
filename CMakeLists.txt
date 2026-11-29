@@ -27,7 +27,9 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 if(NBASE_ENABLE_SANITIZERS)
-  list(APPEND NBASE_COMPILE_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer)
+  # Sanitized Debug builds are otherwise -O0, which makes the heavier index
+  # tests far too slow for CI; -O1 keeps sanitizer coverage with usable speed.
+  list(APPEND NBASE_COMPILE_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer -O1)
   list(APPEND NBASE_LINK_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer)
 elseif(NBASE_ENABLE_TSAN)
   list(APPEND NBASE_COMPILE_OPTIONS -fsanitize=thread -fno-omit-frame-pointer)
