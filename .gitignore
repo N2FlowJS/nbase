@@ -14,6 +14,7 @@ bench_nbase
 # Local database state
 /database
 /data
+/backups
 *.nbv
 *.nbi
 *.nbm
@@ -40,3 +41,5 @@ logs
 .DS_Store
 .idea
 .vscode
+__pycache__/
+*.py[cod]

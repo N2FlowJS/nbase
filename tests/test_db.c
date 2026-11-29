@@ -1,5 +1,6 @@
 #include "test_common.h"
 
+#include <dirent.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -141,7 +142,7 @@ static void test_db_persistence_mmap_and_errors(void) {
   ASSERT_EQ_U64(res[0].id, 10ULL);
   nbase_close(db);
 
-  /* Corrupt hnsw.nbi -> open fails with NBASE_ERR_CORRUPT. */
+  /* Corrupt hnsw.nbi -> open rebuilds the index from the vector store. */
   char idx_path[256];
   snprintf(idx_path, sizeof(idx_path), "%s/hnsw.nbi", dir);
   FILE *fp = fopen(idx_path, "r+b");
@@ -153,7 +154,28 @@ static void test_db_persistence_mmap_and_errors(void) {
   ASSERT_TRUE(fputc(ch ^ 0xFF, fp) != EOF);
   fclose(fp);
 
-  ASSERT_STATUS(nbase_open(dir, &db), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_open(dir, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_stats(db, &st), NBASE_OK);
+  ASSERT_TRUE(st.hnsw_enabled);
+  ASSERT_EQ_U64(st.hnsw_active_nodes, 1ULL);
+  ASSERT_STATUS(nbase_search(db, v4, 4U, 1U, NULL, res, &out_n), NBASE_OK);
+  ASSERT_EQ_U64(out_n, 1ULL);
+  ASSERT_EQ_U64(res[0].id, 10ULL);
+  nbase_close(db);
+
+  /* The corrupt index is preserved instead of being silently discarded. */
+  DIR *dh = opendir(dir);
+  ASSERT_TRUE(dh != NULL);
+  bool backup_found = false;
+  struct dirent *ent = NULL;
+  while ((ent = readdir(dh)) != NULL) {
+    if (strncmp(ent->d_name, "hnsw.nbi.corrupt.", 17U) == 0) {
+      backup_found = true;
+      break;
+    }
+  }
+  closedir(dh);
+  ASSERT_TRUE(backup_found);
 
   test_rm_rf(dir);
 }
@@ -364,7 +386,7 @@ static void test_db_query_lru_cache_and_invalidation(void) {
 }
 
 static void test_db_upsert_batch_and_get_batch(void) {
-  ASSERT_TRUE(strcmp(nbase_version(), "1.22.0") == 0);
+  ASSERT_TRUE(strcmp(nbase_version(), "1.23.0") == 0);
 
   const uint32_t dim = 3U;
   char dir[256];
@@ -732,25 +754,60 @@ static void test_binary_formats_fuzz_corruption_and_truncation(void) {
     long fsz = 0L;
     ASSERT_TRUE(fuzz_file_len(opath, &fsz));
 
-    ASSERT_TRUE(fuzz_copy_file(opath, tpath, 32L));
+    /* A corrupt HNSW index is rebuilt from the vector store; other corrupt
+       files must still prevent startup. */
+    bool hnsw_target = (target == 1U);
     nbase_db_t *bad_db = NULL;
-    ASSERT_TRUE(nbase_open(fuzz_dir, &bad_db) != NBASE_OK);
-    ASSERT_TRUE(bad_db == NULL);
 
+    ASSERT_TRUE(fuzz_copy_file(opath, tpath, 32L));
+    nbase_status_t open_st = nbase_open(fuzz_dir, &bad_db);
+    if (hnsw_target) {
+      ASSERT_STATUS(open_st, NBASE_OK);
+      ASSERT_TRUE(bad_db != NULL);
+      nbase_close(bad_db);
+    } else {
+      ASSERT_TRUE(open_st != NBASE_OK);
+      ASSERT_TRUE(bad_db == NULL);
+    }
+
+    bad_db = NULL;
     ASSERT_TRUE(fuzz_copy_file(opath, tpath, fsz > 1L ? fsz - 1L : 0L));
-    ASSERT_TRUE(nbase_open(fuzz_dir, &bad_db) != NBASE_OK);
-    ASSERT_TRUE(bad_db == NULL);
+    open_st = nbase_open(fuzz_dir, &bad_db);
+    if (hnsw_target) {
+      ASSERT_STATUS(open_st, NBASE_OK);
+      ASSERT_TRUE(bad_db != NULL);
+      nbase_close(bad_db);
+    } else {
+      ASSERT_TRUE(open_st != NBASE_OK);
+      ASSERT_TRUE(bad_db == NULL);
+    }
 
+    bad_db = NULL;
     ASSERT_TRUE(fuzz_copy_file(opath, tpath, -1L));
     ASSERT_TRUE(test_flip_file_byte(tpath, 16L));
-    ASSERT_TRUE(nbase_open(fuzz_dir, &bad_db) != NBASE_OK);
-    ASSERT_TRUE(bad_db == NULL);
+    open_st = nbase_open(fuzz_dir, &bad_db);
+    if (hnsw_target) {
+      ASSERT_STATUS(open_st, NBASE_OK);
+      ASSERT_TRUE(bad_db != NULL);
+      nbase_close(bad_db);
+    } else {
+      ASSERT_TRUE(open_st != NBASE_OK);
+      ASSERT_TRUE(bad_db == NULL);
+    }
 
     if (fsz > 132L) {
+      bad_db = NULL;
       ASSERT_TRUE(fuzz_copy_file(opath, tpath, -1L));
       ASSERT_TRUE(test_flip_file_byte(tpath, fsz - 4L));
-      ASSERT_TRUE(nbase_open(fuzz_dir, &bad_db) != NBASE_OK);
-      ASSERT_TRUE(bad_db == NULL);
+      open_st = nbase_open(fuzz_dir, &bad_db);
+      if (hnsw_target) {
+        ASSERT_STATUS(open_st, NBASE_OK);
+        ASSERT_TRUE(bad_db != NULL);
+        nbase_close(bad_db);
+      } else {
+        ASSERT_TRUE(open_st != NBASE_OK);
+        ASSERT_TRUE(bad_db == NULL);
+      }
     }
   }
 

@@ -388,11 +388,30 @@ static nbase_status_t parse_number(json_parser_t *p, nbase_json_t **out) {
       v->is_int = true;
       v->i64 = (int64_t)iv;
       v->num = (double)iv;
+      if (iv >= 0) {
+        v->is_uint64 = true;
+        v->u64 = (uint64_t)iv;
+      }
       if (num_buf != stack_buf) {
         free(num_buf);
       }
       *out = v;
       return NBASE_OK;
+    }
+    if (num_buf[0] != '-') {
+      errno = 0;
+      endp = NULL;
+      unsigned long long uv = strtoull(num_buf, &endp, 10);
+      if (errno == 0 && endp == num_buf + tok_len) {
+        v->is_uint64 = true;
+        v->u64 = (uint64_t)uv;
+        v->num = (double)uv;
+        if (num_buf != stack_buf) {
+          free(num_buf);
+        }
+        *out = v;
+        return NBASE_OK;
+      }
     }
   }
 

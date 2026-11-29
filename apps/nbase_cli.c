@@ -786,7 +786,7 @@ static bool cli_append_enriched_id_array(
       const float *v = vecs + (size_t)i * (size_t)dim;
       nbase_sbuf_append(sb, ",\"vector\":[");
       for (uint32_t d = 0U; d < dim; d++) {
-        nbase_sbuf_appendf(sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+        nbase_sbuf_appendf(sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
       }
       nbase_sbuf_append_n(sb, "]", 1U);
     }
@@ -1110,7 +1110,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     for (uint32_t d = 0U; d < s.dim; d++) {
-      printf(d == 0U ? "%.7g" : ",%.7g", (double)vec[d]);
+      printf(d == 0U ? "%.9g" : ",%.9g", (double)vec[d]);
     }
     printf("\n");
     free(vec);
@@ -1260,7 +1260,7 @@ int main(int argc, char **argv) {
             nbase_sbuf_append(&sb, ",\"vector\":[");
             const float *v = vecs + (size_t)i * (size_t)s.dim;
             for (uint32_t d = 0U; d < s.dim; d++) {
-              nbase_sbuf_appendf(&sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+              nbase_sbuf_appendf(&sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
             }
             nbase_sbuf_append_n(&sb, "]", 1U);
           }
@@ -4535,7 +4535,7 @@ int main(int argc, char **argv) {
               nbase_sbuf_append(&sb, ",\"vector\":[");
               const float *v = vecs + (size_t)j * (size_t)s.dim;
               for (uint32_t d = 0U; d < s.dim; d++) {
-                nbase_sbuf_appendf(&sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+                nbase_sbuf_appendf(&sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
               }
               nbase_sbuf_append_n(&sb, "]", 1U);
             }

@@ -28,6 +28,7 @@
 #define NBASE_HTTP_MAX_HDR 16384U
 #define NBASE_HTTP_MAX_KEEPALIVE_REQS 100U
 #define NBASE_HTTP_LAT_WINDOW 256U
+#define NBASE_HTTP_DEFAULT_MAX_RESPONSE_BYTES (64U * 1024U * 1024U)
 
 struct nbase_http_server {
   nbase_db_t *db;
@@ -36,6 +37,7 @@ struct nbase_http_server {
   uint16_t bound_port;
   uint32_t num_workers;
   size_t max_body_bytes;
+  size_t max_response_bytes;
   uint32_t socket_timeout_ms;
   char *api_key;
   char *save_dir;
@@ -92,6 +94,23 @@ static char *dup_cstr(const char *s) {
   return out;
 }
 
+static bool http_cors_origin_valid(const char *origin) {
+  if (origin == NULL || origin[0] == '\0') {
+    return true;
+  }
+  size_t len = strlen(origin);
+  if (len > 512U) {
+    return false;
+  }
+  for (size_t i = 0U; i < len; i++) {
+    unsigned char ch = (unsigned char)origin[i];
+    if (ch <= 0x20U || ch >= 0x7fU || ch == ',') {
+      return false;
+    }
+  }
+  return true;
+}
+
 static bool send_all_sock(int fd, const char *buf, size_t len) {
   size_t off = 0U;
   while (off < len) {
@@ -108,6 +127,10 @@ static bool send_all_sock(int fd, const char *buf, size_t len) {
     off += (size_t)n;
   }
   return true;
+}
+
+static bool export_response_limit_exceeded(const nbase_sbuf_t *sb, size_t max_bytes) {
+  return sb->oom || sb->len > max_bytes;
 }
 
 static const char *http_status_reason(int code) {
@@ -182,6 +205,7 @@ static void send_http_response(
         "Access-Control-Allow-Origin: %s\r\n"
         "Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS\r\n"
         "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+        "Access-Control-Max-Age: 600\r\n"
         "%s\r\n",
         code,
         http_status_reason(code),
@@ -224,6 +248,20 @@ static void send_error_json(const http_conn_t *c, int code, const char *msg) {
   nbase_sbuf_append(&sb, "}");
   if (!sb.oom && sb.data != NULL) {
     send_json_response(c, code, sb.data, sb.len);
+  }
+  nbase_sbuf_free(&sb);
+}
+
+static void send_partial_write_error(const http_conn_t *c, uint32_t vectors_written, const char *msg) {
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":false,\"error\":");
+  nbase_sbuf_append_json_str(&sb, msg ? msg : "vector side data update failed");
+  nbase_sbuf_appendf(&sb, ",\"partial\":true,\"vectors_written\":%u}", vectors_written);
+  if (!sb.oom && sb.data != NULL) {
+    send_json_response(c, 500, sb.data, sb.len);
+  } else {
+    send_error_json(c, 500, "vector write succeeded but side data update failed; inspect affected records");
   }
   nbase_sbuf_free(&sb);
 }
@@ -289,6 +327,10 @@ static bool parse_u64_str(const char *s, size_t len, uint64_t *out) {
 static bool parse_json_u64(const nbase_json_t *v, uint64_t *out) {
   if (!v) {
     return false;
+  }
+  if (v->type == NBASE_JSON_NUMBER && v->is_uint64) {
+    *out = v->u64;
+    return true;
   }
   if (v->type == NBASE_JSON_NUMBER && v->is_int && v->i64 >= 0) {
     *out = (uint64_t)v->i64;
@@ -357,9 +399,14 @@ static nbase_status_t parse_meta_fields_obj(
     const char *k = obj->keys[i];
     const nbase_json_t *val = obj->vals[i];
     if (!k || k[0] == '\0' || is_dangerous_key(k)) {
-      continue;
+      free(fields);
+      return NBASE_ERR_INVALID_ARG;
     }
     if (!val || val->type == NBASE_JSON_NULL || val->type == NBASE_JSON_ARRAY || val->type == NBASE_JSON_OBJECT) {
+      free(fields);
+      return NBASE_ERR_INVALID_ARG;
+    }
+    if (val->type == NBASE_JSON_NUMBER && val->is_uint64 && !val->is_int) {
       free(fields);
       return NBASE_ERR_INVALID_ARG;
     }
@@ -530,8 +577,9 @@ static nbase_status_t parse_meta_filter_json(
     }
     uint32_t n = 0U;
     for (size_t i = 0U; i < flt->len; i++) {
-      if (is_dangerous_key(flt->keys[i])) {
-        continue;
+      if (!flt->keys[i] || flt->keys[i][0] == '\0' || is_dangerous_key(flt->keys[i])) {
+        free(conds);
+        return NBASE_ERR_INVALID_ARG;
       }
       if (!fill_meta_value_from_json(flt->vals[i], &conds[n].value)) {
         free(conds);
@@ -561,7 +609,7 @@ static nbase_status_t parse_meta_filter_json(
       const nbase_json_t *jk = nbase_json_obj_get(c, "key");
       const nbase_json_t *jop = nbase_json_obj_get(c, "op");
       const nbase_json_t *jval = nbase_json_obj_get(c, "value");
-      if (!jk || jk->type != NBASE_JSON_STRING || jk->str[0] == '\0' || !jop || jop->type != NBASE_JSON_STRING) {
+      if (!jk || jk->type != NBASE_JSON_STRING || jk->str[0] == '\0' || is_dangerous_key(jk->str) || !jop || jop->type != NBASE_JSON_STRING) {
         free(conds);
         return NBASE_ERR_INVALID_ARG;
       }
@@ -573,8 +621,12 @@ static nbase_status_t parse_meta_filter_json(
       conds[n].key = jk->str;
       conds[n].op = op;
       if (op == NBASE_OP_EXISTS) {
+        if (jval != NULL && jval->type != NBASE_JSON_BOOL) {
+          free(conds);
+          return NBASE_ERR_INVALID_ARG;
+        }
         conds[n].value.type = NBASE_META_BOOL;
-        conds[n].value.as.b = (jval && jval->type == NBASE_JSON_BOOL) ? jval->b : true;
+        conds[n].value.as.b = jval ? jval->b : true;
       } else if (!fill_meta_value_from_json(jval, &conds[n].value)) {
         free(conds);
         return NBASE_ERR_INVALID_ARG;
@@ -691,7 +743,7 @@ static void append_vector_json(nbase_sbuf_t *sb, const nbase_db_t *db, uint64_t 
   }
   nbase_sbuf_append_n(sb, "[", 1U);
   for (uint32_t d = 0U; d < dim; d++) {
-    nbase_sbuf_appendf(sb, d == 0U ? "%.7g" : ",%.7g", (double)vec[d]);
+    nbase_sbuf_appendf(sb, d == 0U ? "%.9g" : ",%.9g", (double)vec[d]);
   }
   nbase_sbuf_append_n(sb, "]", 1U);
   if (vec != stack_buf) {
@@ -794,7 +846,7 @@ static void append_enriched_fields_json(
       const float *v = e->vecs + (size_t)idx * (size_t)e->dim;
       nbase_sbuf_append(sb, ",\"vector\":[");
       for (uint32_t d = 0U; d < e->dim; d++) {
-        nbase_sbuf_appendf(sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+        nbase_sbuf_appendf(sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
       }
       nbase_sbuf_append_n(sb, "]", 1U);
     } else if (vec_null_on_missing) {
@@ -812,6 +864,13 @@ static void append_enriched_fields_json(
 }
 
 static void handle_health(const http_conn_t *c) {
+  nbase_stats_t db_stats;
+  if (nbase_stats(c->srv->db, &db_stats) != NBASE_OK || db_stats.dim == 0U ||
+      !nbase_metric_is_valid(db_stats.metric) || db_stats.active_vectors > db_stats.total_slots ||
+      db_stats.tombstones != db_stats.total_slots - db_stats.active_vectors) {
+    send_error_json(c, 503, "database is unavailable");
+    return;
+  }
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_append(&sb, "{\"status\":\"ok\",\"version\":");
@@ -1024,17 +1083,23 @@ static nbase_status_t apply_json_items_meta_and_text(
   }
   nbase_meta_batch_item_t *meta_items = calloc(count, sizeof(*meta_items));
   nbase_meta_field_t **field_bufs = calloc(count, sizeof(*field_bufs));
+  uint64_t *meta_delete_ids = malloc((size_t)count * sizeof(uint64_t));
+  uint64_t *text_delete_ids = malloc((size_t)count * sizeof(uint64_t));
   uint64_t *text_ids = malloc((size_t)count * sizeof(uint64_t));
   const char **text_ptrs = malloc((size_t)count * sizeof(const char *));
-  if (!meta_items || !field_bufs || !text_ids || !text_ptrs) {
+  if (!meta_items || !field_bufs || !meta_delete_ids || !text_delete_ids || !text_ids || !text_ptrs) {
     free(meta_items);
     free(field_bufs);
+    free(meta_delete_ids);
+    free(text_delete_ids);
     free(text_ids);
     free((void *)text_ptrs);
     return NBASE_ERR_NOMEM;
   }
 
   nbase_status_t st = NBASE_OK;
+  uint32_t meta_delete_cnt = 0U;
+  uint32_t text_delete_cnt = 0U;
   uint32_t meta_cnt = 0U;
   uint32_t text_cnt = 0U;
   for (uint32_t i = 0U; i < count && st == NBASE_OK; i++) {
@@ -1051,6 +1116,9 @@ static nbase_status_t apply_json_items_meta_and_text(
         meta_cnt++;
       } else {
         free(fields);
+        if (st == NBASE_OK && jmeta->type == NBASE_JSON_OBJECT && fcnt == 0U) {
+          meta_delete_ids[meta_delete_cnt++] = ids[i];
+        }
       }
     }
     const nbase_json_t *jtxt = nbase_json_obj_get(items[i], "text");
@@ -1058,7 +1126,15 @@ static nbase_status_t apply_json_items_meta_and_text(
       text_ids[text_cnt] = ids[i];
       text_ptrs[text_cnt] = jtxt->str;
       text_cnt++;
+    } else if (st == NBASE_OK && jtxt != NULL && jtxt->type == NBASE_JSON_NULL) {
+      text_delete_ids[text_delete_cnt++] = ids[i];
     }
+  }
+  if (st == NBASE_OK && meta_delete_cnt > 0U) {
+    st = nbase_delete_meta_batch(db, meta_delete_ids, meta_delete_cnt, NULL);
+  }
+  if (st == NBASE_OK && text_delete_cnt > 0U) {
+    st = nbase_delete_text_batch(db, text_delete_ids, text_delete_cnt, NULL);
   }
   if (st == NBASE_OK && meta_cnt > 0U) {
     st = nbase_set_meta_batch(db, meta_items, meta_cnt);
@@ -1071,10 +1147,36 @@ static nbase_status_t apply_json_items_meta_and_text(
   }
   free(meta_items);
   free(field_bufs);
+  free(meta_delete_ids);
+  free(text_delete_ids);
   free(text_ids);
   free((void *)text_ptrs);
   return st;
 }
+
+static nbase_status_t validate_json_item_metadata(const nbase_json_t *item) {
+  const nbase_json_t *jmeta = nbase_json_obj_get(item, "metadata");
+  if (jmeta == NULL || jmeta->type == NBASE_JSON_NULL) {
+    return NBASE_OK;
+  }
+  nbase_meta_field_t *fields = NULL;
+  uint32_t count = 0U;
+  nbase_status_t st = parse_meta_fields_obj(jmeta, &fields, &count);
+  free(fields);
+  return st;
+}
+
+static nbase_status_t validate_json_items_metadata(nbase_json_t **items, uint32_t count) {
+  for (uint32_t i = 0U; i < count; i++) {
+    nbase_status_t st = validate_json_item_metadata(items[i]);
+    if (st != NBASE_OK) {
+      return st;
+    }
+  }
+  return NBASE_OK;
+}
+
+static nbase_status_t batch_has_duplicate_ids(const uint64_t *ids, uint32_t count, bool *out_duplicate);
 
 static void handle_write_vectors(
     const http_conn_t *c,
@@ -1165,17 +1267,50 @@ static void handle_write_vectors(
       free(tmp_v);
     }
 
-    nbase_status_t st = is_upsert
-                            ? nbase_upsert_batch(srv->db, ids, vecs, count, dim, threads)
-                            : nbase_add_batch(srv->db, ids, vecs, count, dim, threads);
+    nbase_status_t st = validate_json_items_metadata(jbulk->items, count);
+    if (st == NBASE_OK && !is_upsert) {
+      bool duplicate = false;
+      st = batch_has_duplicate_ids(ids, count, &duplicate);
+      if (st == NBASE_OK && duplicate) {
+        st = NBASE_ERR_ALREADY_EXISTS;
+      } else if (st == NBASE_OK) {
+        for (uint32_t i = 0U; i < count && st == NBASE_OK; i++) {
+          if (nbase_contains(srv->db, ids[i])) {
+            st = NBASE_ERR_ALREADY_EXISTS;
+          }
+        }
+      }
+    }
+    uint32_t vectors_written = 0U;
+    if (st == NBASE_OK) {
+      st = is_upsert
+               ? nbase_upsert_batch_ex(srv->db, ids, vecs, count, dim, threads, &vectors_written)
+               : nbase_add_batch_ex(srv->db, ids, vecs, count, dim, threads, &vectors_written);
+    }
     free(vecs);
     if (st == NBASE_OK) {
       st = apply_json_items_meta_and_text(srv->db, ids, jbulk->items, count);
+      if (st != NBASE_OK) {
+        free(ids);
+        nbase_json_free(root);
+        char error[192];
+        snprintf(error, sizeof(error), "metadata/text update failed after vector writes: %s; inspect the affected IDs before retrying", nbase_strerror(st));
+        send_partial_write_error(c, count, error);
+        return;
+      }
     }
     if (st != NBASE_OK) {
       free(ids);
       nbase_json_free(root);
-      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      if (vectors_written > 0U) {
+        char error[192];
+        snprintf(error, sizeof(error), "batch vector operation stopped after a partial write: %s; inspect the affected IDs before retrying", nbase_strerror(st));
+        send_partial_write_error(c, vectors_written, error);
+      } else if (st == NBASE_ERR_ALREADY_EXISTS) {
+        send_error_json(c, 409, "one or more vector IDs already exist; no vectors were added");
+      } else {
+        send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      }
       return;
     }
 
@@ -1212,7 +1347,15 @@ static void handle_write_vectors(
     return;
   }
 
-  nbase_status_t st = is_upsert ? nbase_upsert(srv->db, id, vec, dim) : nbase_add(srv->db, id, vec, dim);
+  nbase_status_t st = validate_json_item_metadata(root);
+  if (st != NBASE_OK) {
+    free(vec);
+    nbase_json_free(root);
+    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    return;
+  }
+
+  st = is_upsert ? nbase_upsert(srv->db, id, vec, dim) : nbase_add(srv->db, id, vec, dim);
   free(vec);
   if (st != NBASE_OK) {
     nbase_json_free(root);
@@ -1231,7 +1374,9 @@ static void handle_write_vectors(
     free(fields);
     if (st != NBASE_OK) {
       nbase_json_free(root);
-      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      char error[192];
+      snprintf(error, sizeof(error), "metadata update failed after vector write %llu: %s; inspect the record before retrying", (unsigned long long)id, nbase_strerror(st));
+      send_partial_write_error(c, 1U, error);
       return;
     }
   }
@@ -1240,7 +1385,9 @@ static void handle_write_vectors(
     st = nbase_set_text(srv->db, id, jtxt->str);
     if (st != NBASE_OK) {
       nbase_json_free(root);
-      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      char error[192];
+      snprintf(error, sizeof(error), "text update failed after vector write %llu: %s; inspect the record before retrying", (unsigned long long)id, nbase_strerror(st));
+      send_partial_write_error(c, 1U, error);
       return;
     }
   }
@@ -1390,7 +1537,7 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
         nbase_sbuf_append(&sb, ",\"vector\":[");
         const float *v = vecs + (size_t)i * (size_t)dim;
         for (uint32_t d = 0U; d < dim; d++) {
-          nbase_sbuf_appendf(&sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+          nbase_sbuf_appendf(&sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
         }
         nbase_sbuf_append_n(&sb, "]", 1U);
       }
@@ -1476,6 +1623,21 @@ static void handle_vectors_exists(const http_conn_t *c, const char *body, size_t
   nbase_sbuf_free(&sb);
 }
 
+static uint32_t export_page_capacity(size_t max_response_bytes, uint32_t dim) {
+  size_t bytes_per_vector = (size_t)dim * sizeof(float);
+  if (bytes_per_vector == 0U) {
+    bytes_per_vector = sizeof(float);
+  }
+  size_t capacity = max_response_bytes / bytes_per_vector / 2U;
+  if (capacity == 0U) {
+    capacity = 1U;
+  }
+  if (capacity > 1024U) {
+    capacity = 1024U;
+  }
+  return (uint32_t)capacity;
+}
+
 static nbase_status_t append_ndjson_batch(
     nbase_sbuf_t *sb,
     nbase_db_t *db,
@@ -1486,7 +1648,8 @@ static nbase_status_t append_ndjson_batch(
     bool inc_meta,
     bool inc_text,
     float *vecs,
-    bool *found) {
+    bool *found,
+    size_t max_response_bytes) {
   if (got == 0U) {
     return NBASE_OK;
   }
@@ -1520,7 +1683,7 @@ static nbase_status_t append_ndjson_batch(
       nbase_sbuf_append(sb, ",\"vector\":[");
       const float *v = vecs + (size_t)i * (size_t)dim;
       for (uint32_t d = 0U; d < dim; d++) {
-        nbase_sbuf_appendf(sb, d == 0U ? "%.7g" : ",%.7g", (double)v[d]);
+        nbase_sbuf_appendf(sb, d == 0U ? "%.9g" : ",%.9g", (double)v[d]);
       }
       nbase_sbuf_append_n(sb, "]", 1U);
     }
@@ -1533,6 +1696,12 @@ static nbase_status_t append_ndjson_batch(
       nbase_sbuf_append_json_str(sb, texts[i]);
     }
     nbase_sbuf_append(sb, "}\n");
+    if (sb->oom || sb->len > max_response_bytes) {
+      nbase_free_texts(texts, got);
+      free(texts);
+      free(tfound);
+      return sb->oom ? NBASE_ERR_NOMEM : NBASE_ERR_INVALID_ARG;
+    }
   }
   nbase_free_texts(texts, got);
   free(texts);
@@ -1547,7 +1716,7 @@ static void export_unfiltered_ndjson(
     bool inc_meta,
     bool inc_text) {
   nbase_http_server_t *srv = c->srv;
-  const uint32_t page_cap = 1024U;
+  const uint32_t page_cap = export_page_capacity(srv->max_response_bytes, dim);
   uint64_t *ids = malloc((size_t)page_cap * sizeof(uint64_t));
   float *vecs = inc_vec ? malloc((size_t)page_cap * (size_t)dim * sizeof(float)) : NULL;
   bool *found = inc_vec ? malloc((size_t)page_cap * sizeof(bool)) : NULL;
@@ -1570,7 +1739,11 @@ static void export_unfiltered_ndjson(
     if (st != NBASE_OK || got == 0U) {
       break;
     }
-    st = append_ndjson_batch(&sb, srv->db, ids, got, dim, inc_vec, inc_meta, inc_text, vecs, found);
+    st = append_ndjson_batch(&sb, srv->db, ids, got, dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
+    if (st == NBASE_OK && export_response_limit_exceeded(&sb, srv->max_response_bytes)) {
+      st = NBASE_ERR_INVALID_ARG;
+      break;
+    }
     if (st != NBASE_OK) {
       break;
     }
@@ -1585,10 +1758,14 @@ static void export_unfiltered_ndjson(
   free(found);
   if (st != NBASE_OK || sb.oom) {
     nbase_sbuf_free(&sb);
-    send_error_json(
-        c,
-        http_code_for_status(st != NBASE_OK ? st : NBASE_ERR_NOMEM),
-        nbase_strerror(st != NBASE_OK ? st : NBASE_ERR_NOMEM));
+    if (st == NBASE_ERR_INVALID_ARG) {
+      send_error_json(c, 413, "export exceeds max_response_bytes; export smaller pages");
+    } else {
+      send_error_json(
+          c,
+          http_code_for_status(st != NBASE_OK ? st : NBASE_ERR_NOMEM),
+          nbase_strerror(st != NBASE_OK ? st : NBASE_ERR_NOMEM));
+    }
     return;
   }
   send_http_response(c, 200, "application/x-ndjson", sb.data ? sb.data : "", sb.len);
@@ -1658,6 +1835,30 @@ static bool u64_in_sorted(const uint64_t *arr, uint32_t len, uint64_t target) {
     return false;
   }
   return bsearch(&target, arr, len, sizeof(uint64_t), cmp_u64_asc_http) != NULL;
+}
+
+static nbase_status_t batch_has_duplicate_ids(const uint64_t *ids, uint32_t count, bool *out_duplicate) {
+  if (!out_duplicate || (count > 0U && !ids)) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  *out_duplicate = false;
+  if (count < 2U) {
+    return NBASE_OK;
+  }
+  uint64_t *sorted = malloc((size_t)count * sizeof(uint64_t));
+  if (!sorted) {
+    return NBASE_ERR_NOMEM;
+  }
+  memcpy(sorted, ids, (size_t)count * sizeof(uint64_t));
+  qsort(sorted, count, sizeof(uint64_t), cmp_u64_asc_http);
+  for (uint32_t i = 1U; i < count; i++) {
+    if (sorted[i] == sorted[i - 1U]) {
+      *out_duplicate = true;
+      break;
+    }
+  }
+  free(sorted);
+  return NBASE_OK;
 }
 
 static void handle_export_vectors_post(const http_conn_t *c, const char *body, size_t body_len) {
@@ -1810,7 +2011,7 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
     return;
   }
 
-  const uint32_t page_cap = 1024U;
+  const uint32_t page_cap = export_page_capacity(srv->max_response_bytes, db_st.dim);
   uint32_t buf_n = (export_cnt < page_cap) ? export_cnt : page_cap;
   float *vecs = inc_vec ? malloc((size_t)buf_n * (size_t)db_st.dim * sizeof(float)) : NULL;
   bool *found = inc_vec ? malloc((size_t)buf_n * sizeof(bool)) : NULL;
@@ -1830,7 +2031,11 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
       chunk_n = page_cap;
     }
     st = append_ndjson_batch(
-        &sb, srv->db, export_ids + off, chunk_n, db_st.dim, inc_vec, inc_meta, inc_text, vecs, found);
+        &sb, srv->db, export_ids + off, chunk_n, db_st.dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
+    if (st == NBASE_OK && export_response_limit_exceeded(&sb, srv->max_response_bytes)) {
+      st = NBASE_ERR_INVALID_ARG;
+      break;
+    }
   }
 
   free(export_ids);
@@ -1838,10 +2043,14 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
   free(found);
   if (st != NBASE_OK || sb.oom) {
     nbase_sbuf_free(&sb);
-    send_error_json(
-        c,
-        http_code_for_status(st != NBASE_OK ? st : NBASE_ERR_NOMEM),
-        nbase_strerror(st != NBASE_OK ? st : NBASE_ERR_NOMEM));
+    if (st == NBASE_ERR_INVALID_ARG) {
+      send_error_json(c, 413, "export exceeds max_response_bytes; export smaller pages");
+    } else {
+      send_error_json(
+          c,
+          http_code_for_status(st != NBASE_OK ? st : NBASE_ERR_NOMEM),
+          nbase_strerror(st != NBASE_OK ? st : NBASE_ERR_NOMEM));
+    }
     return;
   }
   send_http_response(c, 200, "application/x-ndjson", sb.data ? sb.data : "", sb.len);
@@ -1988,12 +2197,41 @@ static void handle_import_vectors(
   }
 
   nbase_status_t st = NBASE_OK;
+  uint32_t vectors_written = 0U;
   if (count > 0U) {
-    st = is_upsert
-             ? nbase_upsert_batch(srv->db, ids, vecs, count, db_st.dim, threads)
-             : nbase_add_batch(srv->db, ids, vecs, count, db_st.dim, threads);
+    st = validate_json_items_metadata(roots, count);
+    if (st == NBASE_OK && !is_upsert) {
+      bool duplicate = false;
+      st = batch_has_duplicate_ids(ids, count, &duplicate);
+      if (st == NBASE_OK && duplicate) {
+        st = NBASE_ERR_ALREADY_EXISTS;
+      } else if (st == NBASE_OK) {
+        for (uint32_t i = 0U; i < count && st == NBASE_OK; i++) {
+          if (nbase_contains(srv->db, ids[i])) {
+            st = NBASE_ERR_ALREADY_EXISTS;
+          }
+        }
+      }
+    }
+    if (st == NBASE_OK) {
+      st = is_upsert
+               ? nbase_upsert_batch_ex(srv->db, ids, vecs, count, db_st.dim, threads, &vectors_written)
+               : nbase_add_batch_ex(srv->db, ids, vecs, count, db_st.dim, threads, &vectors_written);
+    }
     if (st == NBASE_OK) {
       st = apply_json_items_meta_and_text(srv->db, ids, roots, count);
+      if (st != NBASE_OK) {
+        for (uint32_t j = 0U; j < count; j++) {
+          nbase_json_free(roots[j]);
+        }
+        free(roots);
+        free(vecs);
+        free(ids);
+        char error[192];
+        snprintf(error, sizeof(error), "metadata/text update failed after vector writes: %s; inspect the affected IDs before retrying", nbase_strerror(st));
+        send_partial_write_error(c, count, error);
+        return;
+      }
     }
   }
   for (uint32_t j = 0U; j < count; j++) {
@@ -2004,7 +2242,15 @@ static void handle_import_vectors(
   free(ids);
 
   if (st != NBASE_OK) {
-    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    if (vectors_written > 0U) {
+      char error[192];
+      snprintf(error, sizeof(error), "batch vector operation stopped after a partial write: %s; inspect the affected IDs before retrying", nbase_strerror(st));
+      send_partial_write_error(c, vectors_written, error);
+    } else if (st == NBASE_ERR_ALREADY_EXISTS) {
+      send_error_json(c, 409, "one or more vector IDs already exist; no vectors were added");
+    } else {
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    }
     return;
   }
   nbase_sbuf_t sb;
@@ -2123,7 +2369,10 @@ static void handle_put_vector_id(const http_conn_t *c, uint64_t id, const char *
     return;
   }
 
-  nbase_status_t st = nbase_upsert(srv->db, id, vec, dim);
+  nbase_status_t st = validate_json_item_metadata(root);
+  if (st == NBASE_OK) {
+    st = nbase_upsert(srv->db, id, vec, dim);
+  }
   free(vec);
   if (st == NBASE_OK) {
     const nbase_json_t *jmeta = nbase_json_obj_get(root, "metadata");
@@ -2161,6 +2410,8 @@ typedef struct http_patch_item {
   nbase_meta_field_t *fields;
   uint32_t fcnt;
   const char *text;
+  bool clear_meta;
+  bool replace_meta;
   bool clear_text;
 } http_patch_item_t;
 
@@ -2171,6 +2422,8 @@ static void http_patch_item_free(http_patch_item_t *it) {
   it->fields = NULL;
   it->fcnt = 0U;
   it->text = NULL;
+  it->clear_meta = false;
+  it->replace_meta = false;
   it->clear_text = false;
 }
 
@@ -2187,12 +2440,25 @@ static bool parse_and_validate_patch_item(
   const nbase_json_t *jvec = nbase_json_obj_get(obj, "vector");
   const nbase_json_t *jmeta = nbase_json_obj_get(obj, "metadata");
   const nbase_json_t *jtxt = nbase_json_obj_get(obj, "text");
+  const nbase_json_t *jreplace_meta = nbase_json_obj_get(obj, "replaceMetadata");
 
   bool has_vec = (jvec != NULL && jvec->type != NBASE_JSON_NULL);
   bool has_meta = (jmeta != NULL && jmeta->type != NBASE_JSON_NULL);
+  bool clear_meta = (jmeta != NULL && jmeta->type == NBASE_JSON_NULL);
   bool has_text = (jtxt != NULL);
+  if (jreplace_meta != NULL && jreplace_meta->type != NBASE_JSON_BOOL) {
+    *out_http_code = 400;
+    *out_msg = "replaceMetadata must be a boolean";
+    return false;
+  }
+  bool replace_meta = jreplace_meta != NULL && jreplace_meta->b;
+  if (replace_meta && jmeta == NULL) {
+    *out_http_code = 400;
+    *out_msg = "replaceMetadata requires a metadata field";
+    return false;
+  }
 
-  if (!has_vec && !has_meta && !has_text) {
+  if (!has_vec && !has_meta && !clear_meta && !has_text) {
     *out_http_code = 400;
     *out_msg = "at least one of vector, metadata, or text is required";
     return false;
@@ -2225,6 +2491,8 @@ static bool parse_and_validate_patch_item(
       return false;
     }
   }
+  out->clear_meta = clear_meta;
+  out->replace_meta = replace_meta;
   if (has_text) {
     if (jtxt->type == NBASE_JSON_STRING) {
       out->text = jtxt->str;
@@ -2245,6 +2513,12 @@ static nbase_status_t apply_patch_item(nbase_db_t *db, const http_patch_item_t *
   nbase_status_t st = NBASE_OK;
   if (it->vec != NULL) {
     st = nbase_upsert(db, it->id, it->vec, it->dim);
+  }
+  if (st == NBASE_OK && (it->clear_meta || it->replace_meta)) {
+    st = nbase_delete_meta(db, it->id);
+    if (st == NBASE_ERR_NOT_FOUND) {
+      st = NBASE_OK;
+    }
   }
   if (st == NBASE_OK && it->fields != NULL && it->fcnt > 0U) {
     st = nbase_update_meta(db, it->id, it->fields, it->fcnt);
@@ -4838,7 +5112,13 @@ static void handle_delete_vectors(const http_conn_t *c, const char *body, size_t
 
   nbase_json_free(root);
   if (st != NBASE_OK) {
-    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    nbase_sbuf_t error_body;
+    nbase_sbuf_init(&error_body);
+    nbase_sbuf_append(&error_body, "{\"error\":");
+    nbase_sbuf_append_json_str(&error_body, nbase_strerror(st));
+    nbase_sbuf_appendf(&error_body, ",\"deleted\":%u}", deleted);
+    send_sbuf_json(c, http_code_for_status(st), &error_body);
+    nbase_sbuf_free(&error_body);
     return;
   }
 
@@ -5652,7 +5932,10 @@ static void dispatch_request(
       send_error_json(c, 400, "save_dir is not configured");
       return;
     }
-    nbase_status_t st = nbase_save(srv->db, srv->save_dir);
+    nbase_status_t st = nbase_wal_checkpoint(srv->db);
+    if (st == NBASE_ERR_UNSUPPORTED) {
+      st = nbase_save(srv->db, srv->save_dir);
+    }
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     } else {
@@ -6030,9 +6313,11 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
     }
 
     size_t content_length = 0U;
+    bool has_content_length = false;
     bool has_chunked = false;
     bool conn_close = false;
     bool conn_ka = false;
+    bool has_authorization = false;
     char auth_val[1024];
     auth_val[0] = '\0';
 
@@ -6051,6 +6336,13 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
           val++;
         }
         if (strcasecmp(cur, "Content-Length") == 0) {
+          if (has_content_length) {
+            http_conn_t err_c = {srv, fd, false};
+            send_error_json(&err_c, 400, "duplicate Content-Length header");
+            need_linger = true;
+            goto done;
+          }
+          has_content_length = true;
           uint64_t cl64 = 0ULL;
           size_t vlen = strlen(val);
           while (vlen > 0U && (val[vlen - 1U] == ' ' || val[vlen - 1U] == '\t')) {
@@ -6070,6 +6362,13 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
           }
           content_length = (size_t)cl64;
         } else if (strcasecmp(cur, "Authorization") == 0) {
+          if (has_authorization) {
+            http_conn_t err_c = {srv, fd, false};
+            send_error_json(&err_c, 400, "duplicate Authorization header");
+            need_linger = true;
+            goto done;
+          }
+          has_authorization = true;
           snprintf(auth_val, sizeof(auth_val), "%s", val);
         } else if (strcasecmp(cur, "Transfer-Encoding") == 0 && strcasecmp(val, "chunked") == 0) {
           has_chunked = true;
@@ -6300,6 +6599,7 @@ nbase_http_config_t nbase_http_config_default(void) {
   cfg.port = 3000U;
   cfg.num_workers = 4U;
   cfg.max_body_bytes = 8U * 1024U * 1024U;
+  cfg.max_response_bytes = NBASE_HTTP_DEFAULT_MAX_RESPONSE_BYTES;
   cfg.socket_timeout_ms = 5000U;
   cfg.api_key = NULL;
   cfg.save_dir = NULL;
@@ -6320,8 +6620,12 @@ nbase_status_t nbase_http_server_start(
   nbase_http_config_t eff = cfg ? *cfg : nbase_http_config_default();
   uint32_t workers = (eff.num_workers == 0U) ? 4U : ((eff.num_workers > 32U) ? 32U : eff.num_workers);
   size_t max_body = (eff.max_body_bytes == 0U) ? (8U * 1024U * 1024U) : eff.max_body_bytes;
+  size_t max_response = (eff.max_response_bytes == 0U) ? NBASE_HTTP_DEFAULT_MAX_RESPONSE_BYTES : eff.max_response_bytes;
   uint32_t timeout_ms = (eff.socket_timeout_ms == 0U) ? 5000U : eff.socket_timeout_ms;
   const char *host = (eff.bind_host && eff.bind_host[0] != '\0') ? eff.bind_host : "127.0.0.1";
+  if (!http_cors_origin_valid(eff.cors_origin)) {
+    return NBASE_ERR_INVALID_ARG;
+  }
 
   struct sockaddr_in addr;
   memset(&addr, 0, sizeof(addr));
@@ -6379,6 +6683,7 @@ nbase_status_t nbase_http_server_start(
   srv->bound_port = ntohs(bound.sin_port);
   srv->num_workers = workers;
   srv->max_body_bytes = max_body;
+  srv->max_response_bytes = max_response;
   srv->socket_timeout_ms = timeout_ms;
   srv->max_rps = eff.max_requests_per_sec;
   srv->worker_threads = wtids;

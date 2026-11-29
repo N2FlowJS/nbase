@@ -214,6 +214,12 @@ nbase_status_t nbase_wal_append_vec_batch_op(
     return NBASE_ERR_NOMEM;
   }
 
+  off_t start_offset = lseek(wal->fd, 0, SEEK_END);
+  if (start_offset < 0) {
+    free(buf);
+    return NBASE_ERR_IO;
+  }
+  uint64_t start_seq = wal->next_seq;
   uint32_t pad = 0U;
   nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < count; i++) {
@@ -230,7 +236,13 @@ nbase_status_t nbase_wal_append_vec_batch_op(
   }
   free(buf);
   if (st == NBASE_OK && fsync(wal->fd) != 0) {
-    return NBASE_ERR_IO;
+    st = NBASE_ERR_IO;
+  }
+  if (st != NBASE_OK) {
+    if (ftruncate(wal->fd, start_offset) != 0 || fsync(wal->fd) != 0 || lseek(wal->fd, start_offset, SEEK_SET) < 0) {
+      return NBASE_ERR_IO;
+    }
+    wal->next_seq = start_seq;
   }
   return st;
 }

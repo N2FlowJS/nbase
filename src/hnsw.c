@@ -1294,9 +1294,13 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
     return status;
   }
 
-  if (memcmp(hdr.magic, NBASE_NBI_MAGIC, 8) != 0 || hdr.version != NBASE_NBI_VERSION) {
+  if (memcmp(hdr.magic, NBASE_NBI_MAGIC, 8) != 0) {
     close(fd);
     return NBASE_ERR_CORRUPT;
+  }
+  if (hdr.version != NBASE_NBI_VERSION) {
+    close(fd);
+    return NBASE_ERR_UNSUPPORTED;
   }
   if (hdr.header_crc32 != nbase_crc32(&hdr, offsetof(nbi_header_t, header_crc32))) {
     close(fd);

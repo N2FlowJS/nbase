@@ -15,29 +15,43 @@
 | `--metric <name>` | `NBASE_METRIC` | — | `euclidean` |
 | `--workers <n>` | `NBASE_WORKERS` | — | `4` (`1..32`) |
 | `--cache-size <n>` | `NBASE_CACHE_SIZE` | — | `0` (LRU disabled) |
+| `--max-body-bytes <n>` | `NBASE_MAX_BODY_BYTES` | — | `8 MiB` (`1..64 MiB` in Docker) |
+| `--max-response-bytes <n>` | `NBASE_MAX_RESPONSE_BYTES` | — | `64 MiB` |
 | `--api-key <key>` | `NBASE_API_KEY` | `NBASE_API_KEYS` | *(auth off)* |
 | `--rate-limit <rps>` | `NBASE_RATE_LIMIT` | — | `0` (off) |
 | `--cors-origin <orig>` | `NBASE_CORS_ORIGIN` | `NBASE_CORS_ORIGINS` | *(disabled)* |
 
 Authentication uses constant-time `Authorization: Bearer <key>` comparison on all routes except `GET /health` and `GET /metrics`. `SIGTERM` / `SIGINT` drains active keep-alive connections cleanly and runs `nbase_wal_checkpoint(db)` when `--data-dir` is enabled.
 
+Set `NBASE_CORS_ORIGIN` to the browser app's exact origin (`scheme://host[:port]`) when Studio connects to a different origin, or `*` for a public API that does not use browser credentials. The server handles preflight `OPTIONS` requests, allows `Content-Type` and `Authorization`, and caches preflight permission for 600 seconds. Only one origin value is supported; control characters, whitespace, commas, and values over 512 bytes are rejected.
+
+If the persisted HNSW index is corrupt or its node counts do not match the vector store, opening the database rebuilds the index from active vectors, preserves the old index as `hnsw.nbi.corrupt.<pid>.<n>`, and atomically writes the rebuilt index. Corrupt vector, metadata, or WAL files still prevent startup so their contents are not silently replaced. An HNSW index with an unsupported file version is rejected rather than overwritten.
+
+HTTP request bodies are limited to 8 MiB by default. Set `NBASE_MAX_BODY_BYTES` or `--max-body-bytes` for larger bulk requests; Docker's Nginx proxy accepts up to 64 MiB, and the backend limit must not exceed that proxy ceiling.
+
+Vector IDs span the full unsigned 64-bit range. The API accepts exact JSON uint64 integer tokens and decimal strings; send IDs as strings from JavaScript or any client whose JSON number type cannot represent every uint64 exactly. ID fields in responses are emitted as JSON integer tokens. JavaScript clients should parse large IDs and metadata integers losslessly; the Node SDK returns response integers outside `Number.MAX_SAFE_INTEGER` as decimal strings.
+
+Vectors are stored as float32. JSON vector responses and NDJSON exports use nine significant decimal digits so parsing and restoring a vector preserves its float32 value exactly.
+
+Metadata filters accept an equality object such as `{"category":"books"}` or a condition array such as `[{"key":"price","op":"gte","value":10}]`. Supported condition operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, and `contains`. The `exists` condition accepts an optional boolean `value`; when omitted it defaults to `true`. Empty keys and the reserved keys `__proto__`, `constructor`, and `prototype` are rejected.
+
 ### Endpoints
 
-- **`GET /health` & `HEAD /health`**: `GET` returns `{"status":"ok","version":"1.22.0","simd":"..."}`; `HEAD` returns status `200` with empty body.
+- **`GET /health` & `HEAD /health`**: public readiness check. `GET` verifies the database can return stats and that its dimension, metric, and vector/tombstone counters are consistent; it returns `200` with `{"status":"ok","version":"1.23.0","simd":"..."}` when ready, or `503` if the database is unavailable or inconsistent. `HEAD` returns status `200` with empty body.
 - **`GET /stats`**: returns DB stats (`dim`, `metric`, `active_vectors`, `total_slots`, `tombstones`, `mmap_backed`, `hnsw_*`, `text_docs`, `memory_bytes`, `cache_capacity`, `cache_entries`, `cache_hits`, `cache_misses`, `search_p50_us`, `search_p95_us`, `search_p99_us`).
 - **`GET /metrics`**: Prometheus exposition format (`nbase_requests_total`, `nbase_errors_total`, `nbase_search_queries_total`, `nbase_search_latency_microseconds_sum`, `nbase_search_latency_p50_microseconds`, `nbase_search_latency_p95_microseconds`, `nbase_search_latency_p99_microseconds`, `nbase_keepalive_requests_total`, `nbase_vectors_active`, `nbase_vectors_tombstones`, `nbase_hnsw_nodes_active`, `nbase_text_docs_active`, `nbase_memory_bytes`, `nbase_cache_entries`, `nbase_cache_hits_total`, `nbase_cache_misses_total`).
 - **`GET /api/vectors`**: paginated sorted vector listing (`?offset=0&limit=50&includeVectors=false&includeMetadata=false&includeText=false`).
 - **`GET /api/vectors/count` & `POST /api/vectors/count`**: count active vectors (`POST` accepts optional `"filters"`).
-- **`GET /api/vectors/export` & `POST /api/vectors/export`**: export active, ID-selected, or metadata-filtered (`POST` `{"ids":[...], "filters":..., "includeVectors":..., "includeMetadata":..., "includeText":...}`) records as `application/x-ndjson`.
-- **`POST /api/vectors/import`**: ingest NDJSON lines (`?upsert=true`, `?threads=4`) including `vector`, `metadata`, and `text`.
-- **`POST /api/vectors`**: single insert `{"id": 1, "vector": [...], "metadata": {...}, "text": "..."}` or bulk insert `{"vectors": [...], "threads": 4}`.
-- **`POST /api/vectors/upsert`**: single upsert `{"id": 1, "vector": [...], "metadata": {...}, "text": "..."}` or bulk upsert `{"vectors": [...], "threads": 4}`.
-- **`PATCH /api/vectors/patch` & `POST /api/vectors/patch`**: atomic bulk patch `{"items": [{"id": 1, "vector": [...], "metadata": {...}, "text": "...|null"}]}` (validates all items & IDs before applying updates).
-- **`POST /api/vectors/get`**: batch fetch `{"ids": [1, 2], "includeVectors": true, "includeMetadata": true, "includeText": false}`.
-- **`POST /api/vectors/exists`**: batch ID existence check `{"ids": [1, 2, 99]}` returning per-ID booleans and `existingCount`.
+- **`GET /api/vectors/export` & `POST /api/vectors/export`**: export active, ID-selected, or metadata-filtered (`POST` `{"ids":[...], "filters":..., "includeVectors":..., "includeMetadata":..., "includeText":...}`) records as `application/x-ndjson`. Responses are capped at `NBASE_MAX_RESPONSE_BYTES` (default 64 MiB); an oversized export returns HTTP 413, so request smaller ID pages.
+- **`POST /api/vectors/import`**: ingest up to 10,000 NDJSON lines (`?upsert=true`, `?threads=4`) including `vector`, `metadata`, and `text`. For add mode, the server validates the full batch and checks IDs before writing; a conflict returns HTTP 409 without adding records, while the database's atomic batch check remains authoritative if another writer races the preflight. With upsert, an explicit empty metadata object clears existing metadata and `"text": null` clears existing searchable text; an omitted field is left unchanged. If a vector, WAL, or index error occurs after vector mutations begin, or a later metadata/text write fails, HTTP 500 returns `{"partial":true,"vectors_written":N}`; inspect those IDs and their metadata/text before retrying.
+- **`POST /api/vectors`**: single insert `{"id": "1", "vector": [...], "metadata": {...}, "text": "..."}` or bulk insert `{"vectors": [...], "threads": 4}`. Bulk add validates metadata and preflights duplicate IDs before writing. If a vector, WAL, or index error occurs after vector mutations begin, or a later metadata/text write fails, HTTP 500 returns `{"partial":true,"vectors_written":N}`; inspect those IDs before retrying.
+- **`POST /api/vectors/upsert`**: single upsert `{"id": "1", "vector": [...], "metadata": {...}, "text": "..."}` or bulk upsert `{"vectors": [...], "threads": 4}`. If a vector, WAL, or index error occurs after mutations begin, or a later metadata/text write fails, HTTP 500 returns `partial:true` and the number of records whose vectors were applied; inspect those IDs and their metadata/text before retrying.
+- **`PATCH /api/vectors/patch` & `POST /api/vectors/patch`**: bulk patch `{"items": [{"id": 1, "vector": [...], "metadata": {...}|null, "replaceMetadata": true, "text": "...|null"}]}` (validates all items & IDs before applying updates). Metadata objects are merged by default; `replaceMetadata: true` replaces the full object, `metadata: null` removes all metadata fields, and `text: null` removes searchable text.
+- **`POST /api/vectors/get`**: batch fetch `{"ids": ["1", "2"], "includeVectors": true, "includeMetadata": true, "includeText": false}`.
+- **`POST /api/vectors/exists`**: batch ID existence check `{"ids": ["1", "2", "99"]}` returning per-ID booleans and `existingCount`.
 - **`POST /api/vectors/metadata`**, **`PATCH /api/vectors/metadata`**, **`POST /api/vectors/metadata/get`**, & **`DELETE /api/vectors/metadata`** (`POST /api/vectors/metadata/delete`): atomic bulk metadata replace (`POST` / `"mode":"set"`), partial update (`PATCH` / `"mode":"update"`) via `{"items": [{"id": 1, "metadata": {...}}]}`, batch metadata lookup `{"ids": [1, 2]}`, or batch metadata deletion `{"ids": [1, 2]}`.
 - **`POST /api/vectors/text`**, **`POST /api/vectors/text/get`**, & **`DELETE /api/vectors/text`** (`POST /api/vectors/text/delete`): atomic bulk text indexing `{"items": [{"id": 1, "text": "..."}]}`, batch text lookup `{"ids": [1, 2]}`, or batch text deletion `{"ids": [1, 2]}`.
-- **`POST /api/vectors/delete` & `DELETE /api/vectors`**: batch/filter delete via `{"ids": [1, 2]}` or `{"filters": [...]}`.
+- **`POST /api/vectors/delete` & `DELETE /api/vectors`**: batch/filter delete via `{"ids": [1, 2]}` or `{"filters": [...]}`. If a storage/WAL error interrupts a batch, the error response includes `deleted` with the number of records already removed in memory; inspect server health and database state before retrying.
 - **`GET /api/vectors/:id`** (`?includeVector=true&includeMetadata=true&includeText=true`), **`HEAD /api/vectors/:id`** (`200`/`404`), **`PUT /api/vectors/:id`** (upsert), **`PATCH /api/vectors/:id`** (partial update of `vector`, partial-merge `metadata`, and/or `text` / `null` to clear), **`DELETE /api/vectors/:id`**.
 - **`GET /api/vectors/:id/exists`**, **`GET/POST /api/vectors/:id/similar`** (`k`, `maxDistance`, `filters`, `metric`, `mode`, `efSearch`, `skipCache`, `include*`), **`GET/HEAD/PUT/PATCH/DELETE /api/vectors/:id/metadata`**, **`GET/HEAD/PUT/DELETE /api/vectors/:id/text`**.
 - **`POST /api/distance`**: computes 1-to-N distances (`{"metric":"euclidean|cosine|...", "query":[...], "vectors":[[...], ...]}`).
@@ -72,3 +86,5 @@ Authentication uses constant-time `Authorization: Bearer <key>` comparison on al
 - `nbase-cli search-text <dir> <query> [--k <K>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]` / `search-text-batch <dir> <file.ndjson|-> [--k <K>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]` / `search-hybrid <dir> <q0,q1,...|-> <query_text> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]` / `search-hybrid-batch <dir> <file.ndjson|-> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]`
 - `nbase-cli rebuild <dir> [--threads <T>]` / `compact <dir>` / `checkpoint <dir>`
 - `nbase-cli import <dir> <file.ndjson|-> [--upsert] [--threads <T>]` / `export <dir> [file.ndjson|-] [--ids <id1,id2,...>] [--filter <json>] [--include-vectors|--no-vectors] [--include-meta|--no-meta] [--include-text|--no-text]`
+
+The CLI `get` comma-separated vector output and vector fields in JSON/NDJSON output use nine significant digits for float32 round-trip fidelity.

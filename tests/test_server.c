@@ -2550,7 +2550,7 @@ static void test_http_server_similar_batch_threads_and_2d_enrich(void) {
       &r));
   ASSERT_EQ_I64(r.status, 200);
   ASSERT_TRUE(strstr(r.body, "\"count\":3") != NULL);
-  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.9,0.1,0,0]") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.899999976,0.100000001,0,0]") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"metadata\":{\"grp\":\"b\"}") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"text\":\"doc three\"") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"text\":null") != NULL);
@@ -2663,7 +2663,7 @@ static void test_http_server_radius_batch_and_search_batch_max_distance(void) {
   ASSERT_TRUE(strstr(r.body, "\"id\":3") == NULL);
   ASSERT_TRUE(strstr(r.body, "\"text\":\"doc one\"") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"text\":null") != NULL);
-  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.9,0.1,0,0]") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.899999976,0.100000001,0,0]") != NULL);
   free(r.body);
 
   /* Method 405 and invalid maxDistance 400 checks */
@@ -2781,7 +2781,7 @@ static void test_http_server_similar_max_distance(void) {
   ASSERT_EQ_I64(r.status, 200);
   ASSERT_TRUE(strstr(r.body, "\"id\":2") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"id\":3") == NULL);
-  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.2,0,0,0]") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"vector\":[0.200000003,0,0,0]") != NULL);
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "POST", "/api/vectors/1/similar", NULL, "{\"maxDistance\":\"bad\"}", &r));

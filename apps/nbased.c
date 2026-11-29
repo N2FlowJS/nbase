@@ -2,6 +2,7 @@
 
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,8 @@ static void print_usage(const char *prog) {
       "  --metric <name>      Distance metric (env NBASE_METRIC, default euclidean)\n"
       "  --workers <n>        Worker threads (env NBASE_WORKERS, default 4)\n"
       "  --cache-size <n>     LRU query cache entries (env NBASE_CACHE_SIZE, default 0=off)\n"
+      "  --max-body-bytes <n> Max HTTP request body bytes (env NBASE_MAX_BODY_BYTES, default 8 MiB, max 64 MiB)\n"
+      "  --max-response-bytes <n> Max NDJSON export response bytes (env NBASE_MAX_RESPONSE_BYTES, default 64 MiB)\n"
       "  --api-key <key>      Optional Bearer API key (env NBASE_API_KEY / NBASE_API_KEYS)\n"
       "  --rate-limit <rps>   Max /api/* requests per sec (env NBASE_RATE_LIMIT, 0=off)\n"
       "  --cors-origin <orig> CORS Access-Control-Allow-Origin (env NBASE_CORS_ORIGIN / NBASE_CORS_ORIGINS)\n"
@@ -96,6 +99,20 @@ static bool parse_u32_arg(const char *s, uint32_t *out) {
   return true;
 }
 
+static bool parse_size_arg(const char *s, size_t *out) {
+  if (!s || !out || !s[0] || s[0] == '-') {
+    return false;
+  }
+  errno = 0;
+  char *endp = NULL;
+  unsigned long long value = strtoull(s, &endp, 10);
+  if (errno != 0 || endp == s || *endp != '\0' || value == 0ULL || value > (unsigned long long)SIZE_MAX) {
+    return false;
+  }
+  *out = (size_t)value;
+  return true;
+}
+
 int main(int argc, char **argv) {
   const char *host = getenv_nonempty("NBASE_HOST", "HOST");
   const char *port_env = getenv_nonempty("NBASE_PORT", "PORT");
@@ -104,6 +121,8 @@ int main(int argc, char **argv) {
   const char *metric_env = getenv_nonempty("NBASE_METRIC", NULL);
   const char *workers_env = getenv_nonempty("NBASE_WORKERS", NULL);
   const char *cache_env = getenv_nonempty("NBASE_CACHE_SIZE", NULL);
+  const char *body_env = getenv_nonempty("NBASE_MAX_BODY_BYTES", NULL);
+  const char *response_env = getenv_nonempty("NBASE_MAX_RESPONSE_BYTES", NULL);
   const char *api_key = getenv_nonempty("NBASE_API_KEY", "NBASE_API_KEYS");
   const char *rl_env = getenv_nonempty("NBASE_RATE_LIMIT", NULL);
   const char *cors_origin = getenv_nonempty("NBASE_CORS_ORIGIN", "NBASE_CORS_ORIGINS");
@@ -146,6 +165,8 @@ int main(int argc, char **argv) {
   }
 
   uint32_t cache_size = 0U;
+  size_t max_body_bytes = 0U;
+  size_t max_response_bytes = 0U;
   if (cache_env && cache_env[0] != '\0') {
     if (!parse_u32_arg(cache_env, &cache_size)) {
       fprintf(stderr, "Invalid NBASE_CACHE_SIZE: %s\n", cache_env);
@@ -205,6 +226,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid --cache-size\n");
         return 1;
       }
+    } else if (strcmp(argv[i], "--max-body-bytes") == 0) {
+      body_env = argv[++i];
+    } else if (strcmp(argv[i], "--max-response-bytes") == 0) {
+      response_env = argv[++i];
     } else if (strcmp(argv[i], "--api-key") == 0) {
       api_key = argv[++i];
     } else if (strcmp(argv[i], "--rate-limit") == 0) {
@@ -217,6 +242,19 @@ int main(int argc, char **argv) {
     } else {
       fprintf(stderr, "Unknown option: %s\n", argv[i]);
       print_usage(argv[0]);
+      return 1;
+    }
+  }
+
+  if (body_env && body_env[0] != '\0') {
+    if (!parse_size_arg(body_env, &max_body_bytes) || max_body_bytes > 64U * 1024U * 1024U) {
+      fprintf(stderr, "Invalid NBASE_MAX_BODY_BYTES / --max-body-bytes (must be 1..67108864): %s\n", body_env);
+      return 1;
+    }
+  }
+  if (response_env && response_env[0] != '\0') {
+    if (!parse_size_arg(response_env, &max_response_bytes)) {
+      fprintf(stderr, "Invalid NBASE_MAX_RESPONSE_BYTES / --max-response-bytes: %s\n", response_env);
       return 1;
     }
   }
@@ -289,6 +327,8 @@ int main(int argc, char **argv) {
   hcfg.bind_host = host;
   hcfg.port = port;
   hcfg.num_workers = workers;
+  hcfg.max_body_bytes = max_body_bytes;
+  hcfg.max_response_bytes = max_response_bytes;
   hcfg.api_key = (api_key && api_key[0] != '\0') ? api_key : NULL;
   hcfg.save_dir = (data_dir && data_dir[0] != '\0') ? data_dir : NULL;
   hcfg.max_requests_per_sec = rate_limit;

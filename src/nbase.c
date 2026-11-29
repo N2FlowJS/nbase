@@ -135,7 +135,7 @@ static char *join_path(const char *dir, const char *file) {
 }
 
 const char *nbase_version(void) {
-  return "1.22.0";
+  return "1.23.0";
 }
 
 const char *nbase_strerror(nbase_status_t status) {
@@ -288,6 +288,102 @@ static uint32_t default_worker_count(uint32_t requested) {
   return (ncpu > 8L) ? 8U : (uint32_t)ncpu;
 }
 
+static nbase_status_t db_rebuild_hnsw_for_store(const nbase_store_t *store, nbase_hnsw_t **out_hnsw) {
+  if (!store || !out_hnsw) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  *out_hnsw = NULL;
+  uint64_t seed = (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)store;
+  if (seed == 0ULL) {
+    seed = 1ULL;
+  }
+  nbase_hnsw_t *hnsw = NULL;
+  nbase_status_t st = nbase_hnsw_create(16U, 200U, 50U, seed, &hnsw);
+  if (st != NBASE_OK) {
+    return st;
+  }
+  if (store->active_count > 0U) {
+    uint32_t *active_slots = malloc((size_t)store->active_count * sizeof(*active_slots));
+    if (!active_slots) {
+      nbase_hnsw_destroy(hnsw);
+      return NBASE_ERR_NOMEM;
+    }
+    uint32_t count = 0U;
+    for (uint32_t slot = 0U; slot < store->slot_count; slot++) {
+      if (store->slot_flags[slot] == NBASE_SLOT_ACTIVE) {
+        active_slots[count++] = slot;
+      }
+    }
+    st = nbase_hnsw_insert_batch_mt(hnsw, store, active_slots, count, default_worker_count(0U));
+    free(active_slots);
+    if (st != NBASE_OK) {
+      nbase_hnsw_destroy(hnsw);
+      return st;
+    }
+  }
+  *out_hnsw = hnsw;
+  return NBASE_OK;
+}
+
+static nbase_status_t db_preserve_corrupt_hnsw(const char *idx_path, char **out_backup_path) {
+  if (!idx_path || !out_backup_path) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  *out_backup_path = NULL;
+  size_t path_len = strlen(idx_path);
+  if (path_len > SIZE_MAX - 48U) {
+    return NBASE_ERR_NOMEM;
+  }
+  char *backup_path = malloc(path_len + 48U);
+  if (!backup_path) {
+    return NBASE_ERR_NOMEM;
+  }
+  long pid = (long)getpid();
+  for (uint32_t attempt = 0U; attempt < 100U; attempt++) {
+    (void)snprintf(backup_path, path_len + 48U, "%s.corrupt.%ld.%u", idx_path, pid, attempt);
+    if (access(backup_path, F_OK) == 0) {
+      continue;
+    }
+    if (errno != ENOENT) {
+      free(backup_path);
+      return NBASE_ERR_IO;
+    }
+    if (rename(idx_path, backup_path) == 0) {
+      *out_backup_path = backup_path;
+      return NBASE_OK;
+    }
+    free(backup_path);
+    return NBASE_ERR_IO;
+  }
+  free(backup_path);
+  return NBASE_ERR_ALREADY_EXISTS;
+}
+
+static nbase_status_t db_repair_corrupt_hnsw(const nbase_store_t *store, const char *idx_path, nbase_hnsw_t **out_hnsw) {
+  nbase_hnsw_t *hnsw = NULL;
+  nbase_status_t st = db_rebuild_hnsw_for_store(store, &hnsw);
+  if (st != NBASE_OK) {
+    return st;
+  }
+  char *backup_path = NULL;
+  st = db_preserve_corrupt_hnsw(idx_path, &backup_path);
+  if (st == NBASE_OK) {
+    st = nbase_hnsw_save(hnsw, idx_path);
+  }
+  if (st != NBASE_OK) {
+    if (backup_path) {
+      (void)rename(backup_path, idx_path);
+    }
+    free(backup_path);
+    nbase_hnsw_destroy(hnsw);
+    return st;
+  }
+  fprintf(stderr, "nbase: rebuilt corrupt HNSW index from vector store; preserved %s\n", backup_path);
+  free(backup_path);
+  *out_hnsw = hnsw;
+  return NBASE_OK;
+}
+
 static nbase_status_t db_ensure_bm25_unlocked(nbase_db_t *db) {
   if (db->bm25 != NULL) {
     return NBASE_OK;
@@ -378,7 +474,7 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
 
   nbase_hnsw_t *hnsw = NULL;
   nbase_status_t idx_st = nbase_hnsw_load(idx_path, &hnsw);
-  if (idx_st != NBASE_OK && idx_st != NBASE_ERR_NOT_FOUND) {
+  if (idx_st != NBASE_OK && idx_st != NBASE_ERR_NOT_FOUND && idx_st != NBASE_ERR_CORRUPT) {
     nbase_store_destroy(store);
     free(vec_path);
     free(idx_path);
@@ -390,13 +486,20 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
 
   if (hnsw != NULL && (hnsw->node_count > store->slot_count || hnsw->active_nodes != store->active_count)) {
     nbase_hnsw_destroy(hnsw);
-    nbase_store_destroy(store);
-    free(vec_path);
-    free(idx_path);
-    free(meta_path);
-    free(bm25_path);
-    free(wal_path);
-    return NBASE_ERR_CORRUPT;
+    hnsw = NULL;
+    idx_st = NBASE_ERR_CORRUPT;
+  }
+  if (idx_st == NBASE_ERR_CORRUPT) {
+    st = db_repair_corrupt_hnsw(store, idx_path, &hnsw);
+    if (st != NBASE_OK) {
+      nbase_store_destroy(store);
+      free(vec_path);
+      free(idx_path);
+      free(meta_path);
+      free(bm25_path);
+      free(wal_path);
+      return st;
+    }
   }
 
   nbase_meta_store_t *meta = NULL;
@@ -892,6 +995,15 @@ static nbase_status_t db_add_unlocked(nbase_db_t *db, uint64_t id, const float *
   return NBASE_OK;
 }
 
+static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads);
+
+static void db_disable_hnsw_unlocked(nbase_db_t *db) {
+  nbase_hnsw_destroy(db->hnsw);
+  db->hnsw = NULL;
+  db->enable_hnsw = false;
+  db_cache_invalidate(db);
+}
+
 static nbase_status_t db_upsert_unlocked(nbase_db_t *db, uint64_t id, const float *vec, uint32_t dim) {
   if (dim != db->store->dim) {
     return NBASE_ERR_DIM_MISMATCH;
@@ -959,13 +1071,17 @@ nbase_status_t nbase_add(nbase_db_t *db, uint64_t id, const float *vec, uint32_t
   return st;
 }
 
-nbase_status_t nbase_add_batch(
+nbase_status_t nbase_add_batch_ex(
     nbase_db_t *db,
     const uint64_t *ids,
     const float *vectors,
     uint32_t count,
     uint32_t dim,
-    uint32_t num_threads) {
+    uint32_t num_threads,
+    uint32_t *out_added) {
+  if (out_added) {
+    *out_added = 0U;
+  }
   if (!db || (count > 0U && (!ids || !vectors))) {
     return NBASE_ERR_INVALID_ARG;
   }
@@ -1052,15 +1168,37 @@ nbase_status_t nbase_add_batch(
     }
   }
 
+  if (out_added) {
+    *out_added = count;
+  }
+
   if (db->hnsw != NULL) {
     uint32_t workers = default_worker_count(num_threads);
     st = nbase_hnsw_insert_batch_mt(db->hnsw, db->store, slots, count, workers);
+    if (st != NBASE_OK) {
+      nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers);
+      if (rebuild_st == NBASE_OK) {
+        st = NBASE_OK;
+      } else {
+        db_disable_hnsw_unlocked(db);
+      }
+    }
   }
 
   db_cache_invalidate(db);
   free(slots);
   pthread_rwlock_unlock(&db->rwlock);
   return st;
+}
+
+nbase_status_t nbase_add_batch(
+    nbase_db_t *db,
+    const uint64_t *ids,
+    const float *vectors,
+    uint32_t count,
+    uint32_t dim,
+    uint32_t num_threads) {
+  return nbase_add_batch_ex(db, ids, vectors, count, dim, num_threads, NULL);
 }
 
 nbase_status_t nbase_upsert(nbase_db_t *db, uint64_t id, const float *vec, uint32_t dim) {
@@ -1076,13 +1214,17 @@ nbase_status_t nbase_upsert(nbase_db_t *db, uint64_t id, const float *vec, uint3
   return st;
 }
 
-nbase_status_t nbase_upsert_batch(
+nbase_status_t nbase_upsert_batch_ex(
     nbase_db_t *db,
     const uint64_t *ids,
     const float *vectors,
     uint32_t count,
     uint32_t dim,
-    uint32_t num_threads) {
+    uint32_t num_threads,
+    uint32_t *out_applied) {
+  if (out_applied) {
+    *out_applied = 0U;
+  }
   if (!db || (count > 0U && (!ids || !vectors))) {
     return NBASE_ERR_INVALID_ARG;
   }
@@ -1130,6 +1272,7 @@ nbase_status_t nbase_upsert_batch(
   nbase_status_t st = NBASE_OK;
   uint32_t hnsw_cnt = 0U;
   uint32_t applied = 0U;
+  bool hnsw_needs_rebuild = false;
   for (uint32_t i = 0U; i < count; i++) {
     const float *v = vectors + (size_t)i * (size_t)dim;
     uint32_t existing_slot = NBASE_INVALID_SLOT;
@@ -1157,6 +1300,11 @@ nbase_status_t nbase_upsert_batch(
       uint32_t new_slot = NBASE_INVALID_SLOT;
       st = nbase_store_add(db->store, ids[i], v, &new_slot);
       if (st != NBASE_OK) {
+        nbase_status_t restore_st = nbase_store_restore_slot(db->store, del_slot);
+        hnsw_needs_rebuild = true;
+        if (restore_st != NBASE_OK) {
+          st = restore_st;
+        }
         break;
       }
       hnsw_slots[hnsw_cnt++] = new_slot;
@@ -1172,17 +1320,52 @@ nbase_status_t nbase_upsert_batch(
     }
   }
 
+  bool hnsw_failed = false;
+  nbase_status_t hnsw_error = NBASE_OK;
   if (st == NBASE_OK && db->hnsw != NULL && hnsw_cnt > 0U) {
     uint32_t workers = default_worker_count(num_threads);
     st = nbase_hnsw_insert_batch_mt(db->hnsw, db->store, hnsw_slots, hnsw_cnt, workers);
+    if (st != NBASE_OK) {
+      hnsw_failed = true;
+      hnsw_error = st;
+    }
+  }
+
+  if (db->hnsw != NULL && (applied > 0U || hnsw_needs_rebuild) && (st != NBASE_OK || hnsw_failed)) {
+    nbase_status_t operation_st = st;
+    uint32_t workers = default_worker_count(num_threads);
+    nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers);
+    if (rebuild_st == NBASE_OK) {
+      if (hnsw_failed && operation_st == hnsw_error) {
+        st = NBASE_OK;
+      }
+    } else {
+      db_disable_hnsw_unlocked(db);
+      if (st == NBASE_OK) {
+        st = rebuild_st;
+      }
+    }
   }
 
   if (applied > 0U) {
     db_cache_invalidate(db);
   }
+  if (out_applied) {
+    *out_applied = applied;
+  }
   free(hnsw_slots);
   pthread_rwlock_unlock(&db->rwlock);
   return st;
+}
+
+nbase_status_t nbase_upsert_batch(
+    nbase_db_t *db,
+    const uint64_t *ids,
+    const float *vectors,
+    uint32_t count,
+    uint32_t dim,
+    uint32_t num_threads) {
+  return nbase_upsert_batch_ex(db, ids, vectors, count, dim, num_threads, NULL);
 }
 
 nbase_status_t nbase_delete(nbase_db_t *db, uint64_t id) {
@@ -1225,6 +1408,7 @@ nbase_status_t nbase_delete_batch(
         st = ds;
         break;
       }
+      deleted++;
       if (db->wal != NULL) {
         ds = nbase_wal_append_id(db->wal, NBASE_WAL_OP_DELETE, ids[i]);
         if (ds != NBASE_OK) {
@@ -1232,7 +1416,6 @@ nbase_status_t nbase_delete_batch(
           break;
         }
       }
-      deleted++;
     }
   }
   pthread_rwlock_unlock(&db->rwlock);
@@ -1271,13 +1454,13 @@ nbase_status_t nbase_delete_by_filter(
       if (st != NBASE_OK) {
         break;
       }
+      deleted++;
       if (db->wal != NULL) {
         st = nbase_wal_append_id(db->wal, NBASE_WAL_OP_DELETE, id);
         if (st != NBASE_OK) {
           break;
         }
       }
-      deleted++;
     }
   }
   pthread_rwlock_unlock(&db->rwlock);

@@ -1,8 +1,8 @@
-# nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.22.0)
+# nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.23.0)
 
 `nbase` is a standalone, zero-dependency, pure-C11 (with header-only C++17 RAII wrapper [`include/nbase.hpp`](include/nbase.hpp)) embedded vector, metadata, graph, and full-text database engine (`libnbase.a` / `libnbase.so`), persistent HTTP/1.1 Keep-Alive REST daemon (`nbased`), and streaming NDJSON CLI (`nbase-cli`) with AVX2/NEON SIMD distance & quantization kernels, flat `mmap` storage, CRC32 Write-Ahead Log recovery, thread-safe LRU query result cache, typed binary metadata filtering & batch/filter deletion, DB-integrated & partitioned BM25 full-text + Hybrid RRF batch search, Dynamic Online Clustered Vector DB (`.nbcl`), IVF-PQ (parallel batch encoding), PQ, SIMD SQ8 (AVX2 encode/decode/distance), 1-bit Binary Quantization (`BQ`), multi-probe LSH, lock-striped parallel HNSW build & search, deterministic parallel K-Means++, MMR & metadata-weighted reranking, filtered k-NN graph & Union-Find community analytics, multi-partition durable LRU storage with full batch/rerank/graph parity & `memory_bytes` telemetry, Prometheus P50/P95/P99 `/metrics`, CORS & rate limiting, strict RFC 8259 JSON, installable `pkg-config` packaging, and native Docker deployment.
 
-## Architecture & Core Features (`v1.22.0`)
+## Architecture & Core Features (`v1.23.0`)
 
 - **C11 Public API** ([`include/nbase.h`](include/nbase.h)):
   - Single-DB handle (`nbase_db_t`): `create`, `open`, `open_mmap`, `open_wal`, `wal_enable`, `wal_checkpoint`, `save`, `close`, `add`, `add_batch`, `upsert`, `upsert_batch`, `delete`, `delete_batch`, `delete_by_filter`, `get`, `get_batch`, `contains`, `count`, `list_ids`, `set_meta`, `set_meta_batch`, `update_meta`, `update_meta_batch`, `delete_meta`, `delete_meta_batch`, `set_text`, `set_text_batch`, `delete_text`, `delete_text_batch`, `search`, `search_radius`, `search_radius_batch`, `find_similar`, `find_similar_batch`, `search_batch`, `search_text`, `search_text_batch`, `search_hybrid`, `search_hybrid_batch`, `rebuild_hnsw`, `rebuild_hnsw_mt`, `compact`, `cache_configure`, `cache_clear`, `stats` (with `text_docs`, `memory_bytes`, `cache_capacity`, `cache_entries`, `cache_hits`, `cache_misses`).
@@ -33,7 +33,7 @@
 ## Building, Installing & Testing
 
 ```bash
-# Release build & install (builds libnbase.a, libnbase.so.1 -> libnbase.so.1.22.0, nbased, nbase-cli, test_nbase, bench_nbase, libnbase.pc, nbase.hpp)
+# Release build & install (builds libnbase.a, libnbase.so.1 -> libnbase.so.1.23.0, nbased, nbase-cli, test_nbase, bench_nbase, libnbase.pc, nbase.hpp)
 cmake -S . -B /tmp/nbase-release -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/nbase-release -j
 ctest --test-dir /tmp/nbase-release --output-on-failure
@@ -57,9 +57,31 @@ ctest --test-dir /tmp/nbase-tsan --output-on-failure
 # Start natively with WAL persistence and LRU query cache
 ./nbased --host 0.0.0.0 --port 1307 --data-dir ./database --dim 128 --workers 4 --cache-size 256
 
-# Or via Docker Compose (exposes port 1307 with persistent volume /data)
+# Or via Docker Compose (Studio + REST API at http://localhost:1307, persistent volume nbase_studio_data)
+docker compose up -d --build
+
+# Docker CLI only (works without the Compose plugin; reads .env when present)
+sh docker/run.sh
+```
+
+`docker/run.sh` builds the image, recreates the `nbase-studio` container, keeps the `nbase_studio_data` volume, and waits for the container healthcheck before reporting success. If the replacement cannot start or become healthy, it attempts to restore the previous image with the configured volume and settings, prints recent logs, and exits with an error. Copy `.env.example` to `.env` to configure the host port, bind address, vector dimension, API key, rate limit, and other server settings. The Studio port binds to `127.0.0.1` by default. Set `STUDIO_BIND=0.0.0.0` to allow remote devices to connect; configure `NBASE_API_KEY` before exposing it beyond the local machine. The script can also use `NBASE_IMAGE`, `NBASE_CONTAINER`, and `NBASE_VOLUME` to change the image tag, container name, or persistent volume.
+
+Create a portable NDJSON backup of vector records, metadata, and searchable text with `sh docker/backup.sh` (requires Python 3.10+). The script uses the local Studio port and API key from `.env`, validates every exported record against restore limits (768 KiB per record), verifies the vector ID set before and after export, and writes the NDJSON plus a `.manifest.json` sidecar containing source version, dimension, metric, record count, and SHA-256. If a page exceeds the server response limit or the backup client's bounded 64 MiB read, export automatically retries it in smaller ID batches. Keep both files together. Set `NBASE_SERVER_URL` (or `NBASE_BACKUP_URL`) or `NBASE_BACKUP_DIR` to override the server URL or destination. Run backups while writes are quiescent; the REST export is not a transactionally frozen snapshot, so concurrent updates to existing IDs cannot be detected.
+
+Verify an existing backup offline with `sh docker/verify.sh ./backups/<file>.ndjson`. Verification checks strict JSON, record fields, consistent vector dimensions, duplicate IDs, and—when a sidecar is present—its checksum and metadata, without contacting a server. Legacy NDJSON backups without a sidecar remain supported.
+
+Restore a backup through `sh docker/restore.sh ./backups/<file>.ndjson`. Restore validates every record and the vector dimension before writing, checks all target IDs for conflicts in default add mode, then imports in bounded batches. When a sidecar exists, it confirms the checksum and dimensions and warns if the source version or metric differs; legacy files without a sidecar remain supported with a warning. Keep writes to the target quiescent between the conflict check and import; the REST API does not provide a transaction across batches. Pass `--upsert` to replace matching IDs, including clearing metadata and searchable text when the backup contains empty metadata or null text. The server commits each batch as it arrives, so earlier batches remain applied if a later request fails; inspect the target before retrying, since `--upsert` replaces matching IDs.
+
+Backup, restore, and verify commands return `0` on success, `2` for command-line usage errors, and `130` when interrupted before any uncertain writes. Code `3` means invalid backup data or an inconsistent server response; `4` means a server/API connection failure; `5` means a local filesystem or verification-database error. Restore returns `6` when IDs already exist in add mode, and `7` when a restore request was sent or interrupted and may have partially applied. Treat code `7` as requiring inspection of the target before retrying. An interrupted backup reports whether the NDJSON and manifest were already published.
+
+When moving an existing manually started `nbase-studio` container to Compose, remove the container first to free its name and port; the named database volume is preserved:
+
+```bash
+docker rm -f nbase-studio
 docker compose up -d --build
 ```
+
+The Docker image serves **nbase Studio** and proxies the REST API through the same origin. Open `http://localhost:1307` after startup; the database API is available under `/api/*`, with `/health`, `/stats`, and `/metrics` proxied as well. Set `STUDIO_PORT` in `.env` to change the host port and `STUDIO_BIND` to change the host interface. Data persists in the `nbase_studio_data` volume. Studio supports multiple saved connection profiles per browser; vector create, edit, delete, lookup and bulk deletion; bulk metadata and searchable-text updates; export of selected vectors or the full database as NDJSON (streamed to disk in browsers with File System Access support) and validated NDJSON imports; vector, BM25 text, hybrid and metadata search with filters; vector, radius, text and hybrid batch search; k-NN relationships and community analytics; rolling latency and query-cache telemetry; an interactive API playground; and database maintenance actions for save, WAL checkpoint, compaction, HNSW rebuild and query cache. Import validates duplicate IDs before writing, then checks target conflicts in add mode; use Upsert to replace existing IDs. Export and batch search split requests when server or Studio response limits require it. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
 
 ## Node.js & Python SDKs
 

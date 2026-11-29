@@ -514,6 +514,7 @@ void nbase_store_destroy(nbase_store_t *store);
 nbase_status_t nbase_store_add(nbase_store_t *store, uint64_t id, const float *vec, uint32_t *out_slot);
 nbase_status_t nbase_store_update_inplace(nbase_store_t *store, uint32_t slot, const float *vec);
 nbase_status_t nbase_store_delete(nbase_store_t *store, uint64_t id, uint32_t *out_slot);
+nbase_status_t nbase_store_restore_slot(nbase_store_t *store, uint32_t slot);
 void nbase_store_rollback_slot(nbase_store_t *store, uint32_t slot);
 nbase_status_t nbase_store_compact(nbase_store_t *store);
 bool nbase_store_find_slot(const nbase_store_t *store, uint64_t id, uint32_t *out_slot);

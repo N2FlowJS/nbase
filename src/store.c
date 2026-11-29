@@ -94,14 +94,7 @@ static bool id_map_find(const nbase_id_map_t *map, uint64_t key, uint32_t *out_s
   return false;
 }
 
-static nbase_status_t id_map_insert(nbase_id_map_t *map, uint64_t key, uint32_t slot) {
-  if ((map->count + map->tombstones + 1) * 100 >= map->cap * 65) {
-    size_t target = (map->count * 2 >= map->cap) ? map->cap * 2 : map->cap;
-    if (!id_map_rehash(map, target)) {
-      return NBASE_ERR_NOMEM;
-    }
-  }
-
+static nbase_status_t id_map_insert_raw(nbase_id_map_t *map, uint64_t key, uint32_t slot) {
   size_t mask = map->cap - 1;
   size_t idx = (size_t)hash_u64(key) & mask;
   size_t first_deleted = SIZE_MAX;
@@ -129,6 +122,16 @@ static nbase_status_t id_map_insert(nbase_id_map_t *map, uint64_t key, uint32_t 
   }
 
   return NBASE_ERR_NOMEM;
+}
+
+static nbase_status_t id_map_insert(nbase_id_map_t *map, uint64_t key, uint32_t slot) {
+  if ((map->count + map->tombstones + 1) * 100 >= map->cap * 65) {
+    size_t target = (map->count * 2 >= map->cap) ? map->cap * 2 : map->cap;
+    if (!id_map_rehash(map, target)) {
+      return NBASE_ERR_NOMEM;
+    }
+  }
+  return id_map_insert_raw(map, key, slot);
 }
 
 static bool id_map_delete(nbase_id_map_t *map, uint64_t key, uint32_t *out_slot) {
@@ -448,6 +451,20 @@ nbase_status_t nbase_store_delete(nbase_store_t *store, uint64_t id, uint32_t *o
   if (out_slot) {
     *out_slot = slot;
   }
+  return NBASE_OK;
+}
+
+nbase_status_t nbase_store_restore_slot(nbase_store_t *store, uint32_t slot) {
+  if (!store || store->mmap_backed || slot >= store->slot_count || store->slot_flags[slot] != NBASE_SLOT_TOMBSTONE) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  nbase_status_t st = id_map_insert_raw(&store->id_map, store->ids[slot], slot);
+  if (st != NBASE_OK) {
+    return st;
+  }
+  store->slot_flags[slot] = NBASE_SLOT_ACTIVE;
+  store->active_count++;
+  store->tombstone_count--;
   return NBASE_OK;
 }
 

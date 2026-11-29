@@ -23,7 +23,9 @@ struct nbase_json {
   bool b;
   double num;
   int64_t i64;
+  uint64_t u64;
   bool is_int;
+  bool is_uint64;
   char *str;
   nbase_json_t **items;
   size_t len;

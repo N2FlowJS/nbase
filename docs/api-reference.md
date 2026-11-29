@@ -14,7 +14,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 
 ## Version, Diagnostics & Distance
 
-- `const char *nbase_version(void);` -> `"1.22.0"`
+- `const char *nbase_version(void);` -> `"1.23.0"`
 - `const char *nbase_strerror(nbase_status_t status);`
 - `const char *nbase_simd_backend(void);` -> `"avx2+fma"`, `"neon"`, or `"scalar"`
 - `nbase_config_t nbase_config_default(uint32_t dim);` (`initial_capacity=64`, `enable_hnsw=true`, `hnsw_m=16`, `hnsw_ef_construction=200`, `hnsw_ef_search=50`, `cache_capacity=0`)
@@ -29,7 +29,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
   - `nbase_create`, `nbase_open`, `nbase_open_mmap`, `nbase_open_wal`
   - `nbase_wal_enable`, `nbase_wal_checkpoint`, `nbase_save`, `nbase_close`
 - **Vectors & Batch Operations**:
-  - `nbase_add`, `nbase_add_batch`, `nbase_upsert`, `nbase_upsert_batch`, `nbase_delete`, `nbase_delete_batch`, `nbase_delete_by_filter`, `nbase_get`, `nbase_get_batch`, `nbase_contains`, `nbase_count`, `nbase_list_ids`
+  - `nbase_add`, `nbase_add_batch`, `nbase_add_batch_ex`, `nbase_upsert`, `nbase_upsert_batch`, `nbase_upsert_batch_ex`, `nbase_delete`, `nbase_delete_batch`, `nbase_delete_by_filter`, `nbase_get`, `nbase_get_batch`, `nbase_contains`, `nbase_count`, `nbase_list_ids`
 - **Metadata**:
   - `nbase_set_meta`, `nbase_set_meta_batch`, `nbase_update_meta`, `nbase_update_meta_batch`, `nbase_get_meta`, `nbase_delete_meta`, `nbase_delete_meta_batch`, `nbase_foreach_meta`, `nbase_query_meta` (`nbase_meta_batch_item_t`)
 - **Vector, Text & Hybrid Search**:
