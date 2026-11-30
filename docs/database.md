@@ -4,7 +4,7 @@
 
 - **`nbase_create(&cfg, &out_db)`**: Initializes an in-memory vector store, metadata store, optional HNSW graph (`cfg.enable_hnsw`), RW lock, and LRU query cache (`cfg.cache_capacity`).
 - **`nbase_save(db, dir_path)`**: Atomically writes `vectors.nbv`, `hnsw.nbi` (when HNSW is enabled), `meta.nbm` (when metadata exists), and `bm25.nbbm` (when text docs exist).
-- **`nbase_open(dir_path, &out_db)`**: Loads persisted snapshots into memory and replays `wal.nbw` if present.
+- **`nbase_open(dir_path, &out_db)`**: Loads persisted snapshots into memory and replays `wal.nbw` if present. If `hnsw.nbi` is corrupt, truncated, or its node counts disagree with the vector store, the index is rebuilt from active vectors; the old file is preserved as `hnsw.nbi.corrupt.<pid>.<n>` and the rebuilt index is written atomically. Corrupt vector, metadata, or WAL files still fail startup so their contents are not silently replaced. An unsupported HNSW file version returns `NBASE_ERR_UNSUPPORTED` and is not overwritten.
 - **`nbase_open_mmap(dir_path, &out_db)`**: Maps `vectors.nbv` read-only with zero heap copy for vector payloads (`mmap_backed = true`; write/mutation operations return `NBASE_ERR_UNSUPPORTED`).
 - **`nbase_open_wal(dir_path, &out_db)`**: Opens directory, replays any uncheckpointed `wal.nbw` frames, and keeps `wal.nbw` attached so all subsequent mutations are crash-safe.
 
@@ -12,6 +12,7 @@
 
 - Call `nbase_wal_enable(db, dir_path)` on a live DB to write a baseline checkpoint and begin appending binary CRC32-protected `nbw_frame_hdr_t` frames (`ADD`, `UPSERT`, `DELETE`, `SET_META`, `UPDATE_META`, `DELETE_META`, `COMPACT`, `SET_TEXT`, `DELETE_TEXT`).
 - Partial/torn tail frames left by power loss or mid-write crashes are automatically detected and truncated cleanly on replay.
+- Batched vector appends roll back to the pre-append file offset and restore the next sequence number if a write or `fsync` fails, so a failed batch does not leave a partial frame group behind.
 - `nbase_wal_checkpoint(db)` atomically persists full state and resets `wal.nbw`.
 
 ## Compaction & Index Maintenance

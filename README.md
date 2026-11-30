@@ -90,7 +90,7 @@ The `sdk/` directory contains Node.js and Python HTTP clients for the `nbased` R
 ```js
 import { NBaseClient } from "@n2flowjs/nbase";
 const db = new NBaseClient({ url: "http://localhost:1307", apiKey: process.env.NBASE_API_KEY });
-await db.add(1, [0.1, 0.2, 0.3], { metadata: { category: "demo" } });
+await db.add("1", [0.1, 0.2, 0.3], { metadata: { category: "demo" } });
 const hits = await db.search([0.1, 0.2, 0.3], 5);
 ```
 
@@ -101,7 +101,7 @@ db.add(1, [0.1, 0.2, 0.3], metadata={"category": "demo"})
 hits = db.search([0.1, 0.2, 0.3], k=5)
 ```
 
-See [`sdk/README.md`](sdk/README.md) for package details and [`sdk/python/README.md`](sdk/python/README.md) for the Python client.
+See [`sdk/README.md`](sdk/README.md) for package details, [`sdk/python/README.md`](sdk/python/README.md) for the Python client, and [`docs/sdks.md`](docs/sdks.md) for shared behavior, ID handling, and validation.
 
 ## Example Usage (Metadata Filter & Parallel Batch Search)
 
@@ -145,3 +145,13 @@ int main(void) {
   return 0;
 }
 ```
+
+## Documentation
+
+- [`docs/README.md`](docs/README.md) — Documentation index and key capabilities
+- [`docs/installation.md`](docs/installation.md) — Build, install, `pkg-config`, Docker, and environment variables
+- [`docs/getting-started.md`](docs/getting-started.md) — C11, C++17, `nbase-cli`, REST, and Studio quickstarts
+- [`docs/studio.md`](docs/studio.md) — nbase Studio, Docker deployment, and backup/restore tooling
+- [`docs/sdks.md`](docs/sdks.md) — Node.js and Python SDK overview
+- [`docs/server.md`](docs/server.md) — `nbased` daemon, HTTP endpoints, and `nbase-cli` commands
+- [`docs/api-reference.md`](docs/api-reference.md) — C11 (`nbase.h`) and C++17 (`nbase.hpp`) symbol reference

@@ -1,0 +1,134 @@
+# nbase Studio, Docker & Backups
+
+**nbase Studio** is a browser application bundled into the Docker image. It talks to the `nbased` REST API through the same origin, so no separate frontend build or CORS configuration is required for the default deployment.
+
+The image runs two processes under `docker/entrypoint.sh`:
+
+- `nginx-light` on port `80`, serving Studio and proxying `/api/*`, `/health`, `/stats`, and `/metrics` to `nbased`.
+- `nbased` on `127.0.0.1:1307` inside the container, backed by the `/data` volume.
+
+## Quick Start
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+curl -fsS http://127.0.0.1:1307/health
+```
+
+Open <http://127.0.0.1:1307> for Studio. The REST API is available on the same origin under `/api/*`.
+
+Without the Compose plugin, use the standalone Docker helper:
+
+```bash
+sh docker/run.sh
+```
+
+`docker/run.sh` builds the image, recreates the `nbase-studio` container, keeps the configured data volume, and waits up to 300 seconds for the healthcheck. If the new container fails to start or become healthy, it attempts to restore the previous image with the same volume and settings, prints recent logs, and exits non-zero.
+
+To move an existing manually started container to Compose, remove it first so its name and port are free. The named volume is preserved:
+
+```bash
+docker rm -f nbase-studio
+docker compose up -d --build
+```
+
+## Configuration
+
+Copy `.env.example` to `.env` and adjust the values. Explicitly exported environment variables take precedence over `.env`.
+
+| Variable | Default | Description |
+|---|---|---|
+| `STUDIO_PORT` | `1307` | Host port for Studio and the proxied REST API |
+| `STUDIO_BIND` | `127.0.0.1` | Host interface to bind; set `0.0.0.0` only for intentional remote access |
+| `NBASE_IMAGE` | `nbase:local` | Docker image tag built and run by Compose / `docker/run.sh` |
+| `NBASE_CONTAINER` | `nbase-studio` | Container name |
+| `NBASE_VOLUME` | `nbase_studio_data` | Named volume mounted at `/data` |
+| `NBASE_DIM` | `128` | Vector dimension for a new database |
+| `NBASE_METRIC` | `euclidean` | Distance metric |
+| `NBASE_WORKERS` | `4` | `nbased` worker threads (`1..32`) |
+| `NBASE_CACHE_SIZE` | `256` | LRU query cache entries (`0` disables) |
+| `NBASE_MAX_BODY_BYTES` | `8388608` | Maximum HTTP request body; the Nginx proxy ceiling is 64 MiB |
+| `NBASE_MAX_RESPONSE_BYTES` | `67108864` | Maximum NDJSON export response |
+| `NBASE_API_KEY` | *(empty)* | Bearer token required by `/api/*` when set |
+| `NBASE_RATE_LIMIT` | `0` | Maximum `/api/*` requests per second (`0` disables) |
+| `NBASE_CORS_ORIGIN` | *(empty)* | Exact browser origin allowed to call the API, or `*` |
+
+Security defaults are intentionally local-only. Before exposing Studio beyond `127.0.0.1`, set `STUDIO_BIND=0.0.0.0`, configure `NBASE_API_KEY`, and restrict `NBASE_CORS_ORIGIN` when a different browser origin is used.
+
+## Studio Features
+
+- Multiple saved connection profiles per browser.
+- Vector create, edit, delete, lookup, and bulk deletion.
+- Bulk metadata and searchable-text updates.
+- NDJSON export of selected vectors or the full database, with streamed downloads where the browser supports the File System Access API.
+- Validated NDJSON import with duplicate-ID checks and add/upsert modes.
+- Vector, BM25 text, hybrid, and metadata search with filters.
+- Vector, radius, text, and hybrid batch search.
+- k-NN relationship and community analytics.
+- Rolling latency and query-cache telemetry.
+- Interactive API playground.
+- Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
+
+Studio splits export and batch-search requests when the server response limit requires it. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
+
+## Backup, Verify & Restore
+
+The helper scripts require Python 3.10+ and read `.env` automatically. They use `NBASE_SERVER_URL` (or `NBASE_BACKUP_URL`) when set, otherwise `http://127.0.0.1:${STUDIO_PORT}`.
+
+### Create a backup
+
+```bash
+sh docker/backup.sh
+```
+
+The backup is written to `./backups/nbase-<timestamp>.ndjson` by default, together with `nbase-<timestamp>.ndjson.manifest.json`. The manifest records the source version, dimension, metric, record count, and SHA-256. Set `NBASE_BACKUP_DIR` to change the destination.
+
+The script validates every exported record against restore limits (768 KiB per record), verifies the vector ID set before and after export, and retries oversized pages in smaller ID batches. Keep the NDJSON file and its manifest together. Run backups while writes are quiescent: the REST export is not a transactionally frozen snapshot, so concurrent updates to existing IDs cannot be detected.
+
+### Verify a backup offline
+
+```bash
+sh docker/verify.sh ./backups/nbase-20261130T120000Z.ndjson
+```
+
+Verification does not contact a server. It checks strict JSON, required record fields, consistent vector dimensions, duplicate IDs, and, when a manifest is present, the checksum and metadata. Legacy NDJSON files without a manifest are still accepted.
+
+### Restore a backup
+
+```bash
+sh docker/restore.sh ./backups/nbase-20261130T120000Z.ndjson
+```
+
+Restore validates every record and the vector dimension before writing, checks all target IDs for conflicts in add mode, and imports in bounded batches. With a manifest it also confirms the checksum and dimension, and warns when the source version or metric differs.
+
+Pass `--upsert` to replace matching IDs, including clearing metadata and searchable text when the backup contains an empty metadata object or `null` text:
+
+```bash
+sh docker/restore.sh ./backups/nbase-20261130T120000Z.ndjson --upsert
+```
+
+Keep writes to the target quiescent between the conflict check and the import. The REST API does not provide a transaction across batches: the server commits each batch as it arrives, so earlier batches remain applied if a later request fails. Inspect the target before retrying, especially with `--upsert`.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Success |
+| `2` | Command-line usage error |
+| `3` | Invalid backup data or inconsistent server response |
+| `4` | Server/API connection failure |
+| `5` | Local filesystem or verification-database error |
+| `6` | Restore conflict: IDs already exist in add mode |
+| `7` | Restore was sent or interrupted and may have partially applied; inspect the target before retrying |
+| `130` | Interrupted before any uncertain writes |
+
+An interrupted backup reports whether the NDJSON file and manifest were already published.
+
+## Image Details
+
+- Runtime base: `debian:bookworm-slim` with `nginx-light` and `curl`.
+- Static Studio assets are copied to `/usr/share/nginx/html/studio`.
+- Nginx security headers include CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`.
+- Request bodies are capped at 64 MiB by Nginx; keep `NBASE_MAX_BODY_BYTES` at or below that value.
+- The container healthcheck verifies `/studio-health`, `/`, `/app.js`, `/style.css`, and `/health`.
+- Data persists in the configured named volume at `/data`.

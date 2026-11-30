@@ -28,8 +28,10 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 - **Lifecycle & WAL**:
   - `nbase_create`, `nbase_open`, `nbase_open_mmap`, `nbase_open_wal`
   - `nbase_wal_enable`, `nbase_wal_checkpoint`, `nbase_save`, `nbase_close`
+  - `nbase_open` rebuilds a corrupt HNSW index, or one whose node counts disagree with the vector store, from the active vectors and preserves the old file as `hnsw.nbi.corrupt.<pid>.<n>`. An index with an unsupported file version returns `NBASE_ERR_UNSUPPORTED` instead of being overwritten.
 - **Vectors & Batch Operations**:
   - `nbase_add`, `nbase_add_batch`, `nbase_add_batch_ex`, `nbase_upsert`, `nbase_upsert_batch`, `nbase_upsert_batch_ex`, `nbase_delete`, `nbase_delete_batch`, `nbase_delete_by_filter`, `nbase_get`, `nbase_get_batch`, `nbase_contains`, `nbase_count`, `nbase_list_ids`
+  - `nbase_add_batch_ex(db, ids, vectors, count, dim, num_threads, out_added)` and `nbase_upsert_batch_ex(db, ids, vectors, count, dim, num_threads, out_applied)` report how many records were written before a failure; pass `NULL` for the out parameter when the count is not needed. `nbase_add_batch` and `nbase_upsert_batch` are wrappers that discard the count.
 - **Metadata**:
   - `nbase_set_meta`, `nbase_set_meta_batch`, `nbase_update_meta`, `nbase_update_meta_batch`, `nbase_get_meta`, `nbase_delete_meta`, `nbase_delete_meta_batch`, `nbase_foreach_meta`, `nbase_query_meta` (`nbase_meta_batch_item_t`)
 - **Vector, Text & Hybrid Search**:
@@ -76,6 +78,8 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 ## Embeddable HTTP/1.1 Server (`nbase_http_server_t`)
 
 - `nbase_http_config_default`, `nbase_http_server_start`, `nbase_http_server_port`, `nbase_http_server_stop`
+- `nbase_http_config_t` fields: `bind_host`, `port`, `num_workers`, `max_body_bytes`, `max_response_bytes`, `socket_timeout_ms`, `api_key`, `save_dir`, `max_requests_per_sec`, `cors_origin`. Defaults are `127.0.0.1:3000`, `4` workers, an `8 MiB` body limit, a `64 MiB` NDJSON response limit, a `5000 ms` socket timeout, and authentication/rate limiting/CORS disabled.
+- `max_response_bytes` is enforced per export response; an oversized export returns HTTP `413`. `max_body_bytes` is checked before parsing a request body.
 
 ## C++17 Header-Only Wrapper (`include/nbase.hpp`)
 

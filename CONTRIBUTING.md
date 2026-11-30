@@ -1,12 +1,15 @@
 # Contributing to NBase
 
-Thank you for contributing to **NBase** (`v1.0.0`), written in pure C11 with a header-only C++17 RAII wrapper.
+Thank you for contributing to **NBase** (`v1.23.0`), written in pure C11 with a header-only C++17 RAII wrapper.
 
 ## Repository Layout
 
 - `include/` — Public C11 API ([`include/nbase.h`](include/nbase.h)) and header-only C++17 wrapper ([`include/nbase.hpp`](include/nbase.hpp))
 - `src/` — Core engine modules (`distance.c`, `store.c`, `hnsw.c`, `meta.c`, `wal.c`, `bm25.c`, `rerank.c`, `kmeans.c`, `pq.c`, `ivfpq.c`, `sq8.c`, `bq.c`, `lsh.c`, `clustered.c`, `partitioned.c`, `json.c`, `http_server.c`, `nbase.c`)
 - `apps/` — CLI (`nbase_cli.c`) and HTTP/1.1 REST daemon (`nbased.c`)
+- `studio/` — Static browser UI served by the Docker image
+- `docker/` — Nginx config, container entrypoint, Docker CLI helper, and Python backup/verify/restore tooling
+- `sdk/` — Node.js (`@n2flowjs/nbase`) and Python REST clients
 - `tests/` — C11 unit, integration, HTTP, sanitizer, and TSan test suite (`test_main.c`)
 - `bench/` — Performance benchmark suite (`bench_nbase.c`)
 - `cmake/` — `libnbase.pc.in` pkg-config template

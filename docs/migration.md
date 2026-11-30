@@ -1,6 +1,8 @@
-# Migration Guide: `@n2flowjs/nbase` (`v0.3.x` Node.js) to `nbase v1.0.0` (Pure C11 / C++17)
+# Migration Guide: Legacy `@n2flowjs/nbase` (`v0.3.x`) to `nbase v1.23.0`
 
-`nbase v1.0.0` replaces the Node.js/TypeScript runtime with the zero-dependency C11/C++17 engine (`libnbase`, `nbased`, `nbase-cli`) for native speed, predictable memory bounds, SIMD vector kernels, WAL crash safety, and compact Docker deployment.
+The original Node.js/TypeScript runtime was replaced by the zero-dependency C11/C++17 engine (`libnbase`, `nbased`, `nbase-cli`) for native speed, predictable memory bounds, SIMD vector kernels, WAL crash safety, and compact Docker deployment. The npm package `@n2flowjs/nbase` still exists, but since `v1.0.0` it ships a Node.js REST client for the C11 engine rather than the embedded TypeScript database; see [Node.js & Python SDKs](sdks.md).
+
+Current version: `nbase v1.23.0`. New deployments should target the current API directly; this guide preserves the legacy environment-variable mapping and code correspondence for teams upgrading from the embedded Node.js implementation.
 
 ## 1. Docker & Environment Variable Mapping
 
@@ -18,7 +20,10 @@ Existing REST server deployments using Node.js environment variables continue to
 
 ## 2. REST API Differences
 
-- **IDs**: Vector IDs in `nbase v1.0.0` are 64-bit unsigned integers (`uint64_t`, including `0` and `UINT64_MAX`) passed as JSON numbers or unsigned numeric strings (`"123"`).
+- **IDs**: Vector IDs are 64-bit unsigned integers (`uint64_t`, including `0` and `UINT64_MAX`). The API accepts exact JSON `uint64` integer tokens and decimal strings (`"123"`); send IDs as strings from JavaScript or any client whose JSON number type cannot represent every `uint64` exactly.
+- **Float precision**: Vectors are stored as `float32`. JSON responses and NDJSON exports use nine significant digits, so parsing and restoring a vector preserves its value exactly.
+- **Request & response limits**: HTTP bodies default to `8 MiB` (`NBASE_MAX_BODY_BYTES`); NDJSON exports are capped at `64 MiB` (`NBASE_MAX_RESPONSE_BYTES`) and return HTTP `413` when the limit is exceeded.
+- **Partial writes**: A failure after some vectors were applied returns HTTP `500` with `{"partial":true,"vectors_written":N}`. Inspect those IDs before retrying.
 - **Endpoints preserved**:
   - `GET /health`, `GET /stats`, `GET /metrics` (now Prometheus format with P50/P95/P99 latency and `nbase_memory_bytes` / `nbase_cache_*`)
   - `POST /api/vectors`, `GET/PUT/DELETE /api/vectors/:id`, `GET /api/vectors/:id/exists`, `GET /api/vectors/:id/similar`, `PATCH /api/vectors/:id/metadata`

@@ -1,4 +1,4 @@
-# Benchmarks (`nbase v1.0.0`)
+# Benchmarks
 
 Build and run the standalone C11 Release benchmark binary locally:
 
@@ -7,6 +7,8 @@ cmake -S . -B /tmp/nbase-release -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/nbase-release --target bench_nbase -j
 /tmp/nbase-release/bench_nbase
 ```
+
+The tables below are the measured reference baseline from `libnbase v1.0.0` on `x86_64` with the `avx2+fma` SIMD backend. The current version is `v1.23.0`; absolute numbers depend on the host CPU and are intended as a relative baseline rather than a live measurement.
 
 ## Measured Reference Results (`libnbase 1.0.0`, `x86_64`, SIMD backend: `avx2+fma`)
 

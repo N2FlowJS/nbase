@@ -67,7 +67,7 @@ Metadata filters accept an equality object such as `{"category":"books"}` or a c
 - **`POST /api/search/hybrid`**: Vector + BM25 RRF fusion (`query`, `text`, `k`, `alpha`, `rrfK`, `skipCache`, `include*`).
 - **`POST /api/search/hybrid/batch`**: multi-query parallel hybrid RRF search (`queries` array of `{"query":[...], "text":"..."}`, `k`, `alpha`, `rrfK`, `metric`, `mode`, `efSearch`, optional `threads` `0..64`, `skipCache`, `filters`, `include*`).
 - **`POST /api/search/relationships`** & **`POST /api/search/communities`**: k-NN edge extraction and Union-Find community labels (`kNeighbors`, `maxDistance`, optional `filters`).
-- **`POST /api/admin/save`**, **`POST /api/admin/checkpoint`**, **`POST /api/admin/compact`**, **`POST /api/admin/rebuild`**, **`POST /api/admin/cache`** (`{"max_entries": 256, "clear": false}`).
+- **`POST /api/admin/save`**, **`POST /api/admin/checkpoint`**, **`POST /api/admin/compact`**, **`POST /api/admin/rebuild`**, **`POST /api/admin/cache`** (`{"max_entries": 256, "clear": false}`). `save` checkpoints the WAL first and falls back to `nbase_save` when no save directory is configured.
 
 ## CLI Tool (`nbase-cli`)
 

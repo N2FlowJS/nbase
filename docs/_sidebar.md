@@ -4,12 +4,16 @@
   * [Getting Started](getting-started.md)
   * [Migration from Node.js](migration.md)
 
+* Deployment & Clients
+  * [nbase Studio, Docker & Backups](studio.md)
+  * [Node.js & Python SDKs](sdks.md)
+  * [HTTP/1.1 Server & CLI](server.md)
+
 * Core Concepts
   * [Database Lifecycle & Durability](database.md)
   * [Vector Index Types](vector-databases.md)
   * [Search, Metadata & Reranking](search-techniques.md)
   * [Quantization & Binary Formats](advanced-features.md)
-  * [HTTP/1.1 Server & CLI](server.md)
 
 * Reference & Development
   * [API Reference (C11 & C++17)](api-reference.md)

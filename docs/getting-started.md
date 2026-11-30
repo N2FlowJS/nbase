@@ -112,3 +112,16 @@ curl -s -X POST http://127.0.0.1:1307/api/search \
 curl -s http://127.0.0.1:1307/stats
 curl -s http://127.0.0.1:1307/metrics
 ```
+
+Vector IDs span the full `uint64` range. Send IDs as JSON strings (for example `"18446744073709551615"`) from JavaScript or any client whose JSON number type cannot represent every `uint64` exactly. Vector values are `float32`, and JSON/NDJSON responses use nine significant digits so a parsed vector round-trips exactly.
+
+## 5. Docker & nbase Studio
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+Open <http://127.0.0.1:1307> for **nbase Studio**, a browser UI for vector CRUD, metadata/text editing, search, batch search, NDJSON import/export, graph analytics, telemetry, an API playground, and maintenance actions. The same origin proxies the REST API under `/api/*`, so the default deployment needs no CORS setup.
+
+Without Compose, use `sh docker/run.sh`. Configure the host port with `STUDIO_PORT` and the bind interface with `STUDIO_BIND` (default `127.0.0.1`). Set `NBASE_API_KEY` before exposing Studio beyond the local machine. See [nbase Studio, Docker & Backups](studio.md) for deployment, configuration, backup, verify, and restore details.
