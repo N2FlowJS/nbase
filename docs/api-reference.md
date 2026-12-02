@@ -62,8 +62,8 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 ## Dynamic Online Clustered DB (`nbase_clustered_t`, `.nbcl`)
 
 - `nbase_clustered_config_default`, `nbase_clustered_create`, `nbase_clustered_destroy`
-- `nbase_clustered_add`, `nbase_clustered_add_batch`, `nbase_clustered_upsert`, `nbase_clustered_upsert_batch`, `nbase_clustered_delete`, `nbase_clustered_delete_batch`, `nbase_clustered_get`, `nbase_clustered_get_batch`, `nbase_clustered_contains`, `nbase_clustered_list_ids`
-- `nbase_clustered_recluster`, `nbase_clustered_compact`, `nbase_clustered_search`, `nbase_clustered_search_filtered`, `nbase_clustered_search_radius`, `nbase_clustered_search_radius_batch`, `nbase_clustered_find_similar`, `nbase_clustered_find_similar_batch`, `nbase_clustered_search_batch`, `nbase_clustered_search_batch_filtered`, `nbase_clustered_stats` (includes `memory_bytes`), `nbase_clustered_save`, `nbase_clustered_load`
+- `nbase_clustered_add`, `nbase_clustered_add_batch`, `nbase_clustered_upsert`, `nbase_clustered_upsert_batch`, `nbase_clustered_delete`, `nbase_clustered_delete_batch`, `nbase_clustered_get`, `nbase_clustered_get_batch`, `nbase_clustered_contains`, `nbase_clustered_contains_batch`, `nbase_clustered_list_ids`
+- `nbase_clustered_recluster`, `nbase_clustered_compact`, `nbase_clustered_search`, `nbase_clustered_search_filtered`, `nbase_clustered_search_radius`, `nbase_clustered_search_radius_batch`, `nbase_clustered_find_similar`, `nbase_clustered_find_similar_batch`, `nbase_clustered_find_similar_radius`, `nbase_clustered_find_similar_radius_batch`, `nbase_clustered_search_batch`, `nbase_clustered_search_batch_filtered`, `nbase_clustered_stats` (includes `memory_bytes`), `nbase_clustered_save`, `nbase_clustered_load`
 
 ## Quantization, Approximate Indexes & Standalone BM25
 

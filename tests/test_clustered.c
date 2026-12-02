@@ -1032,6 +1032,142 @@ static void test_clustered_search_radius_batch_and_tsan(void) {
   free(ids);
 }
 
+typedef struct cl_rad_tsan_ctx {
+  nbase_clustered_t *cl;
+  atomic_bool stop;
+  atomic_int errors;
+} cl_rad_tsan_ctx_t;
+
+static bool cl_even_id_filter(uint64_t id, void *ctx) {
+  (void)ctx;
+  return (id % 2ULL) == 0ULL;
+}
+
+static void *cl_rad_tsan_reader(void *raw) {
+  cl_rad_tsan_ctx_t *ctx = (cl_rad_tsan_ctx_t *)raw;
+  uint64_t cids[4] = {1ULL, 2ULL, 9999ULL, 4ULL};
+  uint64_t qids[2] = {1ULL, 2ULL};
+  nbase_result_t res[16];
+  uint32_t cnts[2];
+  while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+    bool found[4] = {false};
+    uint32_t ex_cnt = 0U;
+    if (nbase_clustered_contains_batch(ctx->cl, cids, 4U, found, &ex_cnt) != NBASE_OK ||
+        !found[0] || !found[1] || found[2] || !found[3] || ex_cnt != 3U) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    if (nbase_clustered_find_similar_radius_batch(
+            ctx->cl, qids, 2U, 0.6f, 8U, 4U, 2U, NULL, NULL, res, cnts) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+  }
+  return NULL;
+}
+
+static void test_clustered_contains_batch_and_find_similar_radius_tsan(void) {
+  const uint32_t dim = 4U;
+  nbase_clustered_config_t cfg = nbase_clustered_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.max_clusters = 4U;
+  cfg.seed = 777ULL;
+  nbase_clustered_t *cl = NULL;
+  ASSERT_STATUS(nbase_clustered_create(&cfg, &cl), NBASE_OK);
+
+  for (uint64_t i = 1ULL; i <= 20ULL; i++) {
+    float v[4] = {(float)i * 0.1f, 0.0f, 0.0f, 0.0f};
+    ASSERT_STATUS(nbase_clustered_add(cl, i, v, dim), NBASE_OK);
+  }
+
+  /* 1. contains_batch */
+  uint64_t q_exists[5] = {1ULL, 500ULL, 10ULL, 1ULL, 20ULL};
+  bool found[5] = {false};
+  uint32_t ex_cnt = 0U;
+  ASSERT_STATUS(nbase_clustered_contains_batch(cl, q_exists, 5U, found, &ex_cnt), NBASE_OK);
+  ASSERT_TRUE(found[0] && !found[1] && found[2] && found[3] && found[4]);
+  ASSERT_EQ_U64(ex_cnt, 4ULL);
+  ASSERT_STATUS(nbase_clustered_contains_batch(cl, NULL, 0U, NULL, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 0ULL);
+  ASSERT_STATUS(nbase_clustered_contains_batch(cl, q_exists, 1U, NULL, NULL), NBASE_ERR_INVALID_ARG);
+
+  /* 2. find_similar_radius */
+  nbase_result_t sres[16];
+  uint32_t scnt = 0U;
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius(cl, 10ULL, 0.25f, 16U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_OK);
+  ASSERT_TRUE(scnt >= 2U);
+  for (uint32_t i = 0U; i < scnt; i++) {
+    ASSERT_TRUE(sres[i].id != 10ULL);
+    ASSERT_TRUE(sres[i].distance <= 0.25f + 1e-5f);
+  }
+  uint32_t fcnt = 0U;
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius(
+          cl, 10ULL, 0.25f, 16U, 4U, cl_even_id_filter, NULL, sres, &fcnt),
+      NBASE_OK);
+  for (uint32_t i = 0U; i < fcnt; i++) {
+    ASSERT_TRUE((sres[i].id % 2ULL) == 0ULL && sres[i].id != 10ULL);
+  }
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius(cl, 9999ULL, 0.5f, 4U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius(cl, 10ULL, NAN, 4U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_INVALID_ARG);
+
+  /* 3. find_similar_radius_batch: 1t vs 4t parity + edge cases */
+  uint64_t batch_ids[3] = {1ULL, 10ULL, 20ULL};
+  nbase_result_t b1[3U * 8U];
+  nbase_result_t b4[3U * 8U];
+  uint32_t c1[3] = {0};
+  uint32_t c4[3] = {0};
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius_batch(
+          cl, batch_ids, 3U, 0.25f, 8U, 4U, 1U, NULL, NULL, b1, c1),
+      NBASE_OK);
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius_batch(
+          cl, batch_ids, 3U, 0.25f, 8U, 4U, 4U, NULL, NULL, b4, c4),
+      NBASE_OK);
+  for (uint32_t q = 0U; q < 3U; q++) {
+    ASSERT_EQ_U64(c1[q], c4[q]);
+    for (uint32_t j = 0U; j < c1[q]; j++) {
+      ASSERT_EQ_U64(b1[q * 8U + j].id, b4[q * 8U + j].id);
+      ASSERT_TRUE(b4[q * 8U + j].id != batch_ids[q]);
+    }
+  }
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius_batch(
+          cl, batch_ids, 0U, 0.25f, 8U, 4U, 2U, NULL, NULL, NULL, NULL),
+      NBASE_OK);
+  uint64_t miss_ids[2] = {1ULL, 9999ULL};
+  ASSERT_STATUS(
+      nbase_clustered_find_similar_radius_batch(
+          cl, miss_ids, 2U, 0.25f, 8U, 4U, 2U, NULL, NULL, b1, c1),
+      NBASE_ERR_NOT_FOUND);
+
+  /* 4. Concurrent TSan readers + writer */
+  cl_rad_tsan_ctx_t tctx;
+  tctx.cl = cl;
+  atomic_init(&tctx.stop, false);
+  atomic_init(&tctx.errors, 0);
+  pthread_t t1, t2;
+  ASSERT_TRUE(pthread_create(&t1, NULL, cl_rad_tsan_reader, &tctx) == 0);
+  ASSERT_TRUE(pthread_create(&t2, NULL, cl_rad_tsan_reader, &tctx) == 0);
+  for (uint32_t step = 0U; step < 30U; step++) {
+    float uv[4] = {10.0f + (float)step * 0.1f, 0.0f, 0.0f, 0.0f};
+    ASSERT_STATUS(nbase_clustered_upsert(cl, 100ULL + step, uv, dim), NBASE_OK);
+  }
+  atomic_store_explicit(&tctx.stop, true, memory_order_relaxed);
+  pthread_join(t1, NULL);
+  pthread_join(t2, NULL);
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&tctx.errors, memory_order_relaxed), 0ULL);
+
+  nbase_clustered_destroy(cl);
+}
+
 void test_clustered_run(void) {
   RUN_TEST(test_clustered_online_assign_search_and_recluster);
   RUN_TEST(test_clustered_batch_filtered_and_concurrent);
@@ -1042,4 +1178,5 @@ void test_clustered_run(void) {
   RUN_TEST(test_clustered_search_batch_filtered_and_tsan);
   RUN_TEST(test_clustered_find_similar_batch_and_tsan);
   RUN_TEST(test_clustered_search_radius_batch_and_tsan);
+  RUN_TEST(test_clustered_contains_batch_and_find_similar_radius_tsan);
 }

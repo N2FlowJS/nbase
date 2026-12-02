@@ -2825,6 +2825,24 @@ class ClusteredDatabase {
     return nbase_clustered_contains(ptr_, id);
   }
 
+  std::vector<bool> contains_batch(
+      const std::vector<uint64_t> &ids, uint32_t *out_existing_count = nullptr) const {
+    size_t n = ids.size();
+    std::vector<bool> res(n, false);
+    if (n == 0U) {
+      detail::check(nbase_clustered_contains_batch(
+          ptr_, nullptr, 0U, nullptr, out_existing_count));
+      return res;
+    }
+    std::unique_ptr<bool[]> buf(new bool[n]);
+    detail::check(nbase_clustered_contains_batch(
+        ptr_, ids.data(), static_cast<uint32_t>(n), buf.get(), out_existing_count));
+    for (size_t i = 0U; i < n; ++i) {
+      res[i] = buf[i];
+    }
+    return res;
+  }
+
   std::vector<uint64_t> list_ids(
       uint64_t offset, uint32_t limit, uint64_t *out_total = nullptr) const {
     std::vector<uint64_t> out(limit);
@@ -2950,6 +2968,59 @@ class ClusteredDatabase {
         k > 0U ? flat.data() : nullptr,
         counts.data()));
     return detail::unpack_batch_results(flat, counts, cnt, k);
+  }
+
+  std::vector<nbase_result_t> find_similar_radius(
+      uint64_t id,
+      float max_distance,
+      uint32_t max_results,
+      uint32_t nprobe = 4U,
+      nbase_filter_fn filter = nullptr,
+      void *filter_ctx = nullptr) const {
+    std::vector<nbase_result_t> out(max_results);
+    uint32_t count = 0U;
+    detail::check(nbase_clustered_find_similar_radius(
+        ptr_,
+        id,
+        max_distance,
+        max_results,
+        nprobe,
+        filter,
+        filter_ctx,
+        max_results > 0U ? out.data() : nullptr,
+        &count));
+    out.resize(count);
+    return out;
+  }
+
+  std::vector<std::vector<nbase_result_t>> find_similar_radius_batch(
+      const std::vector<uint64_t> &ids,
+      float max_distance,
+      uint32_t max_results,
+      uint32_t nprobe = 4U,
+      uint32_t num_threads = 0U,
+      nbase_filter_fn filter = nullptr,
+      void *filter_ctx = nullptr) const {
+    if (ids.empty()) {
+      return {};
+    }
+    uint32_t cnt = static_cast<uint32_t>(ids.size());
+    std::vector<nbase_result_t> flat(
+        static_cast<size_t>(cnt) * static_cast<size_t>(max_results));
+    std::vector<uint32_t> counts(cnt, 0U);
+    detail::check(nbase_clustered_find_similar_radius_batch(
+        ptr_,
+        ids.data(),
+        cnt,
+        max_distance,
+        max_results,
+        nprobe,
+        num_threads,
+        filter,
+        filter_ctx,
+        max_results > 0U ? flat.data() : nullptr,
+        counts.data()));
+    return detail::unpack_batch_results(flat, counts, cnt, max_results);
   }
 
   std::vector<std::vector<nbase_result_t>> search_batch(

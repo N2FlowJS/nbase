@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Clustered Index Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/clustered.c`, `tests/test_clustered.c`, `docs/api-reference.md`)**:
+  - Added single-lock `nbase_clustered_contains_batch`, `nbase_clustered_find_similar_radius`, and parallel work-stealing `nbase_clustered_find_similar_radius_batch` (sharing `cl_find_similar_internal` / `cl_find_similar_batch_internal`), plus C++17 RAII `ClusteredIndex::contains_batch`, `ClusteredIndex::find_similar_radius`, and `ClusteredIndex::find_similar_radius_batch`.
+  - Added `test_clustered_contains_batch_and_find_similar_radius_tsan`.
 - **WAL Batch Delete, Filter Delete, Compact & Metadata/Text Delete Crash-Recovery Tests (`tests/test_wal.c`)**:
   - Added `test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery` covering crash recovery across `nbase_add_batch`, `nbase_upsert_batch`, `nbase_update_meta_batch`, `nbase_delete_meta_batch`, `nbase_delete_text_batch`, `nbase_delete_batch`, `nbase_delete_by_filter`, and `nbase_compact`.
 - **AVX2 2-Way Indexed Hamming Kernel (`src/distance.c`, `tests/test_distance.c`)**:

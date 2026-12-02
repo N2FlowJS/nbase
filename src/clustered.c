@@ -701,6 +701,38 @@ bool nbase_clustered_contains(const nbase_clustered_t *cl, uint64_t id) {
   return found;
 }
 
+nbase_status_t nbase_clustered_contains_batch(
+    const nbase_clustered_t *cl,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count) {
+  if (!cl || (count > 0U && (!ids || !out_found))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (out_existing_count != NULL) {
+    *out_existing_count = 0U;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+  nbase_clustered_t *mcl = (nbase_clustered_t *)(uintptr_t)cl;
+  pthread_rwlock_rdlock(&mcl->rwlock);
+  uint32_t existing = 0U;
+  for (uint32_t i = 0U; i < count; i++) {
+    bool found = nbase_store_find_slot(cl->store, ids[i], NULL);
+    out_found[i] = found;
+    if (found) {
+      existing++;
+    }
+  }
+  pthread_rwlock_unlock(&mcl->rwlock);
+  if (out_existing_count != NULL) {
+    *out_existing_count = existing;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_clustered_list_ids(
     const nbase_clustered_t *cl,
     uint64_t offset,
@@ -1072,16 +1104,19 @@ static bool cl_exclude_id_filter(uint64_t cand_id, void *raw) {
   return ctx->inner ? ctx->inner(cand_id, ctx->inner_ctx) : true;
 }
 
-nbase_status_t nbase_clustered_find_similar(
+static nbase_status_t cl_find_similar_internal(
     const nbase_clustered_t *cl,
     uint64_t id,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t nprobe,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_count) {
-  if (!cl || !out_count || (k > 0U && !out_results)) {
+  if (!cl || !out_count || (max_results > 0U && !out_results) ||
+      (use_radius && !isfinite(max_distance))) {
     return NBASE_ERR_INVALID_ARG;
   }
   *out_count = 0U;
@@ -1097,16 +1132,53 @@ nbase_status_t nbase_clustered_find_similar(
     pthread_rwlock_unlock(&mcl->rwlock);
     return NBASE_ERR_NOT_FOUND;
   }
-  if (k == 0U) {
+  if (max_results == 0U) {
     pthread_rwlock_unlock(&mcl->rwlock);
     return NBASE_OK;
   }
 
   cl_exclude_id_ctx_t ex = {id, filter, filter_ctx};
   nbase_status_t st = cl_search_unlocked(
-      cl, qvec, cl->cfg.dim, k, false, 0.0f, nprobe, cl_exclude_id_filter, &ex, out_results, out_count);
+      cl,
+      qvec,
+      cl->cfg.dim,
+      max_results,
+      use_radius,
+      max_distance,
+      nprobe,
+      cl_exclude_id_filter,
+      &ex,
+      out_results,
+      out_count);
   pthread_rwlock_unlock(&mcl->rwlock);
   return st;
+}
+
+nbase_status_t nbase_clustered_find_similar(
+    const nbase_clustered_t *cl,
+    uint64_t id,
+    uint32_t k,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return cl_find_similar_internal(
+      cl, id, k, false, 0.0f, nprobe, filter, filter_ctx, out_results, out_count);
+}
+
+nbase_status_t nbase_clustered_find_similar_radius(
+    const nbase_clustered_t *cl,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return cl_find_similar_internal(
+      cl, id, max_results, true, max_distance, nprobe, filter, filter_ctx, out_results, out_count);
 }
 
 typedef struct cl_similar_batch_ctx {
@@ -1115,6 +1187,8 @@ typedef struct cl_similar_batch_ctx {
   const uint32_t *slots;
   uint32_t id_count;
   uint32_t k;
+  bool use_radius;
+  float max_distance;
   uint32_t nprobe;
   nbase_filter_fn filter;
   void *filter_ctx;
@@ -1142,8 +1216,8 @@ static void *cl_similar_batch_worker(void *raw) {
         qvec,
         ctx->cl->cfg.dim,
         ctx->k,
-        false,
-        0.0f,
+        ctx->use_radius,
+        ctx->max_distance,
         ctx->nprobe,
         cl_exclude_id_filter,
         &ex,
@@ -1159,24 +1233,27 @@ static void *cl_similar_batch_worker(void *raw) {
   return NULL;
 }
 
-nbase_status_t nbase_clustered_find_similar_batch(
+static nbase_status_t cl_find_similar_batch_internal(
     const nbase_clustered_t *cl,
     const uint64_t *ids,
     uint32_t id_count,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t nprobe,
     uint32_t num_threads,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_counts) {
-  if (!cl || (id_count > 0U && (!ids || !out_counts || (k > 0U && !out_results)))) {
+  if (!cl || (use_radius && !isfinite(max_distance)) ||
+      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
     return NBASE_ERR_INVALID_ARG;
   }
   if (id_count == 0U) {
     return NBASE_OK;
   }
-  if (k > 0U && (size_t)id_count > SIZE_MAX / (size_t)k) {
+  if (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results) {
     return NBASE_ERR_NOMEM;
   }
   memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
@@ -1201,7 +1278,7 @@ nbase_status_t nbase_clustered_find_similar_batch(
     }
     slots[i] = s;
   }
-  if (k == 0U) {
+  if (max_results == 0U) {
     pthread_rwlock_unlock(&mcl->rwlock);
     if (slots != stack_slots) {
       free(slots);
@@ -1222,7 +1299,9 @@ nbase_status_t nbase_clustered_find_similar_batch(
   ctx.ids = ids;
   ctx.slots = slots;
   ctx.id_count = id_count;
-  ctx.k = k;
+  ctx.k = max_results;
+  ctx.use_radius = use_radius;
+  ctx.max_distance = max_distance;
   ctx.nprobe = nprobe;
   ctx.filter = filter;
   ctx.filter_ctx = filter_ctx;
@@ -1255,6 +1334,59 @@ nbase_status_t nbase_clustered_find_similar_batch(
     free(slots);
   }
   return (nbase_status_t)atomic_load_explicit(&ctx.first_err, memory_order_acquire);
+}
+
+nbase_status_t nbase_clustered_find_similar_batch(
+    const nbase_clustered_t *cl,
+    const uint64_t *ids,
+    uint32_t id_count,
+    uint32_t k,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return cl_find_similar_batch_internal(
+      cl,
+      ids,
+      id_count,
+      k,
+      false,
+      0.0f,
+      nprobe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
+}
+
+nbase_status_t nbase_clustered_find_similar_radius_batch(
+    const nbase_clustered_t *cl,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return cl_find_similar_batch_internal(
+      cl,
+      ids,
+      id_count,
+      max_results,
+      true,
+      max_distance,
+      nprobe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
 }
 
 nbase_status_t nbase_clustered_compact(nbase_clustered_t *cl) {
