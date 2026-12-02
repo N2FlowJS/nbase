@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **AVX2 2-Way Indexed Hamming Kernel (`src/distance.c`, `tests/test_distance.c`)**:
+  - Added `hamming_indexed_batch_avx2` (2-way unrolled with 16-float inner loop and `_mm_prefetch`) and wired `NBASE_METRIC_HAMMING` into `distance_indexed_batch_avx2`, completing full AVX2 indexed-batch parity across all 7 distance metrics.
+  - Added signed-zero (`+0.0f` vs `-0.0f`) and `NaN` edge assertions for indexed Hamming in `test_distance_indexed_batch_all_metrics_and_dims`.
 - **Native By-ID Radius & Single-Lock Batch Check in HTTP Server & CLI (`src/http_server.c`, `apps/nbase_cli.c`, `tests/test_server.c`)**:
   - Updated `GET /api/vectors/:id/similar`, `POST /api/vectors/:id/similar`, `nbase-cli find-similar --max-distance`, and `nbase-cli find-similar-batch --max-distance` to invoke `nbase_find_similar_radius` and `nbase_find_similar_radius_batch` directly instead of post-filtering top-`k` results.
   - Updated `POST /api/search/similar` to validate all IDs in one lock via `nbase_contains_batch` and execute `nbase_find_similar_radius_batch` when `maxDistance` is provided.

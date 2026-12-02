@@ -276,6 +276,24 @@ static void test_distance_indexed_batch_all_metrics_and_dims(void) {
     }
   }
 
+  /* Hamming indexed batch signed-zero (+0.0f == -0.0f) and NaN (!= self) edge check. */
+  {
+    float hq[19];
+    float hpool[3U * 19U];
+    float hdists[3];
+    uint32_t hslots[3] = {2U, 0U, 1U};
+    for (uint32_t i = 0U; i < 19U; i++) {
+      hq[i] = (i == 18U) ? NAN : ((i % 2U == 0U) ? 0.0f : (float)i);
+      hpool[0U * 19U + i] = (i == 18U) ? NAN : ((i % 2U == 0U) ? -0.0f : (float)i);
+      hpool[1U * 19U + i] = hq[i];
+      hpool[2U * 19U + i] = (i < 5U) ? 999.0f : hpool[0U * 19U + i];
+    }
+    nbase_distance_indexed_batch(NBASE_METRIC_HAMMING, hq, hpool, hslots, 3U, 19U, hdists);
+    ASSERT_NEAR((double)hdists[0], 6.0, 1e-6, 0.0);
+    ASSERT_NEAR((double)hdists[1], 1.0, 1e-6, 0.0);
+    ASSERT_NEAR((double)hdists[2], 1.0, 1e-6, 0.0);
+  }
+
   free(slots);
   free(dists);
   free(pool);

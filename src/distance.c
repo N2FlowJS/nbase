@@ -1206,6 +1206,66 @@ static __attribute__((target("avx2,fma"))) void chebyshev_indexed_batch_avx2(
   }
 }
 
+static __attribute__((target("avx2,fma"))) void hamming_indexed_batch_avx2(
+    const float *query,
+    const float *vectors,
+    const uint32_t *slots,
+    uint32_t count,
+    uint32_t dim,
+    float *out_distances) {
+  uint32_t n = 0U;
+  for (; n + 2U <= count; n += 2U) {
+    if (n + 4U <= count) {
+      _mm_prefetch((const char *)(vectors + (size_t)slots[n + 2U] * (size_t)dim), _MM_HINT_T0);
+      _mm_prefetch((const char *)(vectors + (size_t)slots[n + 3U] * (size_t)dim), _MM_HINT_T0);
+    }
+    const float *v0 = vectors + (size_t)slots[n] * (size_t)dim;
+    const float *v1 = vectors + (size_t)slots[n + 1U] * (size_t)dim;
+    __m256i acc00 = _mm256_setzero_si256();
+    __m256i acc01 = _mm256_setzero_si256();
+    __m256i acc10 = _mm256_setzero_si256();
+    __m256i acc11 = _mm256_setzero_si256();
+    uint32_t i = 0U;
+    for (; i + 16U <= dim; i += 16U) {
+      __m256 vq0 = _mm256_loadu_ps(query + i);
+      __m256 vq1 = _mm256_loadu_ps(query + i + 8U);
+      __m256 c00 = _mm256_cmp_ps(vq0, _mm256_loadu_ps(v0 + i), _CMP_NEQ_UQ);
+      __m256 c01 = _mm256_cmp_ps(vq1, _mm256_loadu_ps(v0 + i + 8U), _CMP_NEQ_UQ);
+      __m256 c10 = _mm256_cmp_ps(vq0, _mm256_loadu_ps(v1 + i), _CMP_NEQ_UQ);
+      __m256 c11 = _mm256_cmp_ps(vq1, _mm256_loadu_ps(v1 + i + 8U), _CMP_NEQ_UQ);
+      acc00 = _mm256_sub_epi32(acc00, _mm256_castps_si256(c00));
+      acc01 = _mm256_sub_epi32(acc01, _mm256_castps_si256(c01));
+      acc10 = _mm256_sub_epi32(acc10, _mm256_castps_si256(c10));
+      acc11 = _mm256_sub_epi32(acc11, _mm256_castps_si256(c11));
+    }
+    __m256i acc0 = _mm256_add_epi32(acc00, acc01);
+    __m256i acc1 = _mm256_add_epi32(acc10, acc11);
+    for (; i + 8U <= dim; i += 8U) {
+      __m256 vq = _mm256_loadu_ps(query + i);
+      acc0 = _mm256_sub_epi32(
+          acc0, _mm256_castps_si256(_mm256_cmp_ps(vq, _mm256_loadu_ps(v0 + i), _CMP_NEQ_UQ)));
+      acc1 = _mm256_sub_epi32(
+          acc1, _mm256_castps_si256(_mm256_cmp_ps(vq, _mm256_loadu_ps(v1 + i), _CMP_NEQ_UQ)));
+    }
+    uint32_t c0 = hsum256_epi32(acc0);
+    uint32_t c1 = hsum256_epi32(acc1);
+    for (; i < dim; i++) {
+      float q = query[i];
+      if (q != v0[i]) {
+        c0++;
+      }
+      if (q != v1[i]) {
+        c1++;
+      }
+    }
+    out_distances[n] = (float)c0;
+    out_distances[n + 1U] = (float)c1;
+  }
+  for (; n < count; n++) {
+    out_distances[n] = hamming_avx2(query, vectors + (size_t)slots[n] * (size_t)dim, dim);
+  }
+}
+
 static __attribute__((target("avx2,fma"))) void distance_indexed_batch_avx2(
     nbase_metric_t metric,
     const float *query,
@@ -1233,14 +1293,14 @@ static __attribute__((target("avx2,fma"))) void distance_indexed_batch_avx2(
     case NBASE_METRIC_CHEBYSHEV:
       chebyshev_indexed_batch_avx2(query, vectors, slots, count, dim, out_distances);
       return;
+    case NBASE_METRIC_HAMMING:
+      hamming_indexed_batch_avx2(query, vectors, slots, count, dim, out_distances);
+      return;
     default:
       break;
   }
   for (uint32_t n = 0U; n < count; n++) {
-    if (n + 1U < count) {
-      _mm_prefetch((const char *)(vectors + (size_t)slots[n + 1U] * (size_t)dim), _MM_HINT_T0);
-    }
-    out_distances[n] = hamming_avx2(query, vectors + (size_t)slots[n] * (size_t)dim, dim);
+    out_distances[n] = nbase_distance_scalar(metric, query, vectors + (size_t)slots[n] * (size_t)dim, dim);
   }
 }
 
