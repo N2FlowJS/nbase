@@ -2710,17 +2710,22 @@ nbase_status_t nbase_foreach_meta(
   return st;
 }
 
-nbase_status_t nbase_query_meta(
+nbase_status_t nbase_query_meta_ex(
     const nbase_db_t *db,
     const nbase_meta_filter_t *filter,
+    uint64_t offset,
     uint32_t limit,
     uint64_t *out_ids,
-    uint32_t *out_count) {
+    uint32_t *out_count,
+    uint64_t *out_total) {
   if (!db || !out_count || (limit > 0U && !out_ids)) {
     return NBASE_ERR_INVALID_ARG;
   }
   *out_count = 0U;
-  if (limit == 0U) {
+  if (out_total) {
+    *out_total = 0ULL;
+  }
+  if (limit == 0U && !out_total) {
     return NBASE_OK;
   }
 
@@ -2732,6 +2737,23 @@ nbase_status_t nbase_query_meta(
     pthread_rwlock_unlock(&mutable_db->rwlock);
     return NBASE_OK;
   }
+
+  if (limit == 0U) {
+    size_t m_cnt = 0U;
+    for (uint32_t s = 0U; s < db->store->slot_count && m_cnt < (size_t)active; s++) {
+      if (db->store->slot_flags[s] != NBASE_SLOT_ACTIVE) {
+        continue;
+      }
+      uint64_t id = db->store->ids[s];
+      if (filter == NULL || filter->count == 0U || nbase_meta_matches(db->meta, id, filter)) {
+        m_cnt++;
+      }
+    }
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    *out_total = (uint64_t)m_cnt;
+    return NBASE_OK;
+  }
+
   uint64_t *matched = malloc((size_t)active * sizeof(uint64_t));
   if (!matched) {
     pthread_rwlock_unlock(&mutable_db->rwlock);
@@ -2753,13 +2775,30 @@ nbase_status_t nbase_query_meta(
   if (m_cnt > 1U) {
     qsort(matched, m_cnt, sizeof(uint64_t), cmp_u64);
   }
-  uint32_t ret = (m_cnt < (size_t)limit) ? (uint32_t)m_cnt : limit;
-  if (ret > 0U) {
-    memcpy(out_ids, matched, (size_t)ret * sizeof(uint64_t));
+  if (out_total) {
+    *out_total = (uint64_t)m_cnt;
+  }
+
+  uint32_t ret = 0U;
+  if (offset < (uint64_t)m_cnt) {
+    size_t avail = m_cnt - (size_t)offset;
+    ret = (avail < (size_t)limit) ? (uint32_t)avail : limit;
+    if (ret > 0U) {
+      memcpy(out_ids, matched + (size_t)offset, (size_t)ret * sizeof(uint64_t));
+    }
   }
   *out_count = ret;
   free(matched);
   return NBASE_OK;
+}
+
+nbase_status_t nbase_query_meta(
+    const nbase_db_t *db,
+    const nbase_meta_filter_t *filter,
+    uint32_t limit,
+    uint64_t *out_ids,
+    uint32_t *out_count) {
+  return nbase_query_meta_ex(db, filter, 0ULL, limit, out_ids, out_count, NULL);
 }
 
 static nbase_status_t db_search_text_unlocked(

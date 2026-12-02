@@ -400,10 +400,18 @@ class Database {
 
   std::vector<uint64_t> query_meta(
       const nbase_meta_filter_t *filter, uint32_t limit) const {
+    return query_meta(filter, 0ULL, limit, nullptr);
+  }
+
+  std::vector<uint64_t> query_meta(
+      const nbase_meta_filter_t *filter,
+      uint64_t offset,
+      uint32_t limit,
+      uint64_t *out_total = nullptr) const {
     std::vector<uint64_t> ids(limit);
     uint32_t count = 0U;
-    detail::check(nbase_query_meta(
-        db_, filter, limit, limit > 0U ? ids.data() : nullptr, &count));
+    detail::check(nbase_query_meta_ex(
+        db_, filter, offset, limit, limit > 0U ? ids.data() : nullptr, &count, out_total));
     ids.resize(count);
     return ids;
   }
@@ -1816,10 +1824,18 @@ class PartitionedDatabase {
 
   std::vector<uint64_t> query_meta(
       const nbase_meta_filter_t *filter, uint32_t limit) const {
+    return query_meta(filter, 0ULL, limit, nullptr);
+  }
+
+  std::vector<uint64_t> query_meta(
+      const nbase_meta_filter_t *filter,
+      uint64_t offset,
+      uint32_t limit,
+      uint64_t *out_total = nullptr) const {
     std::vector<uint64_t> ids(limit);
     uint32_t count = 0U;
-    detail::check(nbase_pdb_query_meta(
-        pdb_, filter, limit, limit > 0U ? ids.data() : nullptr, &count));
+    detail::check(nbase_pdb_query_meta_ex(
+        pdb_, filter, offset, limit, limit > 0U ? ids.data() : nullptr, &count, out_total));
     ids.resize(count);
     return ids;
   }

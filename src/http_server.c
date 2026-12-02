@@ -4105,6 +4105,14 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
     return;
   }
 
+  uint64_t offset = 0ULL;
+  const nbase_json_t *joff = nbase_json_obj_get(root, "offset");
+  if (joff != NULL && !parse_json_u64(joff, &offset)) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "offset must be an unsigned 64-bit integer");
+    return;
+  }
+
   uint32_t limit = 100U;
   const nbase_json_t *jlim = nbase_json_obj_get(root, "limit");
   if (jlim != NULL) {
@@ -4151,7 +4159,9 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
   }
 
   uint32_t got = 0U;
-  nbase_status_t st = nbase_query_meta(srv->db, meta_flt.count > 0U ? &meta_flt : NULL, limit, ids, &got);
+  uint64_t total = 0ULL;
+  nbase_status_t st = nbase_query_meta_ex(
+      srv->db, meta_flt.count > 0U ? &meta_flt : NULL, offset, limit, ids, &got, &total);
   free(conds);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -4169,7 +4179,13 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
 
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
-  nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", got);
+  nbase_sbuf_appendf(
+      &sb,
+      "{\"success\":true,\"total\":%llu,\"offset\":%llu,\"limit\":%u,\"count\":%u,\"results\":[",
+      (unsigned long long)total,
+      (unsigned long long)offset,
+      limit,
+      got);
   for (uint32_t i = 0U; i < got; i++) {
     nbase_sbuf_appendf(&sb, i == 0U ? "{\"id\":%llu" : ",{\"id\":%llu", (unsigned long long)ids[i]);
     append_enriched_fields_json(&sb, srv->db, ids[i], i, inc_meta, inc_vec, inc_text, true, &enrich);

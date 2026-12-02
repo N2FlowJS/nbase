@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added & Changed
+- **Paginated Metadata Queries (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `src/http_server.c`, `apps/nbase_cli.c`)**:
+  - Added `nbase_query_meta_ex` and `nbase_pdb_query_meta_ex` supporting `offset`, `limit`, and `out_total` (including `limit == 0` total-count fast paths without sorting or temporary allocation, and `out_total == NULL` per-partition cap optimization in `nbase_pdb_query_meta_ex`). `nbase_query_meta` and `nbase_pdb_query_meta` now delegate to the `_ex` implementations.
+  - Added matching `Database::query_meta(filter, offset, limit, out_total)` and `PartitionedDatabase::query_meta(filter, offset, limit, out_total)` C++17 RAII overloads.
+  - Added `"offset"` request parsing (`400` on invalid/negative values) and `"total"`, `"offset"`, `"limit"` response fields to `POST /api/search/metadata`, plus `--offset <N>` and `"total"`/`"offset"`/`"limit"` output to `nbase-cli search-meta`.
+- **Tests & Docs (`tests/test_db.c`, `tests/test_partitioned.c`, `tests/test_server.c`, `docs/api-reference.md`, `docs/server.md`)**:
+  - Added `test_db_query_meta_pagination_and_tsan`, `test_pdb_query_meta_pagination_multi_partition_and_tsan`, and `test_http_server_search_metadata_pagination`.
+
 ## [1.23.0] - 2026-11-29
 
 nbase Studio browser UI, Docker Studio/nginx deployment with backup, restore and verify tooling, full `uint64` JSON IDs and lossless float32 output, configurable HTTP body/response limits, explicit partial-write reporting, corrupt-HNSW self-repair, and substantially expanded Node.js/Python SDK coverage.

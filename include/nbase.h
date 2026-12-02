@@ -219,6 +219,14 @@ nbase_status_t nbase_delete_meta(nbase_db_t *db, uint64_t id);
 nbase_status_t nbase_delete_meta_batch(nbase_db_t *db, const uint64_t *ids, uint32_t count, uint32_t *out_deleted);
 nbase_status_t nbase_foreach_meta(const nbase_db_t *db, uint64_t id, nbase_meta_iter_fn cb, void *user_ctx);
 nbase_status_t nbase_query_meta(const nbase_db_t *db, const nbase_meta_filter_t *filter, uint32_t limit, uint64_t *out_ids, uint32_t *out_count);
+nbase_status_t nbase_query_meta_ex(
+    const nbase_db_t *db,
+    const nbase_meta_filter_t *filter,
+    uint64_t offset,
+    uint32_t limit,
+    uint64_t *out_ids,
+    uint32_t *out_count,
+    uint64_t *out_total);
 
 nbase_status_t nbase_search(const nbase_db_t *db, const float *query, uint32_t dim, uint32_t k, const nbase_search_opts_t *opts, nbase_result_t *out_results, uint32_t *out_count);
 nbase_status_t nbase_search_radius(const nbase_db_t *db, const float *query, uint32_t dim, float max_distance, uint32_t max_results, const nbase_search_opts_t *opts, nbase_result_t *out_results, uint32_t *out_count);
@@ -339,6 +347,14 @@ nbase_status_t nbase_pdb_delete_meta(nbase_pdb_t *pdb, uint64_t id);
 nbase_status_t nbase_pdb_delete_meta_batch(nbase_pdb_t *pdb, const uint64_t *ids, uint32_t count, uint32_t *out_deleted);
 nbase_status_t nbase_pdb_foreach_meta(nbase_pdb_t *pdb, uint64_t id, nbase_meta_iter_fn cb, void *user_ctx);
 nbase_status_t nbase_pdb_query_meta(nbase_pdb_t *pdb, const nbase_meta_filter_t *filter, uint32_t limit, uint64_t *out_ids, uint32_t *out_count);
+nbase_status_t nbase_pdb_query_meta_ex(
+    nbase_pdb_t *pdb,
+    const nbase_meta_filter_t *filter,
+    uint64_t offset,
+    uint32_t limit,
+    uint64_t *out_ids,
+    uint32_t *out_count,
+    uint64_t *out_total);
 
 nbase_status_t nbase_pdb_set_text(nbase_pdb_t *pdb, uint64_t id, const char *text);
 nbase_status_t nbase_pdb_set_text_batch(nbase_pdb_t *pdb, const uint64_t *ids, const char *const *texts, uint32_t count);

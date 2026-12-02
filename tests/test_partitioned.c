@@ -1001,6 +1001,112 @@ static void test_pdb_search_radius_batch_multi_partition_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+typedef struct {
+  nbase_pdb_t *pdb;
+  const nbase_meta_filter_t *filter;
+} pdb_query_meta_tsan_ctx_t;
+
+static void *pdb_query_meta_worker(void *arg) {
+  pdb_query_meta_tsan_ctx_t *ctx = (pdb_query_meta_tsan_ctx_t *)arg;
+  uint64_t ids[3];
+  for (int it = 0; it < 15; it++) {
+    uint32_t cnt = 0U;
+    uint64_t total = 0ULL;
+    if (nbase_pdb_query_meta_ex(ctx->pdb, ctx->filter, 2ULL, 3U, ids, &cnt, &total) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (total != 7ULL || cnt != 3U || ids[0] != 30ULL || ids[2] != 60ULL) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_pdb_query_meta_pagination_multi_partition_and_tsan(void) {
+  const char *dir = "/tmp/nbase_test_pdb_query_meta_page";
+  test_rm_rf(dir);
+
+  const uint32_t dim = 4U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.partition_capacity = 4U;
+  cfg.max_active_partitions = 2U;
+  cfg.enable_hnsw = false;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  const uint64_t ids[10] = {90ULL, 10ULL, 50ULL, 20ULL, 80ULL, 30ULL, 70ULL, 40ULL, 100ULL, 60ULL};
+  float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  for (uint32_t i = 0U; i < 10U; i++) {
+    v[0] = (float)(i + 1U);
+    ASSERT_STATUS(nbase_pdb_add(pdb, ids[i], v, dim), NBASE_OK);
+    const char *grp = (ids[i] == 50ULL || ids[i] == 80ULL || ids[i] == 100ULL) ? "beta" : "alpha";
+    nbase_meta_field_t f;
+    f.key = "group";
+    f.value.type = NBASE_META_STRING;
+    f.value.as.str = grp;
+    ASSERT_STATUS(nbase_pdb_set_meta(pdb, ids[i], &f, 1U), NBASE_OK);
+  }
+
+  nbase_meta_cond_t cond;
+  cond.key = "group";
+  cond.op = NBASE_OP_EQ;
+  cond.value.type = NBASE_META_STRING;
+  cond.value.as.str = "alpha";
+  nbase_meta_filter_t flt = {&cond, 1U};
+
+  uint32_t cnt = 99U;
+  uint64_t total = 99ULL;
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 0ULL, 0U, NULL, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+  ASSERT_EQ_U64(total, 7ULL);
+
+  uint64_t page[3];
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 0ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 7ULL);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(page[0], 10ULL);
+  ASSERT_EQ_U64(page[1], 20ULL);
+  ASSERT_EQ_U64(page[2], 30ULL);
+
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 3ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 7ULL);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(page[0], 40ULL);
+  ASSERT_EQ_U64(page[1], 60ULL);
+  ASSERT_EQ_U64(page[2], 70ULL);
+
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 6ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 7ULL);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(page[0], 90ULL);
+
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 7ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 7ULL);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  /* Fast-path with out_total == NULL */
+  ASSERT_STATUS(nbase_pdb_query_meta_ex(pdb, &flt, 2ULL, 3U, page, &cnt, NULL), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(page[0], 30ULL);
+  ASSERT_EQ_U64(page[1], 40ULL);
+  ASSERT_EQ_U64(page[2], 60ULL);
+
+  pdb_query_meta_tsan_ctx_t wctx = {pdb, &flt};
+  pthread_t th[3];
+  for (int t = 0; t < 3; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, pdb_query_meta_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 3; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1013,4 +1119,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_get_text_batch_multi_partition_and_eviction);
   RUN_TEST(test_pdb_find_similar_batch_multi_partition_and_tsan);
   RUN_TEST(test_pdb_search_radius_batch_multi_partition_and_tsan);
+  RUN_TEST(test_pdb_query_meta_pagination_multi_partition_and_tsan);
 }

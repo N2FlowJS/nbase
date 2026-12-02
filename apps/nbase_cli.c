@@ -45,7 +45,7 @@ static void print_usage(const char *prog) {
       "  delete-text-batch <dir> <id1,id2,...>\n"
       "  search <dir> <q0,q1,...> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--max-distance <D>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]\n"
       "  search-batch <dir> <file.ndjson|-> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--max-distance <D>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
-      "  search-meta <dir> [--filter <json>] [--limit <N>] [--include-vectors] [--include-meta] [--include-text]\n"
+      "  search-meta <dir> [--filter <json>] [--offset <N>] [--limit <N>] [--include-vectors] [--include-meta] [--include-text]\n"
       "  rerank <dir> <diversity|weighted|standard> <id1:dist1,id2:dist2,...> [--k <K>] [--lambda <L>] [--weights <json>]\n"
       "  find-similar <dir> <id> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]\n"
       "  find-similar-batch <dir> <id1,id2,...> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
@@ -3824,6 +3824,7 @@ int main(int argc, char **argv) {
       return 1;
     }
     const char *flt_json = NULL;
+    uint64_t offset = 0ULL;
     uint32_t limit = 100U;
     bool inc_vecs = false;
     bool inc_meta = false;
@@ -3831,6 +3832,11 @@ int main(int argc, char **argv) {
     for (int i = 3; i < argc; i++) {
       if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
         flt_json = argv[++i];
+      } else if (strcmp(argv[i], "--offset") == 0 && i + 1 < argc) {
+        if (!parse_u64(argv[++i], &offset)) {
+          fprintf(stderr, "Invalid --offset\n");
+          return 1;
+        }
       } else if (strcmp(argv[i], "--limit") == 0 && i + 1 < argc) {
         if (!parse_u32(argv[++i], &limit) || limit == 0U || limit > 10000U) {
           fprintf(stderr, "Invalid --limit\n");
@@ -3883,7 +3889,9 @@ int main(int argc, char **argv) {
     }
 
     uint32_t got = 0U;
-    st = nbase_query_meta(db, flt.count > 0U ? &flt : NULL, limit, ids, &got);
+    uint64_t total = 0ULL;
+    st = nbase_query_meta_ex(
+        db, flt.count > 0U ? &flt : NULL, offset, limit, ids, &got, &total);
     free(conds);
     nbase_json_free(flt_root);
     if (st != NBASE_OK) {
@@ -3895,7 +3903,13 @@ int main(int argc, char **argv) {
 
     nbase_sbuf_t sb;
     nbase_sbuf_init(&sb);
-    nbase_sbuf_appendf(&sb, "{\"count\":%u,\"results\":[", got);
+    nbase_sbuf_appendf(
+        &sb,
+        "{\"total\":%llu,\"offset\":%llu,\"limit\":%u,\"count\":%u,\"results\":[",
+        (unsigned long long)total,
+        (unsigned long long)offset,
+        limit,
+        got);
     bool ok = cli_append_enriched_id_array(
         &sb, db, db_st.dim, ids, NULL, NULL, got, inc_vecs, inc_meta, inc_text);
     if (ok) {

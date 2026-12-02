@@ -61,7 +61,7 @@ Metadata filters accept an equality object such as `{"category":"books"}` or a c
 - **`POST /api/search/similar`**: parallel batch find-similar search by IDs `{"ids": [1, 2], "k": 10, "maxDistance": 0.5, "threads": 4, "filters": [...], "metric": "...", "mode": "...", "efSearch": 64, "skipCache": false, "includeMetadata": false, "includeVectors": false, "includeText": false}`.
 - **`POST /api/search/radius`**: dedicated distance-threshold search requiring `query` and `maxDistance` (`maxResults`/`limit`, optional `filters`, `skipCache`, `includeMetadata`, `includeVectors`, `includeText`).
 - **`POST /api/search/radius/batch`**: multi-query parallel distance-threshold search requiring `queries` and `maxDistance` (`maxResults`/`limit`, `threads` `0..64`, `filters`, `metric`, `mode`, `efSearch`, `skipCache`, `include*`).
-- **`POST /api/search/metadata`**: metadata predicate scan (`filters`, `limit`, `includeMetadata`, `includeVectors`, `includeText`).
+- **`POST /api/search/metadata`**: paginated metadata predicate scan (`filters`, `offset`, `limit`, `includeMetadata`, `includeVectors`, `includeText`; returns `total`, `offset`, `limit`, `count`, and `results`).
 - **`POST /api/search/text`**: BM25 full-text search (`query`, `k`, `filters`, `include*`).
 - **`POST /api/search/text/batch`**: multi-query parallel BM25 full-text search (`queries` array of strings, `k`, optional `threads` `0..64`, `filters`, `includeMetadata`, `includeVectors`, `includeText`).
 - **`POST /api/search/hybrid`**: Vector + BM25 RRF fusion (`query`, `text`, `k`, `alpha`, `rrfK`, `skipCache`, `include*`).

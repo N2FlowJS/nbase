@@ -1253,6 +1253,106 @@ static void test_db_search_radius_batch_and_filtered_exact_tsan(void) {
   nbase_close(db);
 }
 
+typedef struct {
+  const nbase_db_t *db;
+  const nbase_meta_filter_t *filter;
+} db_query_meta_tsan_ctx_t;
+
+static void *db_query_meta_worker(void *arg) {
+  db_query_meta_tsan_ctx_t *ctx = (db_query_meta_tsan_ctx_t *)arg;
+  uint64_t ids[4];
+  for (int it = 0; it < 20; it++) {
+    uint32_t cnt = 0U;
+    uint64_t total = 0ULL;
+    if (nbase_query_meta_ex(ctx->db, ctx->filter, 2ULL, 4U, ids, &cnt, &total) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (total != 8ULL || cnt != 4U || ids[0] != 40ULL || ids[3] != 90ULL) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_db_query_meta_pagination_and_tsan(void) {
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const uint64_t all_ids[12] = {50ULL, 10ULL, 40ULL, 20ULL, 30ULL, 60ULL,
+                                70ULL, 80ULL, 90ULL, 100ULL, 110ULL, 120ULL};
+  float vec[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  for (uint32_t i = 0U; i < 12U; i++) {
+    vec[0] = (float)(i + 1U);
+    ASSERT_STATUS(nbase_add(db, all_ids[i], vec, dim), NBASE_OK);
+    const char *tier = (all_ids[i] == 30ULL || all_ids[i] == 50ULL ||
+                        all_ids[i] == 80ULL || all_ids[i] == 100ULL)
+                           ? "free"
+                           : "pro";
+    nbase_meta_field_t f;
+    f.key = "tier";
+    f.value.type = NBASE_META_STRING;
+    f.value.as.str = tier;
+    ASSERT_STATUS(nbase_set_meta(db, all_ids[i], &f, 1U), NBASE_OK);
+  }
+
+  nbase_meta_cond_t cond;
+  cond.key = "tier";
+  cond.op = NBASE_OP_EQ;
+  cond.value.type = NBASE_META_STRING;
+  cond.value.as.str = "pro";
+  nbase_meta_filter_t flt = {&cond, 1U};
+
+  uint32_t cnt = 99U;
+  uint64_t total = 99ULL;
+  ASSERT_STATUS(nbase_query_meta_ex(db, &flt, 0ULL, 0U, NULL, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+  ASSERT_EQ_U64(total, 8ULL);
+
+  uint64_t page[3];
+  ASSERT_STATUS(nbase_query_meta_ex(db, &flt, 0ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 8ULL);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(page[0], 10ULL);
+  ASSERT_EQ_U64(page[1], 20ULL);
+  ASSERT_EQ_U64(page[2], 40ULL);
+
+  ASSERT_STATUS(nbase_query_meta_ex(db, &flt, 3ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 8ULL);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(page[0], 60ULL);
+  ASSERT_EQ_U64(page[1], 70ULL);
+  ASSERT_EQ_U64(page[2], 90ULL);
+
+  ASSERT_STATUS(nbase_query_meta_ex(db, &flt, 6ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 8ULL);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_EQ_U64(page[0], 110ULL);
+  ASSERT_EQ_U64(page[1], 120ULL);
+
+  ASSERT_STATUS(nbase_query_meta_ex(db, &flt, 8ULL, 3U, page, &cnt, &total), NBASE_OK);
+  ASSERT_EQ_U64(total, 8ULL);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  ASSERT_STATUS(
+      nbase_query_meta_ex(db, &flt, 0ULL, 2U, NULL, &cnt, &total), NBASE_ERR_INVALID_ARG);
+
+  db_query_meta_tsan_ctx_t wctx = {db, &flt};
+  pthread_t th[4];
+  for (int t = 0; t < 4; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, db_query_meta_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 4; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  nbase_close(db);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1267,4 +1367,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_get_text_batch_and_concurrent_reads);
   RUN_TEST(test_db_find_similar_batch_and_tsan);
   RUN_TEST(test_db_search_radius_batch_and_filtered_exact_tsan);
+  RUN_TEST(test_db_query_meta_pagination_and_tsan);
 }

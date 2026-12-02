@@ -2814,6 +2814,78 @@ static void test_http_server_similar_max_distance(void) {
   nbase_close(db);
 }
 
+static void test_http_server_search_metadata_pagination(void) {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const uint64_t ids[5] = {40ULL, 10ULL, 50ULL, 20ULL, 30ULL};
+  float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  for (uint32_t i = 0U; i < 5U; i++) {
+    v[0] = (float)(i + 1U);
+    ASSERT_STATUS(nbase_add(db, ids[i], v, 4U), NBASE_OK);
+    nbase_meta_field_t f;
+    f.key = "env";
+    f.value.type = NBASE_META_STRING;
+    f.value.as.str = (ids[i] == 50ULL) ? "dev" : "prod";
+    ASSERT_STATUS(nbase_set_meta(db, ids[i], &f, 1U), NBASE_OK);
+  }
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  http_resp_t r;
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/metadata",
+      NULL,
+      "{\"filters\":{\"env\":\"prod\"},\"offset\":1,\"limit\":2}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"offset\":1") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"limit\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":20") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":30") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":10") == NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":40") == NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/metadata",
+      NULL,
+      "{\"filters\":{\"env\":\"prod\"},\"offset\":4,\"limit\":2}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"offset\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(
+      http_req(port, "POST", "/api/search/metadata", NULL, "{\"offset\":-1}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(
+      http_req(port, "POST", "/api/search/metadata", NULL, "{\"offset\":\"bad\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_concurrent_clients_tsan);
@@ -2839,4 +2911,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_similar_batch_threads_and_2d_enrich);
   RUN_TEST(test_http_server_radius_batch_and_search_batch_max_distance);
   RUN_TEST(test_http_server_similar_max_distance);
+  RUN_TEST(test_http_server_search_metadata_pagination);
 }

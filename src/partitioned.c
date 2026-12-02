@@ -1868,17 +1868,22 @@ nbase_status_t nbase_pdb_foreach_meta(
   return st;
 }
 
-nbase_status_t nbase_pdb_query_meta(
+nbase_status_t nbase_pdb_query_meta_ex(
     nbase_pdb_t *pdb,
     const nbase_meta_filter_t *filter,
+    uint64_t offset,
     uint32_t limit,
     uint64_t *out_ids,
-    uint32_t *out_count) {
+    uint32_t *out_count,
+    uint64_t *out_total) {
   if (!pdb || !out_count || (limit > 0U && !out_ids)) {
     return NBASE_ERR_INVALID_ARG;
   }
   *out_count = 0U;
-  if (limit == 0U) {
+  if (out_total) {
+    *out_total = 0ULL;
+  }
+  if (limit == 0U && !out_total) {
     return NBASE_OK;
   }
 
@@ -1889,16 +1894,46 @@ nbase_status_t nbase_pdb_query_meta(
   }
 
   pdb_part_t **parts_copy = malloc((size_t)pdb->part_count * sizeof(pdb_part_t *));
-  uint64_t *part_buf = malloc((size_t)limit * sizeof(uint64_t));
-  if (!parts_copy || !part_buf) {
-    free(parts_copy);
-    free(part_buf);
+  if (!parts_copy) {
     pthread_mutex_unlock(&pdb->mu);
     return NBASE_ERR_NOMEM;
   }
   uint32_t pcnt = pdb->part_count;
   memcpy(parts_copy, pdb->parts, (size_t)pcnt * sizeof(pdb_part_t *));
 
+  if (limit == 0U) {
+    uint64_t total = 0ULL;
+    nbase_status_t st = NBASE_OK;
+    for (uint32_t i = 0U; i < pcnt; i++) {
+      pdb_part_t *p = parts_copy[i];
+      if (p->active_vectors == 0ULL) {
+        continue;
+      }
+      st = pdb_load_partition(pdb, p);
+      if (st != NBASE_OK) {
+        break;
+      }
+      uint64_t p_cnt = 0ULL;
+      st = nbase_count(p->db, filter, &p_cnt);
+      if (st != NBASE_OK) {
+        break;
+      }
+      total += p_cnt;
+    }
+    free(parts_copy);
+    pthread_mutex_unlock(&pdb->mu);
+    if (st != NBASE_OK) {
+      return st;
+    }
+    *out_total = total;
+    return NBASE_OK;
+  }
+
+  bool need_all = (out_total != NULL) || (offset > (uint64_t)UINT32_MAX - (uint64_t)limit);
+  uint32_t global_cap = need_all ? UINT32_MAX : (uint32_t)(offset + (uint64_t)limit);
+
+  uint64_t *part_buf = NULL;
+  uint32_t part_buf_cap = 0U;
   uint64_t *merged = NULL;
   size_t merged_len = 0U;
   size_t merged_cap = 0U;
@@ -1913,14 +1948,28 @@ nbase_status_t nbase_pdb_query_meta(
     if (st != NBASE_OK) {
       break;
     }
+    uint32_t p_max = (p->active_vectors > (uint64_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)p->active_vectors;
+    uint32_t part_lim = need_all ? p_max : ((global_cap < p_max) ? global_cap : p_max);
+    if (part_lim == 0U) {
+      continue;
+    }
+    if (part_lim > part_buf_cap) {
+      uint64_t *nbuf = realloc(part_buf, (size_t)part_lim * sizeof(uint64_t));
+      if (!nbuf) {
+        st = NBASE_ERR_NOMEM;
+        break;
+      }
+      part_buf = nbuf;
+      part_buf_cap = part_lim;
+    }
     uint32_t got = 0U;
-    st = nbase_query_meta(p->db, filter, limit, part_buf, &got);
+    st = nbase_query_meta_ex(p->db, filter, 0ULL, part_lim, part_buf, &got, NULL);
     if (st != NBASE_OK) {
       break;
     }
     if (got > 0U) {
       if (merged_len + got > merged_cap) {
-        size_t new_cap = (merged_cap == 0U) ? (size_t)limit * 2U : merged_cap * 2U;
+        size_t new_cap = (merged_cap == 0U) ? (size_t)((got > limit) ? got : limit) * 2U : merged_cap * 2U;
         while (new_cap < merged_len + got) {
           new_cap *= 2U;
         }
@@ -1948,13 +1997,30 @@ nbase_status_t nbase_pdb_query_meta(
   if (merged_len > 1U) {
     qsort(merged, merged_len, sizeof(uint64_t), cmp_pdb_u64_asc);
   }
-  uint32_t ret = (merged_len < (size_t)limit) ? (uint32_t)merged_len : limit;
-  if (ret > 0U) {
-    memcpy(out_ids, merged, (size_t)ret * sizeof(uint64_t));
+  if (out_total) {
+    *out_total = (uint64_t)merged_len;
+  }
+
+  uint32_t ret = 0U;
+  if (offset < (uint64_t)merged_len) {
+    size_t avail = merged_len - (size_t)offset;
+    ret = (avail < (size_t)limit) ? (uint32_t)avail : limit;
+    if (ret > 0U) {
+      memcpy(out_ids, merged + (size_t)offset, (size_t)ret * sizeof(uint64_t));
+    }
   }
   free(merged);
   *out_count = ret;
   return NBASE_OK;
+}
+
+nbase_status_t nbase_pdb_query_meta(
+    nbase_pdb_t *pdb,
+    const nbase_meta_filter_t *filter,
+    uint32_t limit,
+    uint64_t *out_ids,
+    uint32_t *out_count) {
+  return nbase_pdb_query_meta_ex(pdb, filter, 0ULL, limit, out_ids, out_count, NULL);
 }
 
 nbase_status_t nbase_pdb_set_text(nbase_pdb_t *pdb, uint64_t id, const char *text) {
