@@ -104,7 +104,9 @@ typedef enum nbase_meta_op {
   NBASE_OP_LT = 4,
   NBASE_OP_LTE = 5,
   NBASE_OP_EXISTS = 6,
-  NBASE_OP_CONTAINS = 7
+  NBASE_OP_CONTAINS = 7,
+  NBASE_OP_PREFIX = 8,
+  NBASE_OP_SUFFIX = 9
 } nbase_meta_op_t;
 
 typedef struct nbase_meta_cond {

@@ -512,11 +512,20 @@ static bool eval_condition(const meta_entry_t *entry, const nbase_meta_cond_t *c
   }
 
   if (entry->type == NBASE_META_STRING && cond->value.type == NBASE_META_STRING) {
-    if (!cond->value.as.str) {
+    if (!entry->as.str.ptr || !cond->value.as.str) {
       return false;
     }
     if (cond->op == NBASE_OP_CONTAINS) {
       return strstr(entry->as.str.ptr, cond->value.as.str) != NULL;
+    }
+    if (cond->op == NBASE_OP_PREFIX) {
+      size_t nlen = strlen(cond->value.as.str);
+      return strncmp(entry->as.str.ptr, cond->value.as.str, nlen) == 0;
+    }
+    if (cond->op == NBASE_OP_SUFFIX) {
+      size_t slen = strlen(entry->as.str.ptr);
+      size_t nlen = strlen(cond->value.as.str);
+      return slen >= nlen && strcmp(entry->as.str.ptr + slen - nlen, cond->value.as.str) == 0;
     }
     int cmp = strcmp(entry->as.str.ptr, cond->value.as.str);
     switch (cond->op) {

@@ -523,6 +523,69 @@ static void test_db_delete_meta_batch_cache_and_wal(void) {
   nbase_close(db);
 }
 
+static void test_meta_prefix_and_suffix_filters(void) {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  const char *paths[4] = {"/docs/v1/intro.md", "/docs/v2/guide.md", "/src/main.c", "/docs/v2/api.txt"};
+  for (uint64_t i = 1ULL; i <= 4ULL; i++) {
+    ASSERT_STATUS(nbase_add(db, i, v, 4U), NBASE_OK);
+    nbase_meta_field_t f;
+    f.key = "path";
+    f.value.type = NBASE_META_STRING;
+    f.value.as.str = paths[i - 1ULL];
+    ASSERT_STATUS(nbase_set_meta(db, i, &f, 1U), NBASE_OK);
+  }
+  /* Non-string field on id 5 must not match string prefix/suffix */
+  ASSERT_STATUS(nbase_add(db, 5ULL, v, 4U), NBASE_OK);
+  nbase_meta_field_t nf = {"path", {.type = NBASE_META_INT64, .as = {.i64 = 42}}};
+  ASSERT_STATUS(nbase_set_meta(db, 5ULL, &nf, 1U), NBASE_OK);
+
+  uint64_t ids[5] = {0ULL};
+  uint32_t cnt = 0U;
+
+  nbase_meta_cond_t pcond = {"path", NBASE_OP_PREFIX, {.type = NBASE_META_STRING, .as = {.str = "/docs/v2/"}}};
+  nbase_meta_filter_t pflt = {&pcond, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &pflt, 5U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_EQ_U64(ids[0], 2ULL);
+  ASSERT_EQ_U64(ids[1], 4ULL);
+
+  nbase_meta_cond_t scond = {"path", NBASE_OP_SUFFIX, {.type = NBASE_META_STRING, .as = {.str = ".md"}}};
+  nbase_meta_filter_t sflt = {&scond, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &sflt, 5U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_EQ_U64(ids[0], 1ULL);
+  ASSERT_EQ_U64(ids[1], 2ULL);
+
+  /* Combined prefix + suffix filter */
+  nbase_meta_cond_t both[2] = {pcond, scond};
+  nbase_meta_filter_t bflt = {both, 2U};
+  ASSERT_STATUS(nbase_query_meta(db, &bflt, 5U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(ids[0], 2ULL);
+
+  /* Empty prefix/suffix matches all string values (excludes non-string id 5) */
+  nbase_meta_cond_t econd = {"path", NBASE_OP_SUFFIX, {.type = NBASE_META_STRING, .as = {.str = ""}}};
+  nbase_meta_filter_t eflt = {&econd, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &eflt, 5U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 4ULL);
+
+  /* Needle longer than stored value must return false cleanly */
+  nbase_meta_cond_t lcond = {
+      "path",
+      NBASE_OP_SUFFIX,
+      {.type = NBASE_META_STRING, .as = {.str = "very_long_suffix_longer_than_any_path.md"}}};
+  nbase_meta_filter_t lflt = {&lcond, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &lflt, 5U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  nbase_close(db);
+}
+
 void test_meta_run(void) {
   RUN_TEST(test_meta_crud_and_upsert_preservation);
   RUN_TEST(test_meta_filtering_operators_and_persistence);
@@ -530,4 +593,5 @@ void test_meta_run(void) {
   RUN_TEST(test_meta_and_text_batch_atomicity_and_edge_cases);
   RUN_TEST(test_db_text_and_hybrid_batch_search_and_delete);
   RUN_TEST(test_db_delete_meta_batch_cache_and_wal);
+  RUN_TEST(test_meta_prefix_and_suffix_filters);
 }

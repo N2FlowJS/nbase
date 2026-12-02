@@ -355,6 +355,12 @@ static bool cli_parse_meta_op(const char *s, nbase_meta_op_t *out) {
     *out = NBASE_OP_EXISTS;
   } else if (strcmp(s, "contains") == 0) {
     *out = NBASE_OP_CONTAINS;
+  } else if (strcmp(s, "prefix") == 0 || strcmp(s, "startsWith") == 0 ||
+             strcmp(s, "starts_with") == 0) {
+    *out = NBASE_OP_PREFIX;
+  } else if (strcmp(s, "suffix") == 0 || strcmp(s, "endsWith") == 0 ||
+             strcmp(s, "ends_with") == 0) {
+    *out = NBASE_OP_SUFFIX;
   } else {
     return false;
   }

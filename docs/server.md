@@ -33,7 +33,7 @@ Vector IDs span the full unsigned 64-bit range. The API accepts exact JSON uint6
 
 Vectors are stored as float32. JSON vector responses and NDJSON exports use nine significant decimal digits so parsing and restoring a vector preserves its float32 value exactly.
 
-Metadata filters accept an equality object such as `{"category":"books"}` or a condition array such as `[{"key":"price","op":"gte","value":10}]`. Supported condition operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, and `contains`. The `exists` condition accepts an optional boolean `value`; when omitted it defaults to `true`. Empty keys and the reserved keys `__proto__`, `constructor`, and `prototype` are rejected.
+Metadata filters accept an equality object such as `{"category":"books"}` or a condition array such as `[{"key":"price","op":"gte","value":10}]`. Supported condition operators are `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains`, `prefix` (`startsWith`/`starts_with`), and `suffix` (`endsWith`/`ends_with`). The `exists` condition accepts an optional boolean `value`; when omitted it defaults to `true`. Empty keys and the reserved keys `__proto__`, `constructor`, and `prototype` are rejected.
 
 ### Endpoints
 

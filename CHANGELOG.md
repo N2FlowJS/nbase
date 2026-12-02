@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Metadata String Prefix & Suffix Filter Operators (`include/nbase.h`, `src/meta.c`, `src/http_server.c`, `apps/nbase_cli.c`, `tests/test_meta.c`, `tests/test_server.c`, `docs/server.md`)**:
+  - Added `NBASE_OP_PREFIX` and `NBASE_OP_SUFFIX` to `nbase_meta_op_t` and implemented string prefix/suffix matching in `src/meta.c`.
+  - Exposed `"prefix"` (`"startsWith"`, `"starts_with"`) and `"suffix"` (`"endsWith"`, `"ends_with"`) in HTTP JSON filter parsing and `nbase-cli --filter`.
+  - Added `test_meta_prefix_and_suffix_filters` and `test_http_server_meta_prefix_suffix_filters`.
 - **CLI `find-similar --max-distance` & `patch` Metadata Modes (`apps/nbase_cli.c`, `docs/server.md`)**:
   - Added `--max-distance <D>` radius filtering to `nbase-cli find-similar` and `nbase-cli find-similar-batch` for parity with the HTTP `/similar` endpoints.
   - Added `--replace-meta` (full metadata replacement, clearing when `{}`) and `--clear-meta` to `nbase-cli patch` for parity with `PATCH /api/vectors/:id`.
