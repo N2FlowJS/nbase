@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Single-Lock Batch Existence Checks (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `src/http_server.c`, `apps/nbase_cli.c`)**:
+  - Added `nbase_contains_batch` and `nbase_pdb_contains_batch` (plus C++17 `Database::contains_batch` and `PartitionedDatabase::contains_batch`), checking up to hundreds of thousands of IDs under a single read lock / partition ID map lookup without loading evicted partitions.
+  - Updated `POST /api/vectors/exists` and `nbase-cli exists` to use `nbase_contains_batch` instead of per-ID lock acquisition.
+  - Added `test_db_contains_batch_and_tsan` and `test_pdb_contains_batch_and_tsan`.
 - **Metadata String Prefix & Suffix Filter Operators (`include/nbase.h`, `src/meta.c`, `src/http_server.c`, `apps/nbase_cli.c`, `tests/test_meta.c`, `tests/test_server.c`, `docs/server.md`)**:
   - Added `NBASE_OP_PREFIX` and `NBASE_OP_SUFFIX` to `nbase_meta_op_t` and implemented string prefix/suffix matching in `src/meta.c`.
   - Exposed `"prefix"` (`"startsWith"`, `"starts_with"`) and `"suffix"` (`"endsWith"`, `"ends_with"`) in HTTP JSON filter parsing and `nbase-cli --filter`.

@@ -1612,22 +1612,39 @@ static void handle_vectors_exists(const http_conn_t *c, const char *body, size_t
   }
   nbase_json_free(root);
 
+  bool stack_found[256];
+  bool *found = (cnt <= 256U) ? stack_found : malloc((size_t)cnt * sizeof(bool));
+  if (!found) {
+    free(ids);
+    send_error_json(c, 500, "out of memory");
+    return;
+  }
+
+  uint32_t existing_cnt = 0U;
+  nbase_status_t st = nbase_contains_batch(srv->db, ids, cnt, found, &existing_cnt);
+  if (st != NBASE_OK) {
+    if (found != stack_found) {
+      free(found);
+    }
+    free(ids);
+    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    return;
+  }
+
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", cnt);
-  uint32_t existing_cnt = 0U;
   for (uint32_t i = 0U; i < cnt; i++) {
-    bool ex = nbase_contains(srv->db, ids[i]);
-    if (ex) {
-      existing_cnt++;
-    }
     nbase_sbuf_appendf(
         &sb,
         i == 0U ? "{\"id\":%llu,\"exists\":%s}" : ",{\"id\":%llu,\"exists\":%s}",
         (unsigned long long)ids[i],
-        ex ? "true" : "false");
+        found[i] ? "true" : "false");
   }
   nbase_sbuf_appendf(&sb, "],\"existingCount\":%u}", existing_cnt);
+  if (found != stack_found) {
+    free(found);
+  }
   free(ids);
   send_sbuf_json(c, 200, &sb);
   nbase_sbuf_free(&sb);

@@ -1220,6 +1220,75 @@ static void test_pdb_add_upsert_batch_ex_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+typedef struct {
+  nbase_pdb_t *pdb;
+} pdb_contains_batch_tsan_ctx_t;
+
+static void *pdb_contains_batch_worker(void *arg) {
+  pdb_contains_batch_tsan_ctx_t *ctx = (pdb_contains_batch_tsan_ctx_t *)arg;
+  const uint64_t qids[4] = {1ULL, 99ULL, 5ULL, 77ULL};
+  bool found[4] = {false};
+  for (int it = 0; it < 25; it++) {
+    uint32_t ex_cnt = 0U;
+    if (nbase_pdb_contains_batch(ctx->pdb, qids, 4U, found, &ex_cnt) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (ex_cnt != 2U || !found[0] || found[1] || !found[2] || found[3]) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_pdb_contains_batch_and_tsan(void) {
+  const char *dir = "/tmp/nbase_test_pdb_contains_batch";
+  test_rm_rf(dir);
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(4U);
+  cfg.partition_capacity = 2U;
+  cfg.max_active_partitions = 1U;
+  cfg.enable_hnsw = false;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  const float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  for (uint64_t id = 1ULL; id <= 6ULL; id++) {
+    ASSERT_STATUS(nbase_pdb_add(pdb, id, v, 4U), NBASE_OK);
+  }
+  ASSERT_STATUS(nbase_pdb_delete(pdb, 3ULL), NBASE_OK);
+
+  uint32_t ex_cnt = 99U;
+  ASSERT_STATUS(nbase_pdb_contains_batch(pdb, NULL, 0U, NULL, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 0ULL);
+  ASSERT_STATUS(nbase_pdb_contains_batch(pdb, NULL, 1U, NULL, &ex_cnt), NBASE_ERR_INVALID_ARG);
+
+  /* Query across evicted and loaded partitions without loading partitions */
+  const uint64_t qids[5] = {1ULL, 3ULL, 5ULL, 6ULL, 999ULL};
+  bool found[5] = {false};
+  ASSERT_STATUS(nbase_pdb_contains_batch(pdb, qids, 5U, found, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 3ULL);
+  ASSERT_TRUE(found[0]);
+  ASSERT_TRUE(!found[1]);
+  ASSERT_TRUE(found[2]);
+  ASSERT_TRUE(found[3]);
+  ASSERT_TRUE(!found[4]);
+
+  pdb_contains_batch_tsan_ctx_t wctx = {pdb};
+  pthread_t th[3];
+  for (int t = 0; t < 3; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, pdb_contains_batch_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 3; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1234,4 +1303,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_search_radius_batch_multi_partition_and_tsan);
   RUN_TEST(test_pdb_query_meta_pagination_multi_partition_and_tsan);
   RUN_TEST(test_pdb_add_upsert_batch_ex_and_tsan);
+  RUN_TEST(test_pdb_contains_batch_and_tsan);
 }

@@ -1537,6 +1537,39 @@ bool nbase_pdb_contains(nbase_pdb_t *pdb, uint64_t id) {
   return found;
 }
 
+nbase_status_t nbase_pdb_contains_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count) {
+  if (!pdb || (count > 0U && (!ids || !out_found))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (out_existing_count) {
+    *out_existing_count = 0U;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+
+  pthread_mutex_lock(&pdb->mu);
+  uint32_t existing = 0U;
+  for (uint32_t i = 0U; i < count; i++) {
+    bool found = pdb_id_map_find(&pdb->id_map, ids[i], NULL);
+    out_found[i] = found;
+    if (found) {
+      existing++;
+    }
+  }
+  pthread_mutex_unlock(&pdb->mu);
+
+  if (out_existing_count) {
+    *out_existing_count = existing;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_pdb_count(
     nbase_pdb_t *pdb,
     const nbase_meta_filter_t *filter,

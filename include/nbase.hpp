@@ -272,6 +272,23 @@ class Database {
 
   bool contains(uint64_t id) const noexcept { return nbase_contains(db_, id); }
 
+  std::vector<bool> contains_batch(
+      const std::vector<uint64_t> &ids, uint32_t *out_existing_count = nullptr) const {
+    size_t n = ids.size();
+    std::vector<bool> res(n, false);
+    if (n == 0U) {
+      detail::check(nbase_contains_batch(db_, nullptr, 0U, nullptr, out_existing_count));
+      return res;
+    }
+    std::unique_ptr<bool[]> buf(new bool[n]);
+    detail::check(nbase_contains_batch(
+        db_, ids.data(), static_cast<uint32_t>(n), buf.get(), out_existing_count));
+    for (size_t i = 0U; i < n; ++i) {
+      res[i] = buf[i];
+    }
+    return res;
+  }
+
   std::vector<uint64_t> list_ids(
       uint64_t offset, uint32_t limit, uint64_t *out_total = nullptr) const {
     std::vector<uint64_t> ids(limit);
@@ -1765,6 +1782,23 @@ class PartitionedDatabase {
   }
 
   bool contains(uint64_t id) const { return nbase_pdb_contains(pdb_, id); }
+
+  std::vector<bool> contains_batch(
+      const std::vector<uint64_t> &ids, uint32_t *out_existing_count = nullptr) const {
+    size_t n = ids.size();
+    std::vector<bool> res(n, false);
+    if (n == 0U) {
+      detail::check(nbase_pdb_contains_batch(pdb_, nullptr, 0U, nullptr, out_existing_count));
+      return res;
+    }
+    std::unique_ptr<bool[]> buf(new bool[n]);
+    detail::check(nbase_pdb_contains_batch(
+        pdb_, ids.data(), static_cast<uint32_t>(n), buf.get(), out_existing_count));
+    for (size_t i = 0U; i < n; ++i) {
+      res[i] = buf[i];
+    }
+    return res;
+  }
 
   std::vector<uint64_t> list_ids(
       uint64_t offset, uint32_t limit, uint64_t *out_total = nullptr) const {

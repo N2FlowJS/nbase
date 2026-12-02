@@ -1194,19 +1194,35 @@ int main(int argc, char **argv) {
     }
 
     if (is_exists) {
+      bool stack_found[256];
+      bool *found = (cnt <= 256U) ? stack_found : malloc((size_t)cnt * sizeof(bool));
+      if (!found) {
+        nbase_close(db);
+        free(ids);
+        return 1;
+      }
       uint32_t existing_cnt = 0U;
+      st = nbase_contains_batch(db, ids, cnt, found, &existing_cnt);
+      if (st != NBASE_OK) {
+        if (found != stack_found) {
+          free(found);
+        }
+        nbase_close(db);
+        free(ids);
+        fprintf(stderr, "exists failed: %s\n", nbase_strerror(st));
+        return 1;
+      }
       printf("{\"count\":%u,\"results\":[", cnt);
       for (uint32_t i = 0U; i < cnt; i++) {
-        bool ex = nbase_contains(db, ids[i]);
-        if (ex) {
-          existing_cnt++;
-        }
         printf(
             i == 0U ? "{\"id\":%llu,\"exists\":%s}" : ",{\"id\":%llu,\"exists\":%s}",
             (unsigned long long)ids[i],
-            ex ? "true" : "false");
+            found[i] ? "true" : "false");
       }
       printf("],\"existingCount\":%u}\n", existing_cnt);
+      if (found != stack_found) {
+        free(found);
+      }
       nbase_close(db);
       free(ids);
       return 0;

@@ -1551,6 +1551,40 @@ bool nbase_contains(const nbase_db_t *db, uint64_t id) {
   return found;
 }
 
+nbase_status_t nbase_contains_batch(
+    const nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count) {
+  if (!db || (count > 0U && (!ids || !out_found))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (out_existing_count) {
+    *out_existing_count = 0U;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+
+  nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
+  pthread_rwlock_rdlock(&mutable_db->rwlock);
+  uint32_t existing = 0U;
+  for (uint32_t i = 0U; i < count; i++) {
+    bool found = nbase_store_find_slot(db->store, ids[i], NULL);
+    out_found[i] = found;
+    if (found) {
+      existing++;
+    }
+  }
+  pthread_rwlock_unlock(&mutable_db->rwlock);
+
+  if (out_existing_count) {
+    *out_existing_count = existing;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_count(
     const nbase_db_t *db,
     const nbase_meta_filter_t *filter,

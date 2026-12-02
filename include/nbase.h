@@ -207,6 +207,12 @@ nbase_status_t nbase_delete_by_filter(nbase_db_t *db, const nbase_meta_filter_t 
 nbase_status_t nbase_get(const nbase_db_t *db, uint64_t id, float *out_vec, uint32_t dim);
 nbase_status_t nbase_get_batch(const nbase_db_t *db, const uint64_t *ids, uint32_t count, uint32_t dim, float *out_vectors, bool *out_found);
 bool nbase_contains(const nbase_db_t *db, uint64_t id);
+nbase_status_t nbase_contains_batch(
+    const nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count);
 nbase_status_t nbase_count(const nbase_db_t *db, const nbase_meta_filter_t *filter, uint64_t *out_count);
 nbase_status_t nbase_list_ids(const nbase_db_t *db, uint64_t offset, uint32_t limit, uint64_t *out_ids, uint32_t *out_count, uint64_t *out_total);
 
@@ -339,6 +345,12 @@ nbase_status_t nbase_pdb_delete_by_filter(nbase_pdb_t *pdb, const nbase_meta_fil
 nbase_status_t nbase_pdb_get(nbase_pdb_t *pdb, uint64_t id, float *out_vec, uint32_t dim);
 nbase_status_t nbase_pdb_get_batch(nbase_pdb_t *pdb, const uint64_t *ids, uint32_t count, uint32_t dim, float *out_vectors, bool *out_found);
 bool nbase_pdb_contains(nbase_pdb_t *pdb, uint64_t id);
+nbase_status_t nbase_pdb_contains_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count);
 nbase_status_t nbase_pdb_count(nbase_pdb_t *pdb, const nbase_meta_filter_t *filter, uint64_t *out_count);
 nbase_status_t nbase_pdb_list_ids(nbase_pdb_t *pdb, uint64_t offset, uint32_t limit, uint64_t *out_ids, uint32_t *out_count, uint64_t *out_total);
 

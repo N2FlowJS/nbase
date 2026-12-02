@@ -1353,6 +1353,68 @@ static void test_db_query_meta_pagination_and_tsan(void) {
   nbase_close(db);
 }
 
+typedef struct {
+  const nbase_db_t *db;
+} db_contains_batch_tsan_ctx_t;
+
+static void *db_contains_batch_worker(void *arg) {
+  db_contains_batch_tsan_ctx_t *ctx = (db_contains_batch_tsan_ctx_t *)arg;
+  const uint64_t qids[4] = {10ULL, 999ULL, 30ULL, 888ULL};
+  bool found[4] = {false};
+  for (int it = 0; it < 30; it++) {
+    uint32_t ex_cnt = 0U;
+    if (nbase_contains_batch(ctx->db, qids, 4U, found, &ex_cnt) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (ex_cnt != 2U || !found[0] || found[1] || !found[2] || found[3]) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_db_contains_batch_and_tsan(void) {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_add(db, 10ULL, v, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 20ULL, v, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 30ULL, v, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_delete(db, 20ULL), NBASE_OK);
+
+  uint32_t ex_cnt = 99U;
+  ASSERT_STATUS(nbase_contains_batch(db, NULL, 0U, NULL, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 0ULL);
+  ASSERT_STATUS(nbase_contains_batch(db, NULL, 1U, NULL, &ex_cnt), NBASE_ERR_INVALID_ARG);
+
+  const uint64_t qids[4] = {10ULL, 20ULL, 30ULL, 40ULL};
+  bool found[4] = {false, true, false, true};
+  ASSERT_STATUS(nbase_contains_batch(db, qids, 4U, found, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 2ULL);
+  ASSERT_TRUE(found[0]);
+  ASSERT_TRUE(!found[1]);
+  ASSERT_TRUE(found[2]);
+  ASSERT_TRUE(!found[3]);
+
+  ASSERT_STATUS(nbase_contains_batch(db, qids, 4U, found, NULL), NBASE_OK);
+
+  db_contains_batch_tsan_ctx_t wctx = {db};
+  pthread_t th[4];
+  for (int t = 0; t < 4; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, db_contains_batch_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 4; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  nbase_close(db);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1368,4 +1430,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_find_similar_batch_and_tsan);
   RUN_TEST(test_db_search_radius_batch_and_filtered_exact_tsan);
   RUN_TEST(test_db_query_meta_pagination_and_tsan);
+  RUN_TEST(test_db_contains_batch_and_tsan);
 }
