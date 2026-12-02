@@ -398,6 +398,27 @@ class Database {
     return out;
   }
 
+  std::vector<std::vector<nbase_result_t>> find_similar_radius_batch(
+      const std::vector<uint64_t> &ids,
+      float max_distance,
+      uint32_t max_results,
+      const nbase_search_opts_t *opts = nullptr) const {
+    uint32_t id_count = static_cast<uint32_t>(ids.size());
+    std::vector<nbase_result_t> flat(
+        static_cast<size_t>(id_count) * static_cast<size_t>(max_results));
+    std::vector<uint32_t> counts(id_count, 0U);
+    detail::check(nbase_find_similar_radius_batch(
+        db_,
+        ids.empty() ? nullptr : ids.data(),
+        id_count,
+        max_distance,
+        max_results,
+        opts,
+        max_results > 0U ? flat.data() : nullptr,
+        counts.data()));
+    return detail::unpack_batch_results(flat, counts, id_count, max_results);
+  }
+
   std::vector<std::vector<nbase_result_t>> find_similar_batch(
       const std::vector<uint64_t> &ids,
       uint32_t k,
@@ -2142,6 +2163,27 @@ class PartitionedDatabase {
         &count));
     out.resize(count);
     return out;
+  }
+
+  std::vector<std::vector<nbase_result_t>> find_similar_radius_batch(
+      const std::vector<uint64_t> &ids,
+      float max_distance,
+      uint32_t max_results,
+      const nbase_pdb_search_opts_t *opts = nullptr) const {
+    uint32_t id_count = static_cast<uint32_t>(ids.size());
+    std::vector<nbase_result_t> flat(
+        static_cast<size_t>(id_count) * static_cast<size_t>(max_results));
+    std::vector<uint32_t> counts(id_count, 0U);
+    detail::check(nbase_pdb_find_similar_radius_batch(
+        pdb_,
+        ids.empty() ? nullptr : ids.data(),
+        id_count,
+        max_distance,
+        max_results,
+        opts,
+        max_results > 0U ? flat.data() : nullptr,
+        counts.data()));
+    return detail::unpack_batch_results(flat, counts, id_count, max_results);
   }
 
   std::vector<std::vector<nbase_result_t>> find_similar_batch(

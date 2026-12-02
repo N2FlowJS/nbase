@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Parallel By-ID Radius Batch Search (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `tests/test_db.c`, `tests/test_partitioned.c`, `docs/api-reference.md`)**:
+  - Added parallel work-stealing `nbase_find_similar_radius_batch` (reusing shared `db_dispatch_radius_batch_unlocked` & `radius_batch_worker` with `exclude_ids`) and `nbase_pdb_find_similar_radius_batch`, plus C++17 RAII `Database::find_similar_radius_batch` and `PartitionedDatabase::find_similar_radius_batch`.
+  - Added `test_db_find_similar_radius_batch_and_tsan` and `test_pdb_find_similar_radius_batch_multi_partition_and_tsan`.
 - **Node.js & Python SDK Filter & Pagination Parity (`sdk/nodejs/`, `sdk/python/`)**:
   - Updated client-side filter validation and TypeScript definitions in both SDKs to support `"prefix"` (`"startsWith"`, `"starts_with"`) and `"suffix"` (`"endsWith"`, `"ends_with"`) string operators.
   - Added `offset` validation and request forwarding to `searchMetadata` (Node.js) and `search_metadata` (Python).

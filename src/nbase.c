@@ -2334,9 +2334,25 @@ nbase_status_t nbase_search_radius(
   return st;
 }
 
+typedef struct db_exclude_id_ctx {
+  uint64_t exclude_id;
+  nbase_filter_fn inner;
+  void *inner_ctx;
+} db_exclude_id_ctx_t;
+
+static bool db_exclude_id_cb(uint64_t id, void *user_ctx) {
+  const db_exclude_id_ctx_t *ex = (const db_exclude_id_ctx_t *)user_ctx;
+  if (id == ex->exclude_id) {
+    return false;
+  }
+  return ex->inner ? ex->inner(id, ex->inner_ctx) : true;
+}
+
 typedef struct radius_batch_worker_ctx {
   const nbase_db_t *db;
   const float *queries;
+  const uint64_t *exclude_ids;
+  const uint32_t *slots;
   uint32_t query_count;
   uint32_t dim;
   float max_distance;
@@ -2358,11 +2374,22 @@ static void *radius_batch_worker(void *raw) {
     if (idx >= ctx->query_count) {
       break;
     }
-    const float *q = ctx->queries + (size_t)idx * (size_t)ctx->dim;
+    const float *q = (ctx->exclude_ids != NULL)
+                         ? nbase_store_get_vector(ctx->db->store, ctx->slots[idx])
+                         : (ctx->queries + (size_t)idx * (size_t)ctx->dim);
     nbase_result_t *dst =
         (ctx->max_results > 0U) ? (ctx->out_results + (size_t)idx * (size_t)ctx->max_results) : NULL;
+    db_exclude_id_ctx_t ex = {0ULL, NULL, NULL};
+    nbase_search_opts_t local_opts = ctx->opts;
+    if (ctx->exclude_ids != NULL) {
+      ex.exclude_id = ctx->exclude_ids[idx];
+      ex.inner = ctx->opts.filter;
+      ex.inner_ctx = ctx->opts.filter_ctx;
+      local_opts.filter = db_exclude_id_cb;
+      local_opts.filter_ctx = &ex;
+    }
     nbase_status_t st = db_search_radius_unlocked(
-        ctx->db, q, ctx->dim, ctx->max_distance, ctx->max_results, &ctx->opts, dst, &ctx->out_counts[idx]);
+        ctx->db, q, ctx->dim, ctx->max_distance, ctx->max_results, &local_opts, dst, &ctx->out_counts[idx]);
     if (st != NBASE_OK) {
       int expected = (int)NBASE_OK;
       (void)atomic_compare_exchange_strong_explicit(
@@ -2371,6 +2398,34 @@ static void *radius_batch_worker(void *raw) {
     }
   }
   return NULL;
+}
+
+static nbase_status_t db_dispatch_radius_batch_unlocked(
+    radius_batch_worker_ctx_t *ctx,
+    uint32_t workers) {
+  atomic_init(&ctx->next_idx, 0U);
+  atomic_init(&ctx->first_err, (int)NBASE_OK);
+
+  pthread_t *tids = malloc((size_t)workers * sizeof(pthread_t));
+  if (!tids) {
+    return NBASE_ERR_NOMEM;
+  }
+
+  uint32_t spawned = 0U;
+  for (uint32_t t = 0U; t < workers; t++) {
+    if (pthread_create(&tids[t], NULL, radius_batch_worker, ctx) != 0) {
+      break;
+    }
+    spawned++;
+  }
+  if (spawned < workers) {
+    (void)radius_batch_worker(ctx);
+  }
+  for (uint32_t t = 0U; t < spawned; t++) {
+    pthread_join(tids[t], NULL);
+  }
+  free(tids);
+  return (nbase_status_t)atomic_load_explicit(&ctx->first_err, memory_order_relaxed);
 }
 
 nbase_status_t nbase_search_radius_batch(
@@ -2442,6 +2497,8 @@ nbase_status_t nbase_search_radius_batch(
   radius_batch_worker_ctx_t ctx;
   ctx.db = db;
   ctx.queries = queries;
+  ctx.exclude_ids = NULL;
+  ctx.slots = NULL;
   ctx.query_count = query_count;
   ctx.dim = dim;
   ctx.max_distance = max_distance;
@@ -2449,31 +2506,8 @@ nbase_status_t nbase_search_radius_batch(
   ctx.opts = eff;
   ctx.out_results = out_results;
   ctx.out_counts = out_counts;
-  atomic_init(&ctx.next_idx, 0U);
-  atomic_init(&ctx.first_err, (int)NBASE_OK);
 
-  pthread_t *tids = malloc((size_t)workers * sizeof(pthread_t));
-  if (!tids) {
-    pthread_rwlock_unlock(&mutable_db->rwlock);
-    return NBASE_ERR_NOMEM;
-  }
-
-  uint32_t spawned = 0U;
-  for (uint32_t t = 0U; t < workers; t++) {
-    if (pthread_create(&tids[t], NULL, radius_batch_worker, &ctx) != 0) {
-      break;
-    }
-    spawned++;
-  }
-  if (spawned < workers) {
-    (void)radius_batch_worker(&ctx);
-  }
-  for (uint32_t t = 0U; t < spawned; t++) {
-    pthread_join(tids[t], NULL);
-  }
-  free(tids);
-
-  nbase_status_t st = (nbase_status_t)atomic_load_explicit(&ctx.first_err, memory_order_relaxed);
+  nbase_status_t st = db_dispatch_radius_batch_unlocked(&ctx, workers);
   pthread_rwlock_unlock(&mutable_db->rwlock);
   return st;
 }
@@ -2602,20 +2636,6 @@ nbase_status_t nbase_find_similar(
   return st;
 }
 
-typedef struct db_exclude_id_ctx {
-  uint64_t exclude_id;
-  nbase_filter_fn inner;
-  void *inner_ctx;
-} db_exclude_id_ctx_t;
-
-static bool db_exclude_id_cb(uint64_t id, void *user_ctx) {
-  const db_exclude_id_ctx_t *ex = (const db_exclude_id_ctx_t *)user_ctx;
-  if (id == ex->exclude_id) {
-    return false;
-  }
-  return ex->inner ? ex->inner(id, ex->inner_ctx) : true;
-}
-
 nbase_status_t nbase_find_similar_radius(
     const nbase_db_t *db,
     uint64_t id,
@@ -2656,6 +2676,101 @@ nbase_status_t nbase_find_similar_radius(
   nbase_status_t st = db_search_radius_unlocked(
       db, qvec, db->store->dim, max_distance, max_results, &filtered_opts, out_results, out_count);
   pthread_rwlock_unlock(&mutable_db->rwlock);
+  return st;
+}
+
+nbase_status_t nbase_find_similar_radius_batch(
+    const nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  if (!db || !isfinite(max_distance) ||
+      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (id_count == 0U) {
+    return NBASE_OK;
+  }
+  if (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results) {
+    return NBASE_ERR_NOMEM;
+  }
+  memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
+
+  uint32_t stack_slots[64];
+  uint32_t *heap_slots = NULL;
+  uint32_t *slots = stack_slots;
+  if (id_count > 64U) {
+    heap_slots = malloc((size_t)id_count * sizeof(uint32_t));
+    if (!heap_slots) {
+      return NBASE_ERR_NOMEM;
+    }
+    slots = heap_slots;
+  }
+
+  nbase_search_opts_t eff = opts ? *opts : nbase_search_opts_default();
+  nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
+  pthread_rwlock_rdlock(&mutable_db->rwlock);
+
+  for (uint32_t i = 0U; i < id_count; i++) {
+    if (!nbase_store_find_slot(db->store, ids[i], &slots[i])) {
+      pthread_rwlock_unlock(&mutable_db->rwlock);
+      free(heap_slots);
+      return NBASE_ERR_NOT_FOUND;
+    }
+  }
+  if (max_results == 0U || db->store->active_count <= 1ULL) {
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    free(heap_slots);
+    return NBASE_OK;
+  }
+
+  if (eff.num_threads <= 1U || id_count <= 1U) {
+    nbase_status_t st = NBASE_OK;
+    for (uint32_t i = 0U; i < id_count && st == NBASE_OK; i++) {
+      const float *qvec = nbase_store_get_vector(db->store, slots[i]);
+      db_exclude_id_ctx_t ex = {ids[i], eff.filter, eff.filter_ctx};
+      nbase_search_opts_t filtered_opts = eff;
+      filtered_opts.filter = db_exclude_id_cb;
+      filtered_opts.filter_ctx = &ex;
+      st = db_search_radius_unlocked(
+          db,
+          qvec,
+          db->store->dim,
+          max_distance,
+          max_results,
+          &filtered_opts,
+          out_results + (size_t)i * (size_t)max_results,
+          &out_counts[i]);
+    }
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    free(heap_slots);
+    return st;
+  }
+
+  uint32_t workers = (eff.num_threads < id_count) ? eff.num_threads : id_count;
+  if (workers > 64U) {
+    workers = 64U;
+  }
+  radius_batch_worker_ctx_t ctx;
+  ctx.db = db;
+  ctx.queries = NULL;
+  ctx.exclude_ids = ids;
+  ctx.slots = slots;
+  ctx.query_count = id_count;
+  ctx.dim = db->store->dim;
+  ctx.max_distance = max_distance;
+  ctx.max_results = max_results;
+  ctx.opts = eff;
+  ctx.out_results = out_results;
+  ctx.out_counts = out_counts;
+
+  nbase_status_t st = db_dispatch_radius_batch_unlocked(&ctx, workers);
+  pthread_rwlock_unlock(&mutable_db->rwlock);
+  free(heap_slots);
   return st;
 }
 

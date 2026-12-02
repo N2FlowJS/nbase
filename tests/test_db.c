@@ -1491,6 +1491,91 @@ static void test_db_find_similar_radius_and_tsan(void) {
   nbase_close(db);
 }
 
+typedef struct {
+  const nbase_db_t *db;
+  const nbase_search_opts_t *opts;
+} db_sim_rad_batch_tsan_ctx_t;
+
+static void *db_sim_rad_batch_worker(void *arg) {
+  db_sim_rad_batch_tsan_ctx_t *ctx = (db_sim_rad_batch_tsan_ctx_t *)arg;
+  const uint64_t qids[2] = {1ULL, 4ULL};
+  nbase_result_t res[8];
+  uint32_t cnts[2];
+  for (int it = 0; it < 20; it++) {
+    if (nbase_find_similar_radius_batch(ctx->db, qids, 2U, 0.35f, 4U, ctx->opts, res, cnts) !=
+        NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (cnts[0] != 2U || res[0].id != 2ULL || res[1].id != 3ULL || cnts[1] != 0U) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_db_find_similar_radius_batch_and_tsan(void) {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const float v1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  const float v2[4] = {0.1f, 0.0f, 0.0f, 0.0f};
+  const float v3[4] = {0.3f, 0.0f, 0.0f, 0.0f};
+  const float v4[4] = {3.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 3ULL, v3, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 4ULL, v4, 4U), NBASE_OK);
+
+  const uint64_t qids[2] = {1ULL, 4ULL};
+  const uint64_t bad_ids[2] = {1ULL, 999ULL};
+  nbase_result_t res1[8];
+  nbase_result_t res4[8];
+  uint32_t cnts1[2] = {0};
+  uint32_t cnts4[2] = {0};
+
+  ASSERT_STATUS(
+      nbase_find_similar_radius_batch(db, bad_ids, 2U, 0.5f, 4U, NULL, res1, cnts1),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_find_similar_radius_batch(db, qids, 2U, NAN, 4U, NULL, res1, cnts1),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_find_similar_radius_batch(db, qids, 2U, 0.5f, 0U, NULL, NULL, cnts1), NBASE_OK);
+  ASSERT_EQ_U64(cnts1[0], 0ULL);
+  ASSERT_EQ_U64(cnts1[1], 0ULL);
+
+  nbase_search_opts_t opts1 = nbase_search_opts_default();
+  opts1.num_threads = 1U;
+  nbase_search_opts_t opts4 = nbase_search_opts_default();
+  opts4.num_threads = 4U;
+
+  ASSERT_STATUS(
+      nbase_find_similar_radius_batch(db, qids, 2U, 0.35f, 4U, &opts1, res1, cnts1), NBASE_OK);
+  ASSERT_STATUS(
+      nbase_find_similar_radius_batch(db, qids, 2U, 0.35f, 4U, &opts4, res4, cnts4), NBASE_OK);
+  ASSERT_EQ_U64(cnts1[0], 2ULL);
+  ASSERT_EQ_U64(cnts1[1], 0ULL);
+  ASSERT_EQ_U64(cnts4[0], 2ULL);
+  ASSERT_EQ_U64(cnts4[1], 0ULL);
+  ASSERT_EQ_U64(res4[0].id, 2ULL);
+  ASSERT_EQ_U64(res4[1].id, 3ULL);
+
+  db_sim_rad_batch_tsan_ctx_t wctx = {db, &opts4};
+  pthread_t th[4];
+  for (int t = 0; t < 4; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, db_sim_rad_batch_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 4; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  nbase_close(db);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1508,4 +1593,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_query_meta_pagination_and_tsan);
   RUN_TEST(test_db_contains_batch_and_tsan);
   RUN_TEST(test_db_find_similar_radius_and_tsan);
+  RUN_TEST(test_db_find_similar_radius_batch_and_tsan);
 }

@@ -248,6 +248,15 @@ nbase_status_t nbase_find_similar_radius(
     const nbase_search_opts_t *opts,
     nbase_result_t *out_results,
     uint32_t *out_count);
+nbase_status_t nbase_find_similar_radius_batch(
+    const nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_counts);
 nbase_status_t nbase_find_similar_batch(const nbase_db_t *db, const uint64_t *ids, uint32_t id_count, uint32_t k, const nbase_search_opts_t *opts, nbase_result_t *out_results, uint32_t *out_counts);
 nbase_status_t nbase_search_batch(const nbase_db_t *db, const float *queries, uint32_t query_count, uint32_t dim, uint32_t k, const nbase_search_opts_t *opts, nbase_result_t *out_results, uint32_t *out_counts);
 
@@ -409,6 +418,15 @@ nbase_status_t nbase_pdb_find_similar_radius(
     const nbase_pdb_search_opts_t *opts,
     nbase_result_t *out_results,
     uint32_t *out_count);
+nbase_status_t nbase_pdb_find_similar_radius_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_pdb_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_counts);
 nbase_status_t nbase_pdb_find_similar_batch(nbase_pdb_t *pdb, const uint64_t *ids, uint32_t id_count, uint32_t k, const nbase_pdb_search_opts_t *opts, nbase_result_t *out_results, uint32_t *out_counts);
 nbase_status_t nbase_pdb_rerank_mmr(nbase_pdb_t *pdb, const nbase_result_t *candidates, uint32_t candidate_count, uint32_t k, float lambda, nbase_result_t *out_results, uint32_t *out_count);
 nbase_status_t nbase_pdb_rerank_weighted(nbase_pdb_t *pdb, const nbase_result_t *candidates, uint32_t candidate_count, const nbase_rerank_weight_t *weights, uint32_t weight_count, uint32_t k, nbase_result_t *out_results, uint32_t *out_count);
