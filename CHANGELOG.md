@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **CLI `find-similar --max-distance` & `patch` Metadata Modes (`apps/nbase_cli.c`, `docs/server.md`)**:
+  - Added `--max-distance <D>` radius filtering to `nbase-cli find-similar` and `nbase-cli find-similar-batch` for parity with the HTTP `/similar` endpoints.
+  - Added `--replace-meta` (full metadata replacement, clearing when `{}`) and `--clear-meta` to `nbase-cli patch` for parity with `PATCH /api/vectors/:id`.
 - **Partitioned DB Batch Write Reporting & Partial-Write Sync (`include/nbase.h`, `include/nbase.hpp`, `src/partitioned.c`, `tests/test_partitioned.c`, `docs/api-reference.md`)**:
   - Added `nbase_pdb_add_batch_ex` (`out_added`) and `nbase_pdb_upsert_batch_ex` (`out_applied`) matching `nbase_add_batch_ex` / `nbase_upsert_batch_ex`.
   - Updated `pdb_add_batch_unlocked` and `nbase_pdb_upsert_batch_ex` to use `nbase_add_batch_ex` / `nbase_upsert_batch_ex`, keeping `pdb->id_map`, partition counts, and `dirty` flags consistent even on partial failures mid-batch.

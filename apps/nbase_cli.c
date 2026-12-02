@@ -21,7 +21,7 @@ static void print_usage(const char *prog) {
       "  info <dir>\n"
       "  add <dir> <id> <v0,v1,...>\n"
       "  upsert <dir> <id> <v0,v1,...>\n"
-      "  patch <dir> <id> [--vector <v0,v1,...>] [--meta <json>] [--text <str>|--clear-text]\n"
+      "  patch <dir> <id> [--vector <v0,v1,...>] [--meta <json>] [--replace-meta] [--clear-meta] [--text <str>|--clear-text]\n"
       "  patch-batch <dir> <file.ndjson|->\n"
       "  get <dir> <id>\n"
       "  get-batch <dir> <id1,id2,...> [--include-vectors|--no-vectors] [--include-meta] [--include-text]\n"
@@ -47,8 +47,8 @@ static void print_usage(const char *prog) {
       "  search-batch <dir> <file.ndjson|-> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--max-distance <D>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
       "  search-meta <dir> [--filter <json>] [--offset <N>] [--limit <N>] [--include-vectors] [--include-meta] [--include-text]\n"
       "  rerank <dir> <diversity|weighted|standard> <id1:dist1,id2:dist2,...> [--k <K>] [--lambda <L>] [--weights <json>]\n"
-      "  find-similar <dir> <id> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]\n"
-      "  find-similar-batch <dir> <id1,id2,...> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
+      "  find-similar <dir> <id> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--max-distance <D>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]\n"
+      "  find-similar-batch <dir> <id1,id2,...> [--k <K>] [--ef <EF>] [--exact] [--metric <M>] [--max-distance <D>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
       "  relationships <dir> [--k <K>] [--max-distance <D>] [--filter <json>]\n"
       "  communities <dir> [--k <K>] [--max-distance <D>] [--filter <json>]\n"
       "  distance <metric> <q0,q1,...> <v0,v1,...> [<w0,w1,...> ...]\n"
@@ -2728,12 +2728,18 @@ int main(int argc, char **argv) {
     const char *vec_csv = NULL;
     const char *meta_json = NULL;
     const char *text_val = NULL;
+    bool replace_meta = false;
+    bool clear_meta = false;
     bool clear_text = false;
     for (int i = 4; i < argc; i++) {
       if (strcmp(argv[i], "--vector") == 0 && i + 1 < argc) {
         vec_csv = argv[++i];
       } else if (strcmp(argv[i], "--meta") == 0 && i + 1 < argc) {
         meta_json = argv[++i];
+      } else if (strcmp(argv[i], "--replace-meta") == 0) {
+        replace_meta = true;
+      } else if (strcmp(argv[i], "--clear-meta") == 0) {
+        clear_meta = true;
       } else if (strcmp(argv[i], "--text") == 0 && i + 1 < argc) {
         text_val = argv[++i];
       } else if (strcmp(argv[i], "--clear-text") == 0) {
@@ -2743,8 +2749,14 @@ int main(int argc, char **argv) {
         return 1;
       }
     }
-    if ((!vec_csv && !meta_json && !text_val && !clear_text) || (text_val && clear_text)) {
-      fprintf(stderr, "Specify at least one of --vector, --meta, --text, or --clear-text (not both text flags)\n");
+    if ((!vec_csv && !meta_json && !clear_meta && !text_val && !clear_text) ||
+        (text_val && clear_text) ||
+        (meta_json && clear_meta) ||
+        (replace_meta && !meta_json)) {
+      fprintf(
+          stderr,
+          "Specify at least one of --vector, --meta, --clear-meta, --text, or --clear-text "
+          "(cannot combine --text/--clear-text or --meta/--clear-meta; --replace-meta requires --meta)\n");
       return 1;
     }
 
@@ -2792,8 +2804,26 @@ int main(int argc, char **argv) {
     if (vec != NULL) {
       st = nbase_upsert(db, id, vec, s.dim);
     }
-    if (st == NBASE_OK && meta_json != NULL && fcnt > 0U) {
-      st = nbase_update_meta(db, id, fields, fcnt);
+    if (st == NBASE_OK) {
+      if (clear_meta) {
+        st = nbase_delete_meta(db, id);
+        if (st == NBASE_ERR_NOT_FOUND) {
+          st = NBASE_OK;
+        }
+      } else if (meta_json != NULL) {
+        if (replace_meta) {
+          if (fcnt == 0U) {
+            st = nbase_delete_meta(db, id);
+            if (st == NBASE_ERR_NOT_FOUND) {
+              st = NBASE_OK;
+            }
+          } else {
+            st = nbase_set_meta(db, id, fields, fcnt);
+          }
+        } else if (fcnt > 0U) {
+          st = nbase_update_meta(db, id, fields, fcnt);
+        }
+      }
     }
     if (st == NBASE_OK) {
       if (clear_text) {
@@ -3311,6 +3341,8 @@ int main(int argc, char **argv) {
       return 1;
     }
     uint32_t k = 10U;
+    bool has_max_dist = false;
+    float max_dist = 0.0f;
     bool json_out = false;
     bool inc_vecs = false;
     bool inc_meta = false;
@@ -3344,6 +3376,12 @@ int main(int argc, char **argv) {
           return 1;
         }
         opts.use_metric_override = true;
+      } else if (strcmp(argv[i], "--max-distance") == 0 && i + 1 < argc) {
+        if (!parse_float_arg(argv[++i], &max_dist) || !isfinite(max_dist)) {
+          fprintf(stderr, "Invalid --max-distance\n");
+          return 1;
+        }
+        has_max_dist = true;
       } else if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
         flt_json = argv[++i];
       } else {
@@ -3395,6 +3433,15 @@ int main(int argc, char **argv) {
       fprintf(stderr, "find-similar failed: %s\n", nbase_strerror(st));
       return 1;
     }
+    if (has_max_dist) {
+      uint32_t kept = 0U;
+      for (uint32_t i = 0U; i < got; i++) {
+        if (res[i].distance <= max_dist) {
+          res[kept++] = res[i];
+        }
+      }
+      got = kept;
+    }
     int rc = 0;
     if (json_out || inc_vecs || inc_meta || inc_text) {
       if (!cli_print_search_results_json(db, s.dim, res, got, inc_vecs, inc_meta, inc_text)) {
@@ -3416,6 +3463,8 @@ int main(int argc, char **argv) {
       return 1;
     }
     uint32_t k = 10U;
+    bool has_max_dist = false;
+    float max_dist = 0.0f;
     bool inc_vecs = false;
     bool inc_meta = false;
     bool inc_text = false;
@@ -3446,6 +3495,12 @@ int main(int argc, char **argv) {
           return 1;
         }
         opts.use_metric_override = true;
+      } else if (strcmp(argv[i], "--max-distance") == 0 && i + 1 < argc) {
+        if (!parse_float_arg(argv[++i], &max_dist) || !isfinite(max_dist)) {
+          fprintf(stderr, "Invalid --max-distance\n");
+          return 1;
+        }
+        has_max_dist = true;
       } else if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
         if (!parse_u32(argv[++i], &opts.num_threads) || opts.num_threads > 64U) {
           fprintf(stderr, "Invalid --threads\n");
@@ -3516,6 +3571,18 @@ int main(int argc, char **argv) {
       nbase_close(db);
       fprintf(stderr, "find-similar-batch failed: %s\n", nbase_strerror(st));
       return 1;
+    }
+    if (has_max_dist) {
+      for (uint32_t q = 0U; q < cnt; q++) {
+        nbase_result_t *row = res + (size_t)q * (size_t)k;
+        uint32_t kept = 0U;
+        for (uint32_t j = 0U; j < counts[q]; j++) {
+          if (row[j].distance <= max_dist) {
+            row[kept++] = row[j];
+          }
+        }
+        counts[q] = kept;
+      }
     }
 
     bool printed = cli_print_batch_results_json(
