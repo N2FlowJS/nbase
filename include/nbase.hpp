@@ -179,13 +179,23 @@ class Database {
       const std::vector<float> &vectors,
       uint32_t dim,
       uint32_t num_threads = 0U) {
-    detail::check(nbase_add_batch(
+    add_batch_ex(ids, vectors, dim, num_threads, nullptr);
+  }
+
+  void add_batch_ex(
+      const std::vector<uint64_t> &ids,
+      const std::vector<float> &vectors,
+      uint32_t dim,
+      uint32_t num_threads = 0U,
+      uint32_t *out_added = nullptr) {
+    detail::check(nbase_add_batch_ex(
         db_,
-        ids.data(),
-        vectors.data(),
+        ids.empty() ? nullptr : ids.data(),
+        vectors.empty() ? nullptr : vectors.data(),
         static_cast<uint32_t>(ids.size()),
         dim,
-        num_threads));
+        num_threads,
+        out_added));
   }
 
   void upsert(uint64_t id, const float *vec, uint32_t dim) {
@@ -201,13 +211,23 @@ class Database {
       const std::vector<float> &vectors,
       uint32_t dim,
       uint32_t num_threads = 0U) {
-    detail::check(nbase_upsert_batch(
+    upsert_batch_ex(ids, vectors, dim, num_threads, nullptr);
+  }
+
+  void upsert_batch_ex(
+      const std::vector<uint64_t> &ids,
+      const std::vector<float> &vectors,
+      uint32_t dim,
+      uint32_t num_threads = 0U,
+      uint32_t *out_applied = nullptr) {
+    detail::check(nbase_upsert_batch_ex(
         db_,
         ids.empty() ? nullptr : ids.data(),
         vectors.empty() ? nullptr : vectors.data(),
         static_cast<uint32_t>(ids.size()),
         dim,
-        num_threads));
+        num_threads,
+        out_applied));
   }
 
   void remove(uint64_t id) { detail::check(nbase_delete(db_, id)); }
@@ -1653,13 +1673,23 @@ class PartitionedDatabase {
       const std::vector<float> &vectors,
       uint32_t dim,
       uint32_t num_threads = 0U) {
-    detail::check(nbase_pdb_add_batch(
+    add_batch_ex(ids, vectors, dim, num_threads, nullptr);
+  }
+
+  void add_batch_ex(
+      const std::vector<uint64_t> &ids,
+      const std::vector<float> &vectors,
+      uint32_t dim,
+      uint32_t num_threads = 0U,
+      uint32_t *out_added = nullptr) {
+    detail::check(nbase_pdb_add_batch_ex(
         pdb_,
         ids.empty() ? nullptr : ids.data(),
         vectors.empty() ? nullptr : vectors.data(),
         static_cast<uint32_t>(ids.size()),
         dim,
-        num_threads));
+        num_threads,
+        out_added));
   }
 
   void upsert(uint64_t id, const float *vec, uint32_t dim) {
@@ -1675,13 +1705,23 @@ class PartitionedDatabase {
       const std::vector<float> &vectors,
       uint32_t dim,
       uint32_t num_threads = 0U) {
-    detail::check(nbase_pdb_upsert_batch(
+    upsert_batch_ex(ids, vectors, dim, num_threads, nullptr);
+  }
+
+  void upsert_batch_ex(
+      const std::vector<uint64_t> &ids,
+      const std::vector<float> &vectors,
+      uint32_t dim,
+      uint32_t num_threads = 0U,
+      uint32_t *out_applied = nullptr) {
+    detail::check(nbase_pdb_upsert_batch_ex(
         pdb_,
         ids.empty() ? nullptr : ids.data(),
         vectors.empty() ? nullptr : vectors.data(),
         static_cast<uint32_t>(ids.size()),
         dim,
-        num_threads));
+        num_threads,
+        out_applied));
   }
 
   void remove(uint64_t id) { detail::check(nbase_pdb_delete(pdb_, id)); }

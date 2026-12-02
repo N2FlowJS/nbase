@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Partitioned DB Batch Write Reporting & Partial-Write Sync (`include/nbase.h`, `include/nbase.hpp`, `src/partitioned.c`, `tests/test_partitioned.c`, `docs/api-reference.md`)**:
+  - Added `nbase_pdb_add_batch_ex` (`out_added`) and `nbase_pdb_upsert_batch_ex` (`out_applied`) matching `nbase_add_batch_ex` / `nbase_upsert_batch_ex`.
+  - Updated `pdb_add_batch_unlocked` and `nbase_pdb_upsert_batch_ex` to use `nbase_add_batch_ex` / `nbase_upsert_batch_ex`, keeping `pdb->id_map`, partition counts, and `dirty` flags consistent even on partial failures mid-batch.
+  - Added C++17 RAII `add_batch_ex` and `upsert_batch_ex` methods on both `Database` and `PartitionedDatabase`.
+  - Added `test_pdb_add_upsert_batch_ex_and_tsan`.
 - **IVF-PQ Reconstruction & `find_similar` Parity (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
   - Added `nbase_ivfpq_reconstruct`, `nbase_ivfpq_reconstruct_batch`, `nbase_ivfpq_find_similar`, and parallel work-stealing `nbase_ivfpq_find_similar_batch` (reusing `ivfpq_search_batch_worker` with `exclude_ids` and per-worker `ivfpq_search_scratch_t`).
   - Added matching C++17 RAII `IvfPq::reconstruct`, `IvfPq::reconstruct_batch`, `IvfPq::find_similar`, and `IvfPq::find_similar_batch` methods.

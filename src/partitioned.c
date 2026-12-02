@@ -915,7 +915,11 @@ static nbase_status_t pdb_add_batch_unlocked(
     const float *vectors,
     uint32_t count,
     uint32_t dim,
-    uint32_t num_threads) {
+    uint32_t num_threads,
+    uint32_t *out_added) {
+  if (out_added) {
+    *out_added = 0U;
+  }
   nbase_status_t st = NBASE_OK;
   uint32_t off = 0U;
   while (off < count) {
@@ -933,51 +937,66 @@ static nbase_status_t pdb_add_batch_unlocked(
     uint32_t rem = count - off;
     uint32_t chunk = ((uint64_t)rem < avail64) ? rem : (uint32_t)avail64;
 
-    st = nbase_add_batch(
+    uint32_t chunk_added = 0U;
+    nbase_status_t add_st = nbase_add_batch_ex(
         active->db,
         ids + off,
         vectors + (size_t)off * (size_t)dim,
         chunk,
         dim,
-        num_threads);
-    if (st != NBASE_OK) {
-      break;
-    }
+        num_threads,
+        &chunk_added);
 
-    uint32_t inserted = 0U;
-    for (uint32_t j = 0U; j < chunk; j++) {
-      st = pdb_id_map_insert(&pdb->id_map, ids[off + j], active->part_id);
-      if (st != NBASE_OK) {
+    if (chunk_added > 0U) {
+      uint32_t inserted = 0U;
+      nbase_status_t map_st = NBASE_OK;
+      for (uint32_t j = 0U; j < chunk_added; j++) {
+        map_st = pdb_id_map_insert(&pdb->id_map, ids[off + j], active->part_id);
+        if (map_st != NBASE_OK) {
+          break;
+        }
+        inserted++;
+      }
+      if (map_st != NBASE_OK) {
+        for (uint32_t j = 0U; j < inserted; j++) {
+          (void)pdb_id_map_delete(&pdb->id_map, ids[off + j]);
+        }
+        for (uint32_t j = 0U; j < chunk_added; j++) {
+          (void)nbase_delete(active->db, ids[off + j]);
+        }
+        st = map_st;
         break;
       }
-      inserted++;
-    }
-    if (st != NBASE_OK) {
-      for (uint32_t j = 0U; j < inserted; j++) {
-        (void)pdb_id_map_delete(&pdb->id_map, ids[off + j]);
+
+      active->active_vectors += chunk_added;
+      pdb->total_vectors += chunk_added;
+      active->dirty = true;
+      pdb->manifest_dirty = true;
+      if (out_added) {
+        *out_added += chunk_added;
       }
-      for (uint32_t j = 0U; j < chunk; j++) {
-        (void)nbase_delete(active->db, ids[off + j]);
-      }
-      break;
     }
 
-    active->active_vectors += chunk;
-    pdb->total_vectors += chunk;
-    active->dirty = true;
-    pdb->manifest_dirty = true;
+    if (add_st != NBASE_OK) {
+      st = add_st;
+      break;
+    }
     off += chunk;
   }
   return st;
 }
 
-nbase_status_t nbase_pdb_add_batch(
+nbase_status_t nbase_pdb_add_batch_ex(
     nbase_pdb_t *pdb,
     const uint64_t *ids,
     const float *vectors,
     uint32_t count,
     uint32_t dim,
-    uint32_t num_threads) {
+    uint32_t num_threads,
+    uint32_t *out_added) {
+  if (out_added) {
+    *out_added = 0U;
+  }
   if (!pdb || (count > 0U && (!ids || !vectors))) {
     return NBASE_ERR_INVALID_ARG;
   }
@@ -1020,9 +1039,20 @@ nbase_status_t nbase_pdb_add_batch(
   }
   free(sorted_ids);
 
-  nbase_status_t st = pdb_add_batch_unlocked(pdb, ids, vectors, count, dim, num_threads);
+  nbase_status_t st =
+      pdb_add_batch_unlocked(pdb, ids, vectors, count, dim, num_threads, out_added);
   pthread_mutex_unlock(&pdb->mu);
   return st;
+}
+
+nbase_status_t nbase_pdb_add_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    const float *vectors,
+    uint32_t count,
+    uint32_t dim,
+    uint32_t num_threads) {
+  return nbase_pdb_add_batch_ex(pdb, ids, vectors, count, dim, num_threads, NULL);
 }
 
 nbase_status_t nbase_pdb_upsert(nbase_pdb_t *pdb, uint64_t id, const float *vec, uint32_t dim) {
@@ -1063,13 +1093,17 @@ nbase_status_t nbase_pdb_upsert(nbase_pdb_t *pdb, uint64_t id, const float *vec,
   return st;
 }
 
-nbase_status_t nbase_pdb_upsert_batch(
+nbase_status_t nbase_pdb_upsert_batch_ex(
     nbase_pdb_t *pdb,
     const uint64_t *ids,
     const float *vectors,
     uint32_t count,
     uint32_t dim,
-    uint32_t num_threads) {
+    uint32_t num_threads,
+    uint32_t *out_applied) {
+  if (out_applied) {
+    *out_applied = 0U;
+  }
   if (!pdb || (count > 0U && (!ids || !vectors))) {
     return NBASE_ERR_INVALID_ARG;
   }
@@ -1134,6 +1168,7 @@ nbase_status_t nbase_pdb_upsert_batch(
   }
 
   nbase_status_t st = NBASE_OK;
+  uint32_t applied = 0U;
   if (existing_cnt > 0U) {
     qsort(existing_refs, existing_cnt, sizeof(pdb_part_ref_t), cmp_pdb_part_ref_asc);
     uint64_t *batch_ids = malloc((size_t)existing_cnt * sizeof(uint64_t));
@@ -1163,9 +1198,12 @@ nbase_status_t nbase_pdb_upsert_batch(
         if (st != NBASE_OK) {
           break;
         }
-        st = nbase_upsert_batch(part->db, batch_ids, batch_vecs, end - start, dim, num_threads);
-        if (st == NBASE_OK) {
+        uint32_t chunk_applied = 0U;
+        st = nbase_upsert_batch_ex(
+            part->db, batch_ids, batch_vecs, end - start, dim, num_threads, &chunk_applied);
+        if (chunk_applied > 0U) {
           part->dirty = true;
+          applied += chunk_applied;
         }
         start = end;
       }
@@ -1175,7 +1213,14 @@ nbase_status_t nbase_pdb_upsert_batch(
   }
 
   if (st == NBASE_OK && new_cnt > 0U) {
-    st = pdb_add_batch_unlocked(pdb, new_ids, new_vecs, new_cnt, dim, num_threads);
+    uint32_t added_new = 0U;
+    st = pdb_add_batch_unlocked(
+        pdb, new_ids, new_vecs, new_cnt, dim, num_threads, &added_new);
+    applied += added_new;
+  }
+
+  if (out_applied) {
+    *out_applied = applied;
   }
 
   free(existing_refs);
@@ -1183,6 +1228,16 @@ nbase_status_t nbase_pdb_upsert_batch(
   free(new_vecs);
   pthread_mutex_unlock(&pdb->mu);
   return st;
+}
+
+nbase_status_t nbase_pdb_upsert_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    const float *vectors,
+    uint32_t count,
+    uint32_t dim,
+    uint32_t num_threads) {
+  return nbase_pdb_upsert_batch_ex(pdb, ids, vectors, count, dim, num_threads, NULL);
 }
 
 nbase_status_t nbase_pdb_delete(nbase_pdb_t *pdb, uint64_t id) {

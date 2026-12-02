@@ -53,7 +53,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 ## Multi-Partition DB (`nbase_pdb_t`)
 
 - `nbase_pdb_config_default`, `nbase_pdb_search_opts_default`, `nbase_pdb_open`, `nbase_pdb_save`, `nbase_pdb_close`
-- `nbase_pdb_add`, `nbase_pdb_add_batch`, `nbase_pdb_upsert`, `nbase_pdb_upsert_batch`, `nbase_pdb_delete`, `nbase_pdb_delete_batch`, `nbase_pdb_delete_by_filter`, `nbase_pdb_get`, `nbase_pdb_get_batch`, `nbase_pdb_contains`, `nbase_pdb_count`, `nbase_pdb_list_ids`
+- `nbase_pdb_add`, `nbase_pdb_add_batch`, `nbase_pdb_add_batch_ex`, `nbase_pdb_upsert`, `nbase_pdb_upsert_batch`, `nbase_pdb_upsert_batch_ex`, `nbase_pdb_delete`, `nbase_pdb_delete_batch`, `nbase_pdb_delete_by_filter`, `nbase_pdb_get`, `nbase_pdb_get_batch`, `nbase_pdb_contains`, `nbase_pdb_count`, `nbase_pdb_list_ids`
 - `nbase_pdb_set_meta`, `nbase_pdb_set_meta_batch`, `nbase_pdb_update_meta`, `nbase_pdb_update_meta_batch`, `nbase_pdb_get_meta`, `nbase_pdb_delete_meta`, `nbase_pdb_delete_meta_batch`, `nbase_pdb_foreach_meta`, `nbase_pdb_query_meta`, `nbase_pdb_query_meta_ex`
 - `nbase_pdb_set_text`, `nbase_pdb_set_text_batch`, `nbase_pdb_get_text`, `nbase_pdb_get_text_batch`, `nbase_pdb_delete_text`, `nbase_pdb_delete_text_batch`
 - `nbase_pdb_search`, `nbase_pdb_search_radius`, `nbase_pdb_search_radius_batch`, `nbase_pdb_search_batch`, `nbase_pdb_search_text`, `nbase_pdb_search_text_batch`, `nbase_pdb_search_hybrid`, `nbase_pdb_search_hybrid_batch`, `nbase_pdb_find_similar`, `nbase_pdb_find_similar_batch`, `nbase_pdb_rerank_mmr`, `nbase_pdb_rerank_weighted`

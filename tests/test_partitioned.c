@@ -1107,6 +1107,119 @@ static void test_pdb_query_meta_pagination_multi_partition_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+typedef struct {
+  nbase_pdb_t *pdb;
+} pdb_batch_ex_tsan_ctx_t;
+
+static void *pdb_batch_ex_reader(void *arg) {
+  pdb_batch_ex_tsan_ctx_t *ctx = (pdb_batch_ex_tsan_ctx_t *)arg;
+  const float q[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  nbase_pdb_search_opts_t opts = nbase_pdb_search_opts_default();
+  opts.search_all_partitions = true;
+  nbase_result_t res[4];
+  for (int it = 0; it < 20; it++) {
+    uint32_t cnt = 0U;
+    if (nbase_pdb_search(ctx->pdb, q, 4U, 4U, &opts, res, &cnt) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+  }
+  return NULL;
+}
+
+static void test_pdb_add_upsert_batch_ex_and_tsan(void) {
+  const char *dir = "/tmp/nbase_test_pdb_batch_ex";
+  test_rm_rf(dir);
+
+  const uint32_t dim = 4U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.partition_capacity = 3U;
+  cfg.max_active_partitions = 2U;
+  cfg.enable_hnsw = false;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  const uint64_t ids1[5] = {1ULL, 2ULL, 3ULL, 4ULL, 5ULL};
+  float vecs1[5U * 4U];
+  for (uint32_t i = 0U; i < 5U; i++) {
+    vecs1[i * 4U + 0U] = (float)(i + 1U);
+    vecs1[i * 4U + 1U] = 0.0f;
+    vecs1[i * 4U + 2U] = 0.0f;
+    vecs1[i * 4U + 3U] = 0.0f;
+  }
+
+  uint32_t added = 99U;
+  ASSERT_STATUS(nbase_pdb_add_batch_ex(pdb, ids1, vecs1, 0U, dim, 2U, &added), NBASE_OK);
+  ASSERT_EQ_U64(added, 0ULL);
+
+  ASSERT_STATUS(nbase_pdb_add_batch_ex(pdb, ids1, vecs1, 5U, dim, 2U, &added), NBASE_OK);
+  ASSERT_EQ_U64(added, 5ULL);
+
+  /* Duplicate ID preflight fails cleanly with out_added == 0 */
+  const uint64_t dup_ids[2] = {10ULL, 3ULL};
+  float dup_vecs[8] = {1.0f};
+  added = 99U;
+  ASSERT_STATUS(
+      nbase_pdb_add_batch_ex(pdb, dup_ids, dup_vecs, 2U, dim, 2U, &added),
+      NBASE_ERR_ALREADY_EXISTS);
+  ASSERT_EQ_U64(added, 0ULL);
+  ASSERT_TRUE(!nbase_pdb_contains(pdb, 10ULL));
+
+  /* Mixed existing (across partitions) + new IDs via upsert_batch_ex */
+  const uint64_t uids[4] = {1ULL, 4ULL, 6ULL, 7ULL};
+  float uvecs[4U * 4U] = {
+      10.0f, 0.0f, 0.0f, 0.0f,
+      40.0f, 0.0f, 0.0f, 0.0f,
+      60.0f, 0.0f, 0.0f, 0.0f,
+      70.0f, 0.0f, 0.0f, 0.0f};
+  uint32_t applied = 99U;
+  ASSERT_STATUS(nbase_pdb_upsert_batch_ex(pdb, uids, uvecs, 4U, dim, 2U, &applied), NBASE_OK);
+  ASSERT_EQ_U64(applied, 4ULL);
+
+  /* Invalid vector preflight sets out_applied == 0 */
+  float bad_vec[4] = {NAN, 0.0f, 0.0f, 0.0f};
+  const uint64_t bad_id = 99ULL;
+  applied = 99U;
+  ASSERT_STATUS(
+      nbase_pdb_upsert_batch_ex(pdb, &bad_id, bad_vec, 1U, dim, 1U, &applied),
+      NBASE_ERR_INVALID_VECTOR);
+  ASSERT_EQ_U64(applied, 0ULL);
+
+  /* Save, reopen, and verify persisted values */
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  float got_v[4] = {0.0f};
+  ASSERT_STATUS(nbase_pdb_get(pdb, 4ULL, got_v, dim), NBASE_OK);
+  ASSERT_TRUE(fabsf(got_v[0] - 40.0f) < 1e-6f);
+  ASSERT_STATUS(nbase_pdb_get(pdb, 7ULL, got_v, dim), NBASE_OK);
+  ASSERT_TRUE(fabsf(got_v[0] - 70.0f) < 1e-6f);
+
+  /* Concurrent TSan test: readers + upsert_batch_ex */
+  pdb_batch_ex_tsan_ctx_t rctx = {pdb};
+  pthread_t th[2];
+  for (int t = 0; t < 2; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, pdb_batch_ex_reader, &rctx) == 0);
+  }
+  for (uint32_t step = 0U; step < 8U; step++) {
+    uint64_t step_ids[2] = {2ULL, 8ULL + step};
+    float step_vecs[8] = {(float)(step + 1U), 1.0f, 0.0f, 0.0f, (float)(step + 2U), 0.0f, 1.0f, 0.0f};
+    uint32_t step_app = 0U;
+    ASSERT_STATUS(
+        nbase_pdb_upsert_batch_ex(pdb, step_ids, step_vecs, 2U, dim, 2U, &step_app), NBASE_OK);
+    ASSERT_EQ_U64(step_app, 2ULL);
+  }
+  for (int t = 0; t < 2; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1120,4 +1233,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_find_similar_batch_multi_partition_and_tsan);
   RUN_TEST(test_pdb_search_radius_batch_multi_partition_and_tsan);
   RUN_TEST(test_pdb_query_meta_pagination_multi_partition_and_tsan);
+  RUN_TEST(test_pdb_add_upsert_batch_ex_and_tsan);
 }

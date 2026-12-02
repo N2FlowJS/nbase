@@ -327,8 +327,10 @@ nbase_status_t nbase_pdb_close(nbase_pdb_t *pdb);
 
 nbase_status_t nbase_pdb_add(nbase_pdb_t *pdb, uint64_t id, const float *vec, uint32_t dim);
 nbase_status_t nbase_pdb_add_batch(nbase_pdb_t *pdb, const uint64_t *ids, const float *vectors, uint32_t count, uint32_t dim, uint32_t num_threads);
+nbase_status_t nbase_pdb_add_batch_ex(nbase_pdb_t *pdb, const uint64_t *ids, const float *vectors, uint32_t count, uint32_t dim, uint32_t num_threads, uint32_t *out_added);
 nbase_status_t nbase_pdb_upsert(nbase_pdb_t *pdb, uint64_t id, const float *vec, uint32_t dim);
 nbase_status_t nbase_pdb_upsert_batch(nbase_pdb_t *pdb, const uint64_t *ids, const float *vectors, uint32_t count, uint32_t dim, uint32_t num_threads);
+nbase_status_t nbase_pdb_upsert_batch_ex(nbase_pdb_t *pdb, const uint64_t *ids, const float *vectors, uint32_t count, uint32_t dim, uint32_t num_threads, uint32_t *out_applied);
 nbase_status_t nbase_pdb_delete(nbase_pdb_t *pdb, uint64_t id);
 nbase_status_t nbase_pdb_delete_batch(nbase_pdb_t *pdb, const uint64_t *ids, uint32_t count, uint32_t *out_deleted);
 nbase_status_t nbase_pdb_delete_by_filter(nbase_pdb_t *pdb, const nbase_meta_filter_t *filter, uint32_t *out_deleted);
