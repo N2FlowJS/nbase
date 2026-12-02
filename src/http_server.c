@@ -2874,7 +2874,10 @@ static void handle_get_similar(const http_conn_t *c, uint64_t id, const char *qu
 
   uint64_t t0 = monotonic_us();
   uint32_t got = 0U;
-  nbase_status_t st = nbase_find_similar(srv->db, id, k, NULL, res, &got);
+  nbase_status_t st =
+      use_radius
+          ? nbase_find_similar_radius(srv->db, id, max_distance, k, NULL, res, &got)
+          : nbase_find_similar(srv->db, id, k, NULL, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -2882,13 +2885,6 @@ static void handle_get_similar(const http_conn_t *c, uint64_t id, const char *qu
     free(res);
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     return;
-  }
-  if (use_radius) {
-    uint32_t keep = 0U;
-    while (keep < got && res[keep].distance <= max_distance) {
-      keep++;
-    }
-    got = keep;
   }
 
   send_similar_results(c, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
@@ -2973,7 +2969,10 @@ static void handle_post_similar(
 
   uint64_t t0 = monotonic_us();
   uint32_t got = 0U;
-  nbase_status_t st = nbase_find_similar(srv->db, id, k, &opts, res, &got);
+  nbase_status_t st =
+      use_radius
+          ? nbase_find_similar_radius(srv->db, id, max_distance, k, &opts, res, &got)
+          : nbase_find_similar(srv->db, id, k, &opts, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -2984,13 +2983,6 @@ static void handle_post_similar(
     free(res);
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     return;
-  }
-  if (use_radius) {
-    uint32_t keep = 0U;
-    while (keep < got && res[keep].distance <= max_distance) {
-      keep++;
-    }
-    got = keep;
   }
 
   send_similar_results(c, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
@@ -3082,14 +3074,36 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
     return;
   }
 
-  for (uint32_t i = 0U; i < cnt; i++) {
-    if (!nbase_contains(srv->db, ids[i])) {
-      free(ids);
-      free(conds);
-      nbase_json_free(root);
-      send_error_json(c, 404, nbase_strerror(NBASE_ERR_NOT_FOUND));
-      return;
+  uint32_t existing_cnt = 0U;
+  bool *found_buf = malloc((size_t)cnt * sizeof(bool));
+  if (!found_buf) {
+    free(ids);
+    free(conds);
+    nbase_json_free(root);
+    send_error_json(c, 500, "out of memory");
+    return;
+  }
+  nbase_status_t chk_st = nbase_contains_batch(srv->db, ids, cnt, found_buf, &existing_cnt);
+  bool all_exist = (chk_st == NBASE_OK && existing_cnt == cnt);
+  if (all_exist) {
+    for (uint32_t i = 0U; i < cnt; i++) {
+      if (!found_buf[i]) {
+        all_exist = false;
+        break;
+      }
     }
+  }
+  free(found_buf);
+  if (chk_st != NBASE_OK || !all_exist) {
+    free(ids);
+    free(conds);
+    nbase_json_free(root);
+    if (chk_st != NBASE_OK) {
+      send_error_json(c, http_code_for_status(chk_st), nbase_strerror(chk_st));
+    } else {
+      send_error_json(c, 404, nbase_strerror(NBASE_ERR_NOT_FOUND));
+    }
+    return;
   }
 
   nbase_result_t *res_buf = malloc((size_t)cnt * (size_t)k * sizeof(nbase_result_t));
@@ -3105,7 +3119,11 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
   }
 
   uint64_t t0 = monotonic_us();
-  nbase_status_t st = nbase_find_similar_batch(srv->db, ids, cnt, k, &opts, res_buf, res_cnts);
+  nbase_status_t st =
+      use_radius
+          ? nbase_find_similar_radius_batch(
+                srv->db, ids, cnt, max_distance, k, &opts, res_buf, res_cnts)
+          : nbase_find_similar_batch(srv->db, ids, cnt, k, &opts, res_buf, res_cnts);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, cnt, t1 - t0);
 
@@ -3118,16 +3136,6 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
     free(res_cnts);
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     return;
-  }
-  if (use_radius) {
-    for (uint32_t q = 0U; q < cnt; q++) {
-      const nbase_result_t *row = res_buf + (size_t)q * (size_t)k;
-      uint32_t keep = 0U;
-      while (keep < res_cnts[q] && row[keep].distance <= max_distance) {
-        keep++;
-      }
-      res_cnts[q] = keep;
-    }
   }
 
   nbase_sbuf_t sb;

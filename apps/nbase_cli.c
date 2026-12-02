@@ -3446,7 +3446,9 @@ int main(int argc, char **argv) {
       return 1;
     }
     uint32_t got = 0U;
-    st = nbase_find_similar(db, id, k, &opts, res, &got);
+    st = has_max_dist
+             ? nbase_find_similar_radius(db, id, max_dist, k, &opts, res, &got)
+             : nbase_find_similar(db, id, k, &opts, res, &got);
     free(conds);
     nbase_json_free(flt_root);
     if (st != NBASE_OK) {
@@ -3454,15 +3456,6 @@ int main(int argc, char **argv) {
       nbase_close(db);
       fprintf(stderr, "find-similar failed: %s\n", nbase_strerror(st));
       return 1;
-    }
-    if (has_max_dist) {
-      uint32_t kept = 0U;
-      for (uint32_t i = 0U; i < got; i++) {
-        if (res[i].distance <= max_dist) {
-          res[kept++] = res[i];
-        }
-      }
-      got = kept;
     }
     int rc = 0;
     if (json_out || inc_vecs || inc_meta || inc_text) {
@@ -3583,7 +3576,9 @@ int main(int argc, char **argv) {
       return 1;
     }
 
-    st = nbase_find_similar_batch(db, ids, cnt, k, &opts, res, counts);
+    st = has_max_dist
+             ? nbase_find_similar_radius_batch(db, ids, cnt, max_dist, k, &opts, res, counts)
+             : nbase_find_similar_batch(db, ids, cnt, k, &opts, res, counts);
     free(ids);
     free(conds);
     nbase_json_free(flt_root);
@@ -3593,18 +3588,6 @@ int main(int argc, char **argv) {
       nbase_close(db);
       fprintf(stderr, "find-similar-batch failed: %s\n", nbase_strerror(st));
       return 1;
-    }
-    if (has_max_dist) {
-      for (uint32_t q = 0U; q < cnt; q++) {
-        nbase_result_t *row = res + (size_t)q * (size_t)k;
-        uint32_t kept = 0U;
-        for (uint32_t j = 0U; j < counts[q]; j++) {
-          if (row[j].distance <= max_dist) {
-            row[kept++] = row[j];
-          }
-        }
-        counts[q] = kept;
-      }
     }
 
     bool printed = cli_print_batch_results_json(

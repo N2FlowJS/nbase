@@ -2810,6 +2810,25 @@ static void test_http_server_similar_max_distance(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
+  /* Parallel threads + maxDistance + single-lock 404 check */
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/similar",
+      NULL,
+      "{\"ids\":[1,5],\"k\":4,\"maxDistance\":0.3,\"threads\":2}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"id\":3") == NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/similar", NULL, "{\"ids\":[1,999],\"k\":4,\"maxDistance\":0.3}", &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }

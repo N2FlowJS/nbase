@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Native By-ID Radius & Single-Lock Batch Check in HTTP Server & CLI (`src/http_server.c`, `apps/nbase_cli.c`, `tests/test_server.c`)**:
+  - Updated `GET /api/vectors/:id/similar`, `POST /api/vectors/:id/similar`, `nbase-cli find-similar --max-distance`, and `nbase-cli find-similar-batch --max-distance` to invoke `nbase_find_similar_radius` and `nbase_find_similar_radius_batch` directly instead of post-filtering top-`k` results.
+  - Updated `POST /api/search/similar` to validate all IDs in one lock via `nbase_contains_batch` and execute `nbase_find_similar_radius_batch` when `maxDistance` is provided.
 - **Parallel By-ID Radius Batch Search (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `tests/test_db.c`, `tests/test_partitioned.c`, `docs/api-reference.md`)**:
   - Added parallel work-stealing `nbase_find_similar_radius_batch` (reusing shared `db_dispatch_radius_batch_unlocked` & `radius_batch_worker` with `exclude_ids`) and `nbase_pdb_find_similar_radius_batch`, plus C++17 RAII `Database::find_similar_radius_batch` and `PartitionedDatabase::find_similar_radius_batch`.
   - Added `test_db_find_similar_radius_batch_and_tsan` and `test_pdb_find_similar_radius_batch_multi_partition_and_tsan`.
