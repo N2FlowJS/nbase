@@ -289,9 +289,142 @@ static void test_wal_fuzz_truncation_and_crc_recovery(void) {
   test_rm_rf(dir);
 }
 
+static void test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.seed = 4242ULL;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+
+  /* Batch add 8 vectors */
+  uint64_t ids[8] = {1ULL, 2ULL, 3ULL, 4ULL, 5ULL, 6ULL, 7ULL, 8ULL};
+  float vecs[32];
+  for (uint32_t i = 0U; i < 8U; i++) {
+    vecs[i * 4U + 0U] = (float)(i + 1U);
+    vecs[i * 4U + 1U] = 0.0f;
+    vecs[i * 4U + 2U] = 0.0f;
+    vecs[i * 4U + 3U] = 0.0f;
+  }
+  ASSERT_STATUS(nbase_add_batch(db, ids, vecs, 8U, dim, 2U), NBASE_OK);
+
+  /* Batch upsert IDs 2 and 3 */
+  uint64_t up_ids[2] = {2ULL, 3ULL};
+  float up_vecs[8] = {2.5f, 0.0f, 0.0f, 0.0f, 3.5f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_upsert_batch(db, up_ids, up_vecs, 2U, dim, 2U), NBASE_OK);
+
+  /* Set and update metadata, then delete metadata batch */
+  nbase_meta_field_t f_keep[2] = {
+      {.key = "group", .value = {.type = NBASE_META_STRING, .as = {.str = "keep"}}},
+      {.key = "score", .value = {.type = NBASE_META_INT64, .as = {.i64 = 10}}},
+  };
+  nbase_meta_field_t f_drop[2] = {
+      {.key = "group", .value = {.type = NBASE_META_STRING, .as = {.str = "drop_by_filter"}}},
+      {.key = "score", .value = {.type = NBASE_META_INT64, .as = {.i64 = 20}}},
+  };
+  nbase_meta_field_t f_upd = {
+      .key = "score", .value = {.type = NBASE_META_INT64, .as = {.i64 = 99}}};
+  nbase_meta_batch_item_t mitems[6] = {
+      {1ULL, f_keep, 2U},
+      {2ULL, f_keep, 2U},
+      {3ULL, f_drop, 2U},
+      {4ULL, f_drop, 2U},
+      {5ULL, f_keep, 2U},
+      {6ULL, f_keep, 2U},
+  };
+  ASSERT_STATUS(nbase_set_meta_batch(db, mitems, 6U), NBASE_OK);
+
+  nbase_meta_batch_item_t uitems[2] = {
+      {1ULL, &f_upd, 1U},
+      {2ULL, &f_upd, 1U},
+  };
+  ASSERT_STATUS(nbase_update_meta_batch(db, uitems, 2U), NBASE_OK);
+
+  uint64_t del_meta_ids[2] = {5ULL, 999ULL};
+  uint32_t del_meta_cnt = 0U;
+  ASSERT_STATUS(nbase_delete_meta_batch(db, del_meta_ids, 2U, &del_meta_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_meta_cnt, 1ULL);
+
+  /* Set text batch, then delete text batch */
+  const char *texts[4] = {"alpha doc", "beta doc", "gamma doc", "delta doc"};
+  uint64_t tids[4] = {1ULL, 2ULL, 5ULL, 6ULL};
+  ASSERT_STATUS(nbase_set_text_batch(db, tids, texts, 4U), NBASE_OK);
+  uint64_t del_text_ids[2] = {5ULL, 999ULL};
+  uint32_t del_text_cnt = 0U;
+  ASSERT_STATUS(nbase_delete_text_batch(db, del_text_ids, 2U, &del_text_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_text_cnt, 1ULL);
+
+  /* Delete batch (7, 8), delete by filter (group == "drop_by_filter" -> 3, 4), and compact */
+  uint64_t del_vec_ids[2] = {7ULL, 8ULL};
+  uint32_t del_vec_cnt = 0U;
+  ASSERT_STATUS(nbase_delete_batch(db, del_vec_ids, 2U, &del_vec_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_vec_cnt, 2ULL);
+
+  nbase_meta_cond_t cond = {
+      "group", NBASE_OP_EQ, {.type = NBASE_META_STRING, .as = {.str = "drop_by_filter"}}};
+  nbase_meta_filter_t flt = {&cond, 1U};
+  uint32_t flt_del = 0U;
+  ASSERT_STATUS(nbase_delete_by_filter(db, &flt, &flt_del), NBASE_OK);
+  ASSERT_EQ_U64(flt_del, 2ULL);
+
+  ASSERT_STATUS(nbase_compact(db), NBASE_OK);
+  /* Close without save/checkpoint to simulate crash before checkpoint */
+  nbase_close(db);
+
+  nbase_db_t *rec = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &rec), NBASE_OK);
+
+  nbase_stats_t st;
+  ASSERT_STATUS(nbase_stats(rec, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.active_vectors, 4ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+  ASSERT_TRUE(nbase_contains(rec, 1ULL));
+  ASSERT_TRUE(nbase_contains(rec, 2ULL));
+  ASSERT_TRUE(nbase_contains(rec, 5ULL));
+  ASSERT_TRUE(nbase_contains(rec, 6ULL));
+  ASSERT_TRUE(!nbase_contains(rec, 3ULL));
+  ASSERT_TRUE(!nbase_contains(rec, 4ULL));
+  ASSERT_TRUE(!nbase_contains(rec, 7ULL));
+  ASSERT_TRUE(!nbase_contains(rec, 8ULL));
+
+  float got_vec[4] = {0};
+  ASSERT_STATUS(nbase_get(rec, 2ULL, got_vec, dim), NBASE_OK);
+  ASSERT_NEAR(got_vec[0], 2.5, 1e-6, 0.0);
+
+  nbase_meta_value_t mv;
+  char sbuf[32];
+  ASSERT_STATUS(nbase_get_meta(rec, 1ULL, "score", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_EQ_I64(mv.as.i64, 99);
+  ASSERT_STATUS(nbase_get_meta(rec, 1ULL, "group", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(strcmp(mv.as.str, "keep") == 0);
+  ASSERT_STATUS(nbase_get_meta(rec, 5ULL, "group", &mv, sbuf, sizeof(sbuf)), NBASE_ERR_NOT_FOUND);
+
+  char tbuf[64];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_get_text(rec, 1ULL, tbuf, sizeof(tbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(tbuf, "alpha doc") == 0);
+  ASSERT_STATUS(nbase_get_text(rec, 5ULL, tbuf, sizeof(tbuf), &tlen), NBASE_ERR_NOT_FOUND);
+
+  nbase_result_t sres[4];
+  uint32_t scnt = 0U;
+  float q[4] = {2.4f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_search(rec, q, dim, 2U, NULL, sres, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 2ULL);
+  ASSERT_EQ_U64(sres[0].id, 2ULL);
+
+  nbase_close(rec);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
   RUN_TEST(test_wal_batch_meta_and_text_crash_recovery);
   RUN_TEST(test_wal_fuzz_truncation_and_crc_recovery);
+  RUN_TEST(test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery);
 }

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **WAL Batch Delete, Filter Delete, Compact & Metadata/Text Delete Crash-Recovery Tests (`tests/test_wal.c`)**:
+  - Added `test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery` covering crash recovery across `nbase_add_batch`, `nbase_upsert_batch`, `nbase_update_meta_batch`, `nbase_delete_meta_batch`, `nbase_delete_text_batch`, `nbase_delete_batch`, `nbase_delete_by_filter`, and `nbase_compact`.
 - **AVX2 2-Way Indexed Hamming Kernel (`src/distance.c`, `tests/test_distance.c`)**:
   - Added `hamming_indexed_batch_avx2` (2-way unrolled with 16-float inner loop and `_mm_prefetch`) and wired `NBASE_METRIC_HAMMING` into `distance_indexed_batch_avx2`, completing full AVX2 indexed-batch parity across all 7 distance metrics.
   - Added signed-zero (`+0.0f` vs `-0.0f`) and `NaN` edge assertions for indexed Hamming in `test_distance_indexed_batch_all_metrics_and_dims`.
