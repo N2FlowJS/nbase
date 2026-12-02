@@ -160,14 +160,15 @@ class NBaseClient:
                 if condition["key"] in {"__proto__", "constructor", "prototype"}:
                     raise ValueError(f"{label}.key is reserved.")
                 op = condition.get("op")
-                if op not in {"eq", "ne", "gt", "gte", "lt", "lte", "exists", "contains"}:
+                string_ops = {"contains", "prefix", "startsWith", "starts_with", "suffix", "endsWith", "ends_with"}
+                if op not in ({"eq", "ne", "gt", "gte", "lt", "lte", "exists"} | string_ops):
                     raise ValueError(f"{label}.op is invalid.")
                 if op != "exists" and "value" not in condition:
                     raise TypeError(f"{label} must include a value.")
                 if op == "exists" and "value" in condition and not isinstance(condition["value"], bool):
                     raise TypeError(f"{label}.value must be a boolean when op is exists.")
-                if op == "contains" and not isinstance(condition.get("value"), str):
-                    raise TypeError(f"{label}.value must be a string when op is contains.")
+                if op in string_ops and not isinstance(condition.get("value"), str):
+                    raise TypeError(f"{label}.value must be a string when op is {op}.")
                 if "value" in condition:
                     cls._validate_metadata({condition["key"]: condition["value"]}, label)
             return
@@ -348,14 +349,16 @@ class NBaseClient:
         self._validate_search_options(options)
         return self._request("POST", "/api/search", {"query": query, "k": k, **options})
 
-    def search_metadata(self, filters=None, limit=100, include_vectors=False, include_metadata=True, include_text=False):
+    def search_metadata(self, filters=None, limit=100, include_vectors=False, include_metadata=True, include_text=False, offset=0):
+        if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= (1 << 64) - 1:
+            raise ValueError("search_metadata offset must be an unsigned 64-bit integer.")
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 10_000:
             raise ValueError("search_metadata limit must be an integer in 1..10000.")
         if filters is None:
             filters = {}
         self._validate_filter(filters)
         self._validate_search_options({"includeVectors": include_vectors, "includeMetadata": include_metadata, "includeText": include_text})
-        body = {"filters": filters, "limit": limit, "includeVectors": include_vectors,
+        body = {"filters": filters, "offset": offset, "limit": limit, "includeVectors": include_vectors,
                 "includeMetadata": include_metadata, "includeText": include_text}
         return self._request("POST", "/api/search/metadata", body)
 

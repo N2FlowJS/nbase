@@ -1,6 +1,6 @@
 export type MetadataFilterCondition =
   | { key: string; op: "exists"; value?: boolean }
-  | { key: string; op: "contains"; value: string }
+  | { key: string; op: "contains" | "prefix" | "startsWith" | "starts_with" | "suffix" | "endsWith" | "ends_with"; value: string }
   | { key: string; op: "eq" | "ne" | "gt" | "gte" | "lt" | "lte"; value: string | number | boolean | bigint };
 export type MetadataValue = string | number | boolean | bigint;
 export type Metadata = Record<string, MetadataValue>;
@@ -40,6 +40,7 @@ export interface RequestOptions {
   [option: string]: unknown;
 }
 export interface MetadataSearchOptions {
+  offset?: number | bigint;
   limit?: number;
   includeVectors?: boolean;
   includeMetadata?: boolean;

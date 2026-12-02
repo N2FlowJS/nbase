@@ -12,6 +12,8 @@ const MAX_SAFE_ID = BigInt(Number.MAX_SAFE_INTEGER);
 const MIN_INT64 = -(1n << 63n);
 const MAX_INT64 = (1n << 63n) - 1n;
 const VALID_METRICS = new Set(["euclidean", "squared_euclidean", "cosine", "inner_product", "dot", "manhattan", "chebyshev", "hamming"]);
+const STRING_FILTER_OPS = new Set(["contains", "prefix", "startsWith", "starts_with", "suffix", "endsWith", "ends_with"]);
+const VALID_FILTER_OPS = new Set(["eq", "ne", "gt", "gte", "lt", "lte", "exists", ...STRING_FILTER_OPS]);
 
 function validateMetadataIntegers(value, path = "metadata") {
   if (typeof value === "bigint") {
@@ -82,14 +84,14 @@ function validateMetadataFilter(filters, { allowEmpty = true } = {}) {
         throw new TypeError(`${path} must include a non-empty string key.`);
       }
       if (["__proto__", "constructor", "prototype"].includes(condition.key)) throw new TypeError(`${path}.key is reserved.`);
-      if (!["eq", "ne", "gt", "gte", "lt", "lte", "exists", "contains"].includes(condition.op)) {
+      if (!VALID_FILTER_OPS.has(condition.op)) {
         throw new TypeError(`${path}.op is invalid.`);
       }
       if (condition.op !== "exists" && !Object.hasOwn(condition, "value")) throw new TypeError(`${path} must include a value.`);
       if (condition.op === "exists" && Object.hasOwn(condition, "value") && typeof condition.value !== "boolean") {
         throw new TypeError(`${path}.value must be a boolean when op is exists.`);
       }
-      if (condition.op === "contains" && typeof condition.value !== "string") throw new TypeError(`${path}.value must be a string when op is contains.`);
+      if (STRING_FILTER_OPS.has(condition.op) && typeof condition.value !== "string") throw new TypeError(`${path}.value must be a string when op is ${condition.op}.`);
       if (Object.hasOwn(condition, "value") && condition.op !== "exists") {
         validateMetadataObject({ value: condition.value }, path);
       }
@@ -439,10 +441,15 @@ export class NBaseClient {
 
   searchMetadata(filters, options = {}) {
     validateMetadataFilter(filters);
-    const { limit = 100, includeVectors = false, includeMetadata = true, includeText = false } = options;
+    const { offset = 0, limit = 100, includeVectors = false, includeMetadata = true, includeText = false } = options;
+    if (typeof offset === "bigint") {
+      if (offset < 0n || offset > MAX_UINT64) throw new RangeError("searchMetadata offset must be an unsigned 64-bit integer.");
+    } else if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new RangeError("searchMetadata offset must be a non-negative integer.");
+    }
     if (!Number.isInteger(limit) || limit < 1 || limit > 10000) throw new RangeError("searchMetadata limit must be an integer in 1..10000.");
     validateSearchOptions({ includeVectors, includeMetadata, includeText });
-    return this.request("POST", "/api/search/metadata", { filters, limit, includeVectors, includeMetadata, includeText });
+    return this.request("POST", "/api/search/metadata", { filters, offset, limit, includeVectors, includeMetadata, includeText });
   }
 
   searchBatch(queries, k = 10, options = {}) {
