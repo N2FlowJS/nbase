@@ -1289,6 +1289,77 @@ static void test_pdb_contains_batch_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+typedef struct {
+  nbase_pdb_t *pdb;
+} pdb_sim_rad_tsan_ctx_t;
+
+static void *pdb_sim_rad_worker(void *arg) {
+  pdb_sim_rad_tsan_ctx_t *ctx = (pdb_sim_rad_tsan_ctx_t *)arg;
+  nbase_result_t res[4];
+  for (int it = 0; it < 15; it++) {
+    uint32_t cnt = 0U;
+    if (nbase_pdb_find_similar_radius(ctx->pdb, 1ULL, 0.35f, 4U, NULL, res, &cnt) != NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (cnt != 2U || res[0].id != 2ULL || res[1].id != 3ULL) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_pdb_find_similar_radius_multi_partition_and_tsan(void) {
+  const char *dir = "/tmp/nbase_test_pdb_sim_radius";
+  test_rm_rf(dir);
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(4U);
+  cfg.partition_capacity = 2U;
+  cfg.max_active_partitions = 1U;
+  cfg.enable_hnsw = false;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  const float v1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  const float v2[4] = {0.1f, 0.0f, 0.0f, 0.0f};
+  const float v3[4] = {0.3f, 0.0f, 0.0f, 0.0f};
+  const float v4[4] = {3.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_pdb_add(pdb, 1ULL, v1, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 2ULL, v2, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 3ULL, v3, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 4ULL, v4, 4U), NBASE_OK);
+
+  nbase_result_t res[4];
+  uint32_t cnt = 99U;
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius(pdb, 999ULL, 1.0f, 4U, NULL, res, &cnt), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius(pdb, 1ULL, NAN, 4U, NULL, res, &cnt), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius(pdb, 1ULL, 0.5f, 0U, NULL, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius(pdb, 1ULL, 0.35f, 4U, NULL, res, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_EQ_U64(res[0].id, 2ULL);
+  ASSERT_EQ_U64(res[1].id, 3ULL);
+
+  pdb_sim_rad_tsan_ctx_t wctx = {pdb};
+  pthread_t th[3];
+  for (int t = 0; t < 3; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, pdb_sim_rad_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 3; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1304,4 +1375,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_query_meta_pagination_multi_partition_and_tsan);
   RUN_TEST(test_pdb_add_upsert_batch_ex_and_tsan);
   RUN_TEST(test_pdb_contains_batch_and_tsan);
+  RUN_TEST(test_pdb_find_similar_radius_multi_partition_and_tsan);
 }

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `tests/test_db.c`, `tests/test_partitioned.c`, `docs/api-reference.md`)**:
+  - Added `nbase_find_similar_radius` and `nbase_pdb_find_similar_radius` (plus C++17 `Database::find_similar_radius` and `PartitionedDatabase::find_similar_radius`), finding neighbors within `max_distance` of an existing ID while automatically excluding the source ID and supporting all `nbase_search_opts_t` / `nbase_pdb_search_opts_t` options.
+  - Added `test_db_find_similar_radius_and_tsan` and `test_pdb_find_similar_radius_multi_partition_and_tsan`.
 - **Single-Lock Batch Existence Checks (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `src/http_server.c`, `apps/nbase_cli.c`)**:
   - Added `nbase_contains_batch` and `nbase_pdb_contains_batch` (plus C++17 `Database::contains_batch` and `PartitionedDatabase::contains_batch`), checking up to hundreds of thousands of IDs under a single read lock / partition ID map lookup without loading evicted partitions.
   - Updated `POST /api/vectors/exists` and `nbase-cli exists` to use `nbase_contains_batch` instead of per-ID lock acquisition.

@@ -3173,6 +3173,79 @@ nbase_status_t nbase_pdb_find_similar(
   return st;
 }
 
+typedef struct pdb_exclude_id_ctx {
+  uint64_t exclude_id;
+  nbase_filter_fn inner;
+  void *inner_ctx;
+} pdb_exclude_id_ctx_t;
+
+static bool pdb_exclude_id_cb(uint64_t id, void *user_ctx) {
+  const pdb_exclude_id_ctx_t *ex = (const pdb_exclude_id_ctx_t *)user_ctx;
+  if (id == ex->exclude_id) {
+    return false;
+  }
+  return ex->inner ? ex->inner(id, ex->inner_ctx) : true;
+}
+
+nbase_status_t nbase_pdb_find_similar_radius(
+    nbase_pdb_t *pdb,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_pdb_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  if (!pdb || !out_count || (max_results > 0U && !out_results) || !isfinite(max_distance)) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  *out_count = 0U;
+
+  nbase_pdb_search_opts_t eff;
+  if (opts != NULL) {
+    eff = *opts;
+  } else {
+    eff = nbase_pdb_search_opts_default();
+    eff.search_all_partitions = true;
+  }
+  if (eff.partition_id_count > 0U && !eff.partition_ids) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+
+  pthread_mutex_lock(&pdb->mu);
+  pdb_part_t *src_part = NULL;
+  nbase_status_t st = pdb_find_and_load_part(pdb, id, &src_part);
+  if (st != NBASE_OK) {
+    pthread_mutex_unlock(&pdb->mu);
+    return st;
+  }
+  if (max_results == 0U || pdb->total_vectors <= 1ULL) {
+    pthread_mutex_unlock(&pdb->mu);
+    return NBASE_OK;
+  }
+
+  uint32_t dim = pdb->cfg.dim;
+  float stack_q[256];
+  float *qvec = (dim <= 256U) ? stack_q : malloc((size_t)dim * sizeof(float));
+  if (!qvec) {
+    pthread_mutex_unlock(&pdb->mu);
+    return NBASE_ERR_NOMEM;
+  }
+  st = nbase_get(src_part->db, id, qvec, dim);
+  if (st == NBASE_OK) {
+    pdb_exclude_id_ctx_t ex = {id, eff.search.filter, eff.search.filter_ctx};
+    nbase_pdb_search_opts_t filtered_opts = eff;
+    filtered_opts.search.filter = pdb_exclude_id_cb;
+    filtered_opts.search.filter_ctx = &ex;
+    st = pdb_search_common_unlocked(
+        pdb, qvec, dim, max_results, true, max_distance, &filtered_opts, out_results, out_count);
+  }
+  pthread_mutex_unlock(&pdb->mu);
+  if (qvec != stack_q) {
+    free(qvec);
+  }
+  return st;
+}
+
 nbase_status_t nbase_pdb_find_similar_batch(
     nbase_pdb_t *pdb,
     const uint64_t *ids,

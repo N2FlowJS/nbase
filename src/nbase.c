@@ -2602,6 +2602,63 @@ nbase_status_t nbase_find_similar(
   return st;
 }
 
+typedef struct db_exclude_id_ctx {
+  uint64_t exclude_id;
+  nbase_filter_fn inner;
+  void *inner_ctx;
+} db_exclude_id_ctx_t;
+
+static bool db_exclude_id_cb(uint64_t id, void *user_ctx) {
+  const db_exclude_id_ctx_t *ex = (const db_exclude_id_ctx_t *)user_ctx;
+  if (id == ex->exclude_id) {
+    return false;
+  }
+  return ex->inner ? ex->inner(id, ex->inner_ctx) : true;
+}
+
+nbase_status_t nbase_find_similar_radius(
+    const nbase_db_t *db,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  if (!db || !out_count || (max_results > 0U && !out_results) || !isfinite(max_distance)) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  *out_count = 0U;
+
+  nbase_search_opts_t eff = opts ? *opts : nbase_search_opts_default();
+  nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
+  pthread_rwlock_rdlock(&mutable_db->rwlock);
+
+  uint32_t slot = NBASE_INVALID_SLOT;
+  if (!nbase_store_find_slot(db->store, id, &slot)) {
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    return NBASE_ERR_NOT_FOUND;
+  }
+  const float *qvec = nbase_store_get_vector(db->store, slot);
+  if (!qvec) {
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    return NBASE_ERR_NOT_FOUND;
+  }
+  if (max_results == 0U || db->store->active_count <= 1ULL) {
+    pthread_rwlock_unlock(&mutable_db->rwlock);
+    return NBASE_OK;
+  }
+
+  db_exclude_id_ctx_t ex = {id, eff.filter, eff.filter_ctx};
+  nbase_search_opts_t filtered_opts = eff;
+  filtered_opts.filter = db_exclude_id_cb;
+  filtered_opts.filter_ctx = &ex;
+
+  nbase_status_t st = db_search_radius_unlocked(
+      db, qvec, db->store->dim, max_distance, max_results, &filtered_opts, out_results, out_count);
+  pthread_rwlock_unlock(&mutable_db->rwlock);
+  return st;
+}
+
 nbase_status_t nbase_find_similar_batch(
     const nbase_db_t *db,
     const uint64_t *ids,
