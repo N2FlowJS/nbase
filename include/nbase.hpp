@@ -2253,6 +2253,75 @@ class IvfPq {
 
   void compact() { detail::check(nbase_ivfpq_compact(ptr_)); }
 
+  std::vector<float> reconstruct(uint64_t id) const {
+    uint32_t d = stats().dim;
+    std::vector<float> out(d);
+    detail::check(nbase_ivfpq_reconstruct(ptr_, id, d > 0U ? out.data() : nullptr, d));
+    return out;
+  }
+
+  void reconstruct_batch(
+      const std::vector<uint64_t> &ids,
+      std::vector<float> &out_vectors,
+      std::vector<bool> &out_found) const {
+    uint32_t d = stats().dim;
+    size_t n = ids.size();
+    out_vectors.assign(n * static_cast<size_t>(d), 0.0f);
+    out_found.assign(n, false);
+    if (n == 0U) {
+      return;
+    }
+    std::unique_ptr<bool[]> found_buf(new bool[n]);
+    detail::check(nbase_ivfpq_reconstruct_batch(
+        ptr_, ids.data(), static_cast<uint32_t>(n), d, out_vectors.data(), found_buf.get()));
+    for (size_t i = 0U; i < n; ++i) {
+      out_found[i] = found_buf[i];
+    }
+  }
+
+  std::vector<nbase_result_t> find_similar(
+      uint64_t id,
+      uint32_t k,
+      uint32_t nprobe = 8U,
+      nbase_filter_fn filter = nullptr,
+      void *filter_ctx = nullptr) const {
+    std::vector<nbase_result_t> out(k);
+    uint32_t count = 0U;
+    detail::check(nbase_ivfpq_find_similar(
+        ptr_, id, k, nprobe, filter, filter_ctx, k > 0U ? out.data() : nullptr, &count));
+    out.resize(count);
+    return out;
+  }
+
+  std::vector<std::vector<nbase_result_t>> find_similar_batch(
+      const std::vector<uint64_t> &ids,
+      uint32_t k,
+      uint32_t nprobe = 8U,
+      uint32_t num_threads = 0U,
+      nbase_filter_fn filter = nullptr,
+      void *filter_ctx = nullptr) const {
+    uint32_t n = static_cast<uint32_t>(ids.size());
+    std::vector<nbase_result_t> flat(static_cast<size_t>(n) * static_cast<size_t>(k));
+    std::vector<uint32_t> counts(n, 0U);
+    detail::check(nbase_ivfpq_find_similar_batch(
+        ptr_,
+        ids.empty() ? nullptr : ids.data(),
+        n,
+        k,
+        nprobe,
+        num_threads,
+        filter,
+        filter_ctx,
+        k > 0U ? flat.data() : nullptr,
+        counts.data()));
+    std::vector<std::vector<nbase_result_t>> res(n);
+    for (uint32_t i = 0U; i < n; ++i) {
+      const nbase_result_t *row = flat.data() + static_cast<size_t>(i) * static_cast<size_t>(k);
+      res[i].assign(row, row + counts[i]);
+    }
+    return res;
+  }
+
   std::vector<nbase_result_t> search(
       const std::vector<float> &query, uint32_t k, uint32_t nprobe = 8U) const {
     std::vector<nbase_result_t> out(k);

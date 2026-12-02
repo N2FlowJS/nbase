@@ -596,6 +596,38 @@ nbase_status_t nbase_ivfpq_search_batch_filtered(
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_counts);
+nbase_status_t nbase_ivfpq_reconstruct(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    float *out_vec,
+    uint32_t dim);
+nbase_status_t nbase_ivfpq_reconstruct_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t count,
+    uint32_t dim,
+    float *out_vectors,
+    bool *out_found);
+nbase_status_t nbase_ivfpq_find_similar(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    uint32_t k,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count);
+nbase_status_t nbase_ivfpq_find_similar_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t id_count,
+    uint32_t k,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts);
 nbase_status_t nbase_ivfpq_save(const nbase_ivfpq_t *index, const char *file_path);
 nbase_status_t nbase_ivfpq_load(const char *file_path, nbase_ivfpq_t **out_index);
 nbase_status_t nbase_ivfpq_stats(const nbase_ivfpq_t *index, nbase_ivfpq_stats_t *out_stats);

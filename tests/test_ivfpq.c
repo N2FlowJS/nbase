@@ -1027,6 +1027,163 @@ static void test_ivfpq_search_radius_batch_and_tsan(void) {
   free(vecs);
 }
 
+static bool ivfpq_even_id_filter(uint64_t id, void *ctx) {
+  (void)ctx;
+  return (id % 2ULL) == 0ULL;
+}
+
+typedef struct {
+  const nbase_ivfpq_t *idx;
+  atomic_bool stop;
+  atomic_int errors;
+} ivfpq_sim_tsan_ctx_t;
+
+static void *ivfpq_sim_tsan_reader(void *raw) {
+  ivfpq_sim_tsan_ctx_t *ctx = (ivfpq_sim_tsan_ctx_t *)raw;
+  const uint64_t qids[3] = {100ULL, 105ULL, 110ULL};
+  nbase_result_t res[12];
+  uint32_t cnts[3];
+  float rvecs[3U * 16U];
+  bool found[3];
+  while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+    if (nbase_ivfpq_find_similar_batch(ctx->idx, qids, 3U, 4U, 4U, 2U, NULL, NULL, res, cnts) !=
+        NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    for (uint32_t i = 0U; i < 3U; i++) {
+      for (uint32_t j = 0U; j < cnts[i]; j++) {
+        if (res[i * 4U + j].id == qids[i]) {
+          atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+        }
+      }
+    }
+    if (nbase_ivfpq_reconstruct_batch(ctx->idx, qids, 3U, 16U, rvecs, found) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+  }
+  return NULL;
+}
+
+static void test_ivfpq_reconstruct_and_find_similar_batch_tsan(void) {
+  const uint32_t dim = 16U;
+  const uint32_t n = 40U;
+  float *vecs = malloc((size_t)n * (size_t)dim * sizeof(float));
+  uint64_t *ids = malloc((size_t)n * sizeof(uint64_t));
+  ASSERT_TRUE(vecs != NULL && ids != NULL);
+
+  for (uint32_t i = 0U; i < n; i++) {
+    ids[i] = 100ULL + i;
+    for (uint32_t d = 0U; d < dim; d++) {
+      vecs[(size_t)i * dim + d] = sinf((float)(i + 1U) * 0.21f + (float)d * 0.13f);
+    }
+  }
+
+  nbase_ivfpq_config_t cfg = nbase_ivfpq_config_default(dim, 4U, 4U);
+  cfg.num_centroids = 8U;
+  cfg.max_iters = 8U;
+  nbase_ivfpq_t *idx = NULL;
+  ASSERT_STATUS(nbase_ivfpq_train(&cfg, vecs, n, &idx), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_add(idx, ids, vecs, n), NBASE_OK);
+
+  float rec[16];
+  ASSERT_STATUS(nbase_ivfpq_reconstruct(idx, 100ULL, rec, 8U), NBASE_ERR_DIM_MISMATCH);
+  ASSERT_STATUS(nbase_ivfpq_reconstruct(idx, 9999ULL, rec, dim), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_ivfpq_reconstruct(idx, 100ULL, rec, dim), NBASE_OK);
+  for (uint32_t d = 0U; d < dim; d++) {
+    ASSERT_TRUE(isfinite(rec[d]));
+  }
+
+  const uint64_t bids[3] = {100ULL, 9999ULL, 110ULL};
+  float brec[3U * 16U];
+  bool bfound[3] = {false, true, false};
+  ASSERT_STATUS(nbase_ivfpq_reconstruct_batch(idx, bids, 3U, dim, brec, bfound), NBASE_OK);
+  ASSERT_TRUE(bfound[0]);
+  ASSERT_TRUE(!bfound[1]);
+  ASSERT_TRUE(bfound[2]);
+  for (uint32_t d = 0U; d < dim; d++) {
+    ASSERT_TRUE(fabsf(brec[d] - rec[d]) < 1e-6f);
+  }
+
+  nbase_result_t sres[5];
+  uint32_t scnt = 99U;
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar(idx, 9999ULL, 5U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar(idx, 100ULL, 0U, 4U, NULL, NULL, NULL, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 0ULL);
+
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar(idx, 100ULL, 5U, 4U, NULL, NULL, sres, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 5ULL);
+  for (uint32_t i = 0U; i < scnt; i++) {
+    ASSERT_TRUE(sres[i].id != 100ULL);
+    if (i > 0U) {
+      ASSERT_TRUE(sres[i - 1U].distance <= sres[i].distance);
+    }
+  }
+
+  nbase_result_t fres[5];
+  uint32_t fcnt = 0U;
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar(idx, 100ULL, 5U, 4U, ivfpq_even_id_filter, NULL, fres, &fcnt),
+      NBASE_OK);
+  ASSERT_TRUE(fcnt > 0U);
+  for (uint32_t i = 0U; i < fcnt; i++) {
+    ASSERT_TRUE(fres[i].id != 100ULL && (fres[i].id % 2ULL) == 0ULL);
+  }
+
+  const uint64_t qids[3] = {100ULL, 105ULL, 110ULL};
+  nbase_result_t bres1[15];
+  nbase_result_t bres4[15];
+  uint32_t bcnts1[3] = {0};
+  uint32_t bcnts4[3] = {0};
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar_batch(idx, qids, 3U, 5U, 4U, 1U, NULL, NULL, bres1, bcnts1),
+      NBASE_OK);
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar_batch(idx, qids, 3U, 5U, 4U, 4U, NULL, NULL, bres4, bcnts4),
+      NBASE_OK);
+  for (uint32_t q = 0U; q < 3U; q++) {
+    ASSERT_EQ_U64(bcnts1[q], bcnts4[q]);
+    ASSERT_EQ_U64(bcnts1[q], 5ULL);
+    for (uint32_t j = 0U; j < bcnts1[q]; j++) {
+      ASSERT_EQ_U64(bres1[q * 5U + j].id, bres4[q * 5U + j].id);
+      ASSERT_TRUE(bres4[q * 5U + j].id != qids[q]);
+    }
+  }
+  ASSERT_EQ_U64(bres4[0].id, sres[0].id);
+
+  const uint64_t missing_qids[2] = {100ULL, 9999ULL};
+  uint32_t mcnts[2] = {0};
+  ASSERT_STATUS(
+      nbase_ivfpq_find_similar_batch(idx, missing_qids, 2U, 0U, 4U, 1U, NULL, NULL, NULL, mcnts),
+      NBASE_ERR_NOT_FOUND);
+
+  ivfpq_sim_tsan_ctx_t tctx;
+  tctx.idx = idx;
+  atomic_init(&tctx.stop, false);
+  atomic_init(&tctx.errors, 0);
+  pthread_t r1;
+  pthread_t r2;
+  ASSERT_TRUE(pthread_create(&r1, NULL, ivfpq_sim_tsan_reader, &tctx) == 0);
+  ASSERT_TRUE(pthread_create(&r2, NULL, ivfpq_sim_tsan_reader, &tctx) == 0);
+  for (uint32_t step = 0U; step < 10U; step++) {
+    ASSERT_STATUS(
+        nbase_ivfpq_upsert(idx, 120ULL + (step % 4U), vecs + (size_t)step * dim, dim), NBASE_OK);
+  }
+  atomic_store_explicit(&tctx.stop, true, memory_order_relaxed);
+  pthread_join(r1, NULL);
+  pthread_join(r2, NULL);
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&tctx.errors, memory_order_relaxed), 0ULL);
+
+  nbase_ivfpq_destroy(idx);
+  free(ids);
+  free(vecs);
+}
+
 void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_train_add_search_euclidean_and_save_load);
   RUN_TEST(test_ivfpq_cosine_and_inner_product);
@@ -1038,4 +1195,5 @@ void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_upsert_batch_and_search_radius_tsan);
   RUN_TEST(test_ivfpq_search_batch_filtered_and_tsan);
   RUN_TEST(test_ivfpq_search_radius_batch_and_tsan);
+  RUN_TEST(test_ivfpq_reconstruct_and_find_similar_batch_tsan);
 }

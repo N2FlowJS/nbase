@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **IVF-PQ Reconstruction & `find_similar` Parity (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
+  - Added `nbase_ivfpq_reconstruct`, `nbase_ivfpq_reconstruct_batch`, `nbase_ivfpq_find_similar`, and parallel work-stealing `nbase_ivfpq_find_similar_batch` (reusing `ivfpq_search_batch_worker` with `exclude_ids` and per-worker `ivfpq_search_scratch_t`).
+  - Added matching C++17 RAII `IvfPq::reconstruct`, `IvfPq::reconstruct_batch`, `IvfPq::find_similar`, and `IvfPq::find_similar_batch` methods.
+  - Added `test_ivfpq_reconstruct_and_find_similar_batch_tsan` covering reconstruction, batch missing-ID handling, self-exclusion, custom filters, parallel thread parity, and concurrent TSan reads/writes.
 - **Paginated Metadata Queries (`include/nbase.h`, `include/nbase.hpp`, `src/nbase.c`, `src/partitioned.c`, `src/http_server.c`, `apps/nbase_cli.c`)**:
   - Added `nbase_query_meta_ex` and `nbase_pdb_query_meta_ex` supporting `offset`, `limit`, and `out_total` (including `limit == 0` total-count fast paths without sorting or temporary allocation, and `out_total == NULL` per-partition cap optimization in `nbase_pdb_query_meta_ex`). `nbase_query_meta` and `nbase_pdb_query_meta` now delegate to the `_ex` implementations.
   - Added matching `Database::query_meta(filter, offset, limit, out_total)` and `PartitionedDatabase::query_meta(filter, offset, limit, out_total)` C++17 RAII overloads.
