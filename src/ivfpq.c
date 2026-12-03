@@ -827,6 +827,47 @@ bool nbase_ivfpq_contains(const nbase_ivfpq_t *index, uint64_t id) {
   return found;
 }
 
+static bool ivfpq_find_code_unlocked(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    uint32_t *out_list_id,
+    const uint8_t **out_code);
+
+nbase_status_t nbase_ivfpq_contains_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count) {
+  if (!index || (count > 0U && (!ids || !out_found))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (out_existing_count != NULL) {
+    *out_existing_count = 0U;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+
+  nbase_ivfpq_t *mutable_idx = (nbase_ivfpq_t *)(uintptr_t)index;
+  pthread_rwlock_rdlock(&mutable_idx->rwlock);
+  uint32_t existing = 0U;
+  for (uint32_t i = 0U; i < count; i++) {
+    uint32_t lid = 0U;
+    const uint8_t *code = NULL;
+    bool found = ivfpq_find_code_unlocked(index, ids[i], &lid, &code);
+    out_found[i] = found;
+    if (found) {
+      existing++;
+    }
+  }
+  pthread_rwlock_unlock(&mutable_idx->rwlock);
+  if (out_existing_count != NULL) {
+    *out_existing_count = existing;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_ivfpq_list_ids(
     const nbase_ivfpq_t *index,
     uint64_t offset,
@@ -1630,16 +1671,19 @@ nbase_status_t nbase_ivfpq_reconstruct_batch(
   return st;
 }
 
-nbase_status_t nbase_ivfpq_find_similar(
+static nbase_status_t ivfpq_find_similar_internal(
     const nbase_ivfpq_t *index,
     uint64_t id,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t nprobe,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_count) {
-  if (!index || !out_count || (k > 0U && !out_results)) {
+  if (!index || !out_count || (max_results > 0U && !out_results) ||
+      (use_radius && !isfinite(max_distance))) {
     return NBASE_ERR_INVALID_ARG;
   }
   *out_count = 0U;
@@ -1652,7 +1696,7 @@ nbase_status_t nbase_ivfpq_find_similar(
     pthread_rwlock_unlock(&mutable_idx->rwlock);
     return NBASE_ERR_NOT_FOUND;
   }
-  if (k == 0U) {
+  if (max_results == 0U) {
     pthread_rwlock_unlock(&mutable_idx->rwlock);
     return NBASE_OK;
   }
@@ -1667,7 +1711,17 @@ nbase_status_t nbase_ivfpq_find_similar(
   if (st == NBASE_OK) {
     ivfpq_exclude_id_ctx_t ex = {id, filter, filter_ctx};
     st = ivfpq_search_core_unlocked(
-        index, qvec, k, false, 0.0f, nprobe, ivfpq_exclude_id_filter, &ex, NULL, out_results, out_count);
+        index,
+        qvec,
+        max_results,
+        use_radius,
+        max_distance,
+        nprobe,
+        ivfpq_exclude_id_filter,
+        &ex,
+        NULL,
+        out_results,
+        out_count);
   }
   pthread_rwlock_unlock(&mutable_idx->rwlock);
   if (qvec != stack_q) {
@@ -1676,25 +1730,55 @@ nbase_status_t nbase_ivfpq_find_similar(
   return st;
 }
 
-nbase_status_t nbase_ivfpq_find_similar_batch(
+nbase_status_t nbase_ivfpq_find_similar(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    uint32_t k,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return ivfpq_find_similar_internal(
+      index, id, k, false, 0.0f, nprobe, filter, filter_ctx, out_results, out_count);
+}
+
+nbase_status_t nbase_ivfpq_find_similar_radius(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return ivfpq_find_similar_internal(
+      index, id, max_results, true, max_distance, nprobe, filter, filter_ctx, out_results, out_count);
+}
+
+static nbase_status_t ivfpq_find_similar_batch_internal(
     const nbase_ivfpq_t *index,
     const uint64_t *ids,
     uint32_t id_count,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t nprobe,
     uint32_t num_threads,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_counts) {
-  if (!index || (id_count > 0U && (!ids || !out_counts || (k > 0U && !out_results)))) {
+  if (!index || (use_radius && !isfinite(max_distance)) ||
+      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
     return NBASE_ERR_INVALID_ARG;
   }
   if (id_count == 0U) {
     return NBASE_OK;
   }
   if ((size_t)id_count > SIZE_MAX / (size_t)index->dim ||
-      (k > 0U && (size_t)id_count > SIZE_MAX / (size_t)k)) {
+      (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results)) {
     return NBASE_ERR_NOMEM;
   }
   memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
@@ -1702,7 +1786,7 @@ nbase_status_t nbase_ivfpq_find_similar_batch(
   nbase_ivfpq_t *mutable_idx = (nbase_ivfpq_t *)(uintptr_t)index;
   pthread_rwlock_rdlock(&mutable_idx->rwlock);
 
-  if (k == 0U) {
+  if (max_results == 0U) {
     for (uint32_t i = 0U; i < id_count; i++) {
       uint32_t lid = 0U;
       const uint8_t *code = NULL;
@@ -1745,9 +1829,9 @@ nbase_status_t nbase_ivfpq_find_similar_batch(
   ctx.queries = qvecs;
   ctx.exclude_ids = ids;
   ctx.query_count = id_count;
-  ctx.k = k;
-  ctx.use_radius = false;
-  ctx.max_distance = 0.0f;
+  ctx.k = max_results;
+  ctx.use_radius = use_radius;
+  ctx.max_distance = max_distance;
   ctx.nprobe = nprobe;
   ctx.filter = filter;
   ctx.filter_ctx = filter_ctx;
@@ -1758,6 +1842,59 @@ nbase_status_t nbase_ivfpq_find_similar_batch(
   pthread_rwlock_unlock(&mutable_idx->rwlock);
   free(qvecs);
   return st;
+}
+
+nbase_status_t nbase_ivfpq_find_similar_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t id_count,
+    uint32_t k,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return ivfpq_find_similar_batch_internal(
+      index,
+      ids,
+      id_count,
+      k,
+      false,
+      0.0f,
+      nprobe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
+}
+
+nbase_status_t nbase_ivfpq_find_similar_radius_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return ivfpq_find_similar_batch_internal(
+      index,
+      ids,
+      id_count,
+      max_results,
+      true,
+      max_distance,
+      nprobe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
 }
 
 static nbase_status_t ivfpq_save_unlocked(const nbase_ivfpq_t *index, const char *file_path) {

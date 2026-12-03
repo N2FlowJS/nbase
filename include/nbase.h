@@ -622,6 +622,12 @@ nbase_status_t nbase_ivfpq_upsert_batch(nbase_ivfpq_t *index, const uint64_t *id
 nbase_status_t nbase_ivfpq_delete(nbase_ivfpq_t *index, uint64_t id);
 nbase_status_t nbase_ivfpq_delete_batch(nbase_ivfpq_t *index, const uint64_t *ids, uint32_t count, uint32_t *out_deleted);
 bool nbase_ivfpq_contains(const nbase_ivfpq_t *index, uint64_t id);
+nbase_status_t nbase_ivfpq_contains_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count);
 nbase_status_t nbase_ivfpq_list_ids(
     const nbase_ivfpq_t *index,
     uint64_t offset,
@@ -700,6 +706,28 @@ nbase_status_t nbase_ivfpq_find_similar_batch(
     const uint64_t *ids,
     uint32_t id_count,
     uint32_t k,
+    uint32_t nprobe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts);
+nbase_status_t nbase_ivfpq_find_similar_radius(
+    const nbase_ivfpq_t *index,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t nprobe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count);
+nbase_status_t nbase_ivfpq_find_similar_radius_batch(
+    const nbase_ivfpq_t *index,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
     uint32_t nprobe,
     uint32_t num_threads,
     nbase_filter_fn filter,
