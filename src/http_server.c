@@ -1187,6 +1187,12 @@ static nbase_status_t validate_json_items_metadata(nbase_json_t **items, uint32_
 }
 
 static nbase_status_t batch_has_duplicate_ids(const uint64_t *ids, uint32_t count, bool *out_duplicate);
+static nbase_status_t http_check_ids_existence(
+    nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_all_exist,
+    bool *out_any_exist);
 
 static void handle_write_vectors(
     const http_conn_t *c,
@@ -1284,10 +1290,10 @@ static void handle_write_vectors(
       if (st == NBASE_OK && duplicate) {
         st = NBASE_ERR_ALREADY_EXISTS;
       } else if (st == NBASE_OK) {
-        for (uint32_t i = 0U; i < count && st == NBASE_OK; i++) {
-          if (nbase_contains(srv->db, ids[i])) {
-            st = NBASE_ERR_ALREADY_EXISTS;
-          }
+        bool any_exist = false;
+        st = http_check_ids_existence(srv->db, ids, count, NULL, &any_exist);
+        if (st == NBASE_OK && any_exist) {
+          st = NBASE_ERR_ALREADY_EXISTS;
         }
       }
     }
@@ -1864,6 +1870,43 @@ static bool u64_in_sorted(const uint64_t *arr, uint32_t len, uint64_t target) {
   return bsearch(&target, arr, len, sizeof(uint64_t), cmp_u64_asc_http) != NULL;
 }
 
+static nbase_status_t http_check_ids_existence(
+    nbase_db_t *db,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_all_exist,
+    bool *out_any_exist) {
+  if (out_all_exist != NULL) {
+    *out_all_exist = true;
+  }
+  if (out_any_exist != NULL) {
+    *out_any_exist = false;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+  bool stack_found[256];
+  bool *found_buf = (count <= 256U) ? stack_found : malloc((size_t)count * sizeof(bool));
+  if (!found_buf) {
+    return NBASE_ERR_NOMEM;
+  }
+  uint32_t existing_cnt = 0U;
+  nbase_status_t st = nbase_contains_batch(db, ids, count, found_buf, &existing_cnt);
+  if (found_buf != stack_found) {
+    free(found_buf);
+  }
+  if (st != NBASE_OK) {
+    return st;
+  }
+  if (out_all_exist != NULL) {
+    *out_all_exist = (existing_cnt == count);
+  }
+  if (out_any_exist != NULL) {
+    *out_any_exist = (existing_cnt > 0U);
+  }
+  return NBASE_OK;
+}
+
 static nbase_status_t batch_has_duplicate_ids(const uint64_t *ids, uint32_t count, bool *out_duplicate) {
   if (!out_duplicate || (count > 0U && !ids)) {
     return NBASE_ERR_INVALID_ARG;
@@ -2020,11 +2063,29 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
       req_ids = NULL;
     }
   } else {
+    bool *req_found = malloc((size_t)req_cnt * sizeof(bool));
+    if (!req_found) {
+      free(req_ids);
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, 500, "out of memory");
+      return;
+    }
+    nbase_status_t chk_st = nbase_contains_batch(srv->db, req_ids, req_cnt, req_found, NULL);
+    if (chk_st != NBASE_OK) {
+      free(req_found);
+      free(req_ids);
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, http_code_for_status(chk_st), nbase_strerror(chk_st));
+      return;
+    }
     for (uint32_t i = 0U; i < req_cnt; i++) {
-      if (nbase_contains(srv->db, req_ids[i])) {
+      if (req_found[i]) {
         req_ids[export_cnt++] = req_ids[i];
       }
     }
+    free(req_found);
     export_ids = req_ids;
     req_ids = NULL;
   }
@@ -2233,10 +2294,10 @@ static void handle_import_vectors(
       if (st == NBASE_OK && duplicate) {
         st = NBASE_ERR_ALREADY_EXISTS;
       } else if (st == NBASE_OK) {
-        for (uint32_t i = 0U; i < count && st == NBASE_OK; i++) {
-          if (nbase_contains(srv->db, ids[i])) {
-            st = NBASE_ERR_ALREADY_EXISTS;
-          }
+        bool any_exist = false;
+        st = http_check_ids_existence(srv->db, ids, count, NULL, &any_exist);
+        if (st == NBASE_OK && any_exist) {
+          st = NBASE_ERR_ALREADY_EXISTS;
         }
       }
     }
@@ -3074,26 +3135,8 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
     return;
   }
 
-  uint32_t existing_cnt = 0U;
-  bool *found_buf = malloc((size_t)cnt * sizeof(bool));
-  if (!found_buf) {
-    free(ids);
-    free(conds);
-    nbase_json_free(root);
-    send_error_json(c, 500, "out of memory");
-    return;
-  }
-  nbase_status_t chk_st = nbase_contains_batch(srv->db, ids, cnt, found_buf, &existing_cnt);
-  bool all_exist = (chk_st == NBASE_OK && existing_cnt == cnt);
-  if (all_exist) {
-    for (uint32_t i = 0U; i < cnt; i++) {
-      if (!found_buf[i]) {
-        all_exist = false;
-        break;
-      }
-    }
-  }
-  free(found_buf);
+  bool all_exist = false;
+  nbase_status_t chk_st = http_check_ids_existence(srv->db, ids, cnt, &all_exist, NULL);
   if (chk_st != NBASE_OK || !all_exist) {
     free(ids);
     free(conds);
@@ -5256,13 +5299,19 @@ static void handle_get_ids_attr_batch(
   char **texts = NULL;
   bool *found = NULL;
   nbase_status_t st = NBASE_OK;
-  if (!is_meta && cnt > 0U) {
-    texts = calloc(cnt, sizeof(char *));
+  if (cnt > 0U) {
     found = calloc(cnt, sizeof(bool));
-    if (!texts || !found) {
+    if (!found) {
       st = NBASE_ERR_NOMEM;
+    } else if (is_meta) {
+      st = nbase_contains_batch(srv->db, ids, cnt, found, NULL);
     } else {
-      st = nbase_get_text_batch(srv->db, ids, cnt, texts, found);
+      texts = calloc(cnt, sizeof(char *));
+      if (!texts) {
+        st = NBASE_ERR_NOMEM;
+      } else {
+        st = nbase_get_text_batch(srv->db, ids, cnt, texts, found);
+      }
     }
   }
 
@@ -5273,7 +5322,7 @@ static void handle_get_ids_attr_batch(
   for (uint32_t i = 0U; i < cnt && st == NBASE_OK && !sb.oom; i++) {
     nbase_sbuf_appendf(&sb, i == 0U ? "{\"id\":%llu," : ",{\"id\":%llu,", (unsigned long long)ids[i]);
     if (is_meta) {
-      if (!nbase_contains(srv->db, ids[i])) {
+      if (!found[i]) {
         nbase_sbuf_append(&sb, "\"found\":false,\"metadata\":null}");
       } else {
         nbase_sbuf_append(&sb, "\"found\":true,\"metadata\":");
@@ -5588,10 +5637,18 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
     if (rerank_method == 2) {
       st = nbase_rerank_weighted(srv->db, cands, cand_cnt, weights, weight_cnt, k, out_res, &out_n);
     } else if (rerank_method == 3) {
-      for (uint32_t i = 0U; i < cand_cnt; i++) {
-        if (!nbase_contains(srv->db, cands[i].id)) {
+      uint64_t *cand_ids = malloc((size_t)cand_cnt * sizeof(uint64_t));
+      if (!cand_ids) {
+        st = NBASE_ERR_NOMEM;
+      } else {
+        for (uint32_t i = 0U; i < cand_cnt; i++) {
+          cand_ids[i] = cands[i].id;
+        }
+        bool all_exist = false;
+        st = http_check_ids_existence(srv->db, cand_ids, cand_cnt, &all_exist, NULL);
+        free(cand_ids);
+        if (st == NBASE_OK && !all_exist) {
           st = NBASE_ERR_NOT_FOUND;
-          break;
         }
       }
       if (st == NBASE_OK) {

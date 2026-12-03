@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Single-Lock HTTP Batch ID Validation (`src/http_server.c`)**:
+  - Added shared `http_check_ids_existence` helper backed by `nbase_contains_batch` and eliminated per-ID `nbase_contains` lock loops across `POST /api/vectors/batch`, `POST /api/import`, `POST /api/export`, `POST /api/metadata/batch/get`, `POST /api/rerank` (standard), and `POST /api/search/similar`.
 - **Clustered Index Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/clustered.c`, `tests/test_clustered.c`, `docs/api-reference.md`)**:
   - Added single-lock `nbase_clustered_contains_batch`, `nbase_clustered_find_similar_radius`, and parallel work-stealing `nbase_clustered_find_similar_radius_batch` (sharing `cl_find_similar_internal` / `cl_find_similar_batch_internal`), plus C++17 RAII `ClusteredIndex::contains_batch`, `ClusteredIndex::find_similar_radius`, and `ClusteredIndex::find_similar_radius_batch`.
   - Added `test_clustered_contains_batch_and_find_similar_radius_tsan`.
