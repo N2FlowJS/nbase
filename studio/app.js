@@ -1392,12 +1392,18 @@
   async function findSimilarById(id) {
     const k = Number($('#search-k').value);
     if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
+    const params = new URLSearchParams({ k: String(k), includeMetadata: 'true', includeText: 'true' });
+    const maxDistanceField = $('#max-distance');
+    if (maxDistanceField && !$('#max-distance-field').hidden && maxDistanceField.value.trim()) {
+      const distance = Number(maxDistanceField.value.trim());
+      if (!Number.isFinite(distance) || distance < 0) { toast('Maximum distance must be a non-negative number.'); return; }
+      params.set('maxDistance', String(distance));
+    }
     const request = ++state.searchRequest; state.searchController?.abort(); const controller = new AbortController(); state.searchController = controller;
     $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding similar vectors</strong></div>';
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const params = new URLSearchParams({ k: String(k), includeMetadata: 'true', includeText: 'true' });
       const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar?${params}`, { signal: controller.signal });
       if (request !== state.searchRequest) return;
       const results = Array.isArray(data.results) ? data.results : [];
@@ -1430,6 +1436,12 @@
       if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
       if ($('#skip-cache').checked) payload.skipCache = true;
       const metric = $('#search-metric').value; if (metric) payload.metric = metric;
+      const maxDistanceField = $('#max-distance');
+      if (maxDistanceField && !$('#max-distance-field').hidden && maxDistanceField.value.trim()) {
+        const distance = Number(maxDistanceField.value.trim());
+        if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.');
+        payload.maxDistance = distance;
+      }
       const similarFilterText = $('#search-filters').value.trim();
       let similarRawFilters = '';
       if (similarFilterText) {
