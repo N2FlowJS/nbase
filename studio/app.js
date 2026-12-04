@@ -77,7 +77,8 @@
       return text + decoder.decode();
     } finally { signal?.removeEventListener('abort', abortRead); reader.releaseLock(); }
   }
-  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', graphMode: 'relationships', filterTimer: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map() };
+  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map() };
+  const searchButtonLabel = (mode) => mode === 'text' ? 'Search text' : mode === 'hybrid' ? 'Hybrid search' : mode === 'metadata' ? 'Find records' : mode === 'radius' ? 'Radius search' : 'Search vectors';
   const matchingProfiles = state.profiles.filter((profile) => profile.base === state.base);
   state.activeProfileId = matchingProfiles.length === 1 ? matchingProfiles[0].id : '';
   const requestAt = async (base, key, path, options = {}) => {
@@ -367,10 +368,12 @@
     state.selectedIds = new Set(); state.editingRecord = null; state.editingMetadataRaw = ''; closeVectorModal(); state.total = 0; state.stats = null; state.telemetryHistory = []; state.communityGroups = []; state.communityCount = 0; state.communityPage = 0; state.communityIdPages = new Map(); setConnection(false, 'Connecting…');
     $('#search-submit').disabled = false; $('#batch-run').disabled = false; $('#graph-run').disabled = false;
     $('#api-send').disabled = false; $('#api-send').innerHTML = 'Send request <kbd>↵</kbd>'; $('#api-cancel').hidden = true; $('#api-cancel').disabled = false;
-    $('#search-submit').innerHTML = `<span>⌕</span> ${state.searchMode === 'text' ? 'Search text' : state.searchMode === 'hybrid' ? 'Hybrid search' : state.searchMode === 'metadata' ? 'Find records' : 'Search vectors'} <kbd>↵</kbd>`;
+    $('#search-submit').innerHTML = `<span>⌕</span> ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`;
     $('#batch-run').innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>'; $('#graph-run').innerHTML = 'Analyze graph <span>→</span>';
     ['stat-vectors', 'stat-dim', 'stat-metric', 'stat-memory', 'stat-text', 'nav-vector-count', 'health-version', 'health-simd', 'health-hnsw', 'health-latency', 'telemetry-p50', 'telemetry-p95', 'telemetry-p99', 'telemetry-cache-hits', 'telemetry-cache-misses', 'telemetry-cache-entries', 'telemetry-cache-capacity', 'telemetry-memory'].forEach((selector) => { $(`#${selector}`).textContent = '—'; });
     $('#cache-hit-rate').textContent = '—'; $('#cache-rate-bar').style.width = '0%'; $('#cache-summary').textContent = '—'; $('#latency-chart').innerHTML = '<text x="300" y="76" text-anchor="middle">Waiting for latency samples…</text>';
+    state.metrics = null; $('#metrics-grid').innerHTML = '<span class="metrics-placeholder">Waiting for the first scrape…</span>';
+    $('#search-pager').hidden = true; state.searchOffset = 0; state.searchTotal = 0; $('#metadata-offset').value = '0';
     $('#vector-rows').innerHTML = '<tr class="empty-row"><td colspan="6">Connecting to the selected instance…</td></tr>'; $('#select-page').checked = false; $('#select-page').indeterminate = false; $('#select-page').disabled = true; $('#table-summary').textContent = 'Connecting…'; $('#last-updated').textContent = 'Connecting to instance';
     $('#search-results').innerHTML = '<div class="results-placeholder"><strong>Ready when you are</strong><span>Search results will appear here.</span></div>';
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Batch search ready</strong><span>Enter a list of queries to see results.</span></div>';
@@ -393,8 +396,55 @@
       $('#health-version').textContent = health.version || '—'; $('#health-simd').textContent = health.simd || '—'; $('#health-hnsw').textContent = stats.hnsw_enabled ? `Enabled · level ${stats.hnsw_max_level}` : 'Disabled';
       const latency = Number(stats.search_p50_us || 0); $('#health-latency').textContent = latency ? `${latency < 1000 ? `${latency} μs` : `${(latency / 1000).toFixed(1)} ms`} p50` : 'No samples yet';
       $('#query-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      loadMetrics(request);
       await loadVectors();
     } catch (error) { if (request === state.overviewRequest) showConnectionError(error); }
+  }
+  function parsePrometheus(text) {
+    const values = {};
+    for (const line of String(text).split('\n')) {
+      if (!line || line[0] === '#') continue;
+      const split = line.trim().lastIndexOf(' ');
+      if (split < 0) continue;
+      values[line.slice(0, split)] = line.slice(split + 1);
+    }
+    return values;
+  }
+  const metricRows = [
+    ['nbase_requests_total', 'Requests', formatNumber],
+    ['nbase_errors_total', 'Errors', formatNumber],
+    ['nbase_search_queries_total', 'Searches', formatNumber],
+    ['nbase_keepalive_requests_total', 'Keep-alive', formatNumber],
+    ['nbase_vectors_active', 'Active vectors', formatNumber],
+    ['nbase_vectors_tombstones', 'Tombstones', formatNumber],
+    ['nbase_hnsw_nodes_active', 'HNSW nodes', formatNumber],
+    ['nbase_text_docs_active', 'Text docs', formatNumber],
+    ['nbase_memory_bytes', 'Memory', formatBytes],
+    ['nbase_cache_entries', 'Cache entries', formatNumber],
+    ['nbase_cache_hits_total', 'Cache hits', formatNumber],
+    ['nbase_cache_misses_total', 'Cache misses', formatNumber],
+    ['nbase_search_latency_p50_microseconds', 'p50 latency', (v) => formatMicros(v)],
+    ['nbase_search_latency_p95_microseconds', 'p95 latency', (v) => formatMicros(v)],
+    ['nbase_search_latency_p99_microseconds', 'p99 latency', (v) => formatMicros(v)],
+    ['nbase_search_latency_microseconds_sum', 'Latency sum', (v) => formatMicros(v)]
+  ];
+  function formatMicros(value) {
+    const micros = Number(value || 0);
+    if (!Number.isFinite(micros)) return '—';
+    return micros < 1000 ? `${formatNumber(micros)} μs` : `${(micros / 1000).toFixed(1)} ms`;
+  }
+  async function loadMetrics(request) {
+    try {
+      const text = await api('/metrics', { responseType: 'text' });
+      if (request !== state.overviewRequest) return;
+      const values = parsePrometheus(text);
+      state.metrics = values;
+      $('#metrics-grid').innerHTML = metricRows.map(([key, label, format]) => `<div class="metrics-cell"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(format(values[key] ?? '—')))}</strong><small>${escapeHtml(key.replace(/^nbase_/, ''))}</small></div>`).join('');
+    } catch (error) {
+      if (request !== state.overviewRequest) return;
+      state.metrics = null;
+      $('#metrics-grid').innerHTML = `<span class="metrics-placeholder">${escapeHtml(`Metrics unavailable: ${error.message}`)}</span>`;
+    }
   }
   function metadataLabel(meta) { if (!meta || typeof meta !== 'object') return '—'; if (containsUnsafeInteger(meta)) return 'Large integer — inspect raw JSON'; const entries = Object.entries(meta); if (!entries.length) return '—'; const [key, value] = entries[0]; return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}${entries.length > 1 ? ` +${entries.length - 1}` : ''}`; }
   function vectorPreview(vector) { if (!Array.isArray(vector)) return '<span class="preview-more">—</span>'; const vals = vector.slice(0, 4); return `<span class="vector-preview">${vals.map((v, i) => `<i style="--h:${Math.max(2, Math.min(12, Math.abs(Number(v) || 0) * 10))}px" title="${escapeHtml(v)}"></i>`).join('')}<span class="preview-more">${vector.length}d</span></span>`; }
@@ -441,51 +491,120 @@
     try {
       const k = Number($('#search-k').value); if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
       let path; let payload; let metric = $('#search-metric').value; const filterText = $('#search-filters').value.trim();
-      let filters;
+      let filters; let rawWeightText = '';
       if (filterText) { filters = parseUserJson(filterText); if (!filters || Array.isArray(filters) && !filters.length || typeof filters !== 'object') throw new Error('Metadata filters must be a non-empty JSON object or condition array.'); }
       if (state.searchMode === 'metadata') {
         if (!filters || (Array.isArray(filters) ? filters.length === 0 : Object.keys(filters).length === 0)) throw new Error('Add at least one metadata condition.');
-        path = '/api/search/metadata'; payload = { filters, limit: k, includeMetadata: true, includeText: true };
+        const offset = Number($('#metadata-offset').value); const pageSize = Number($('#metadata-page-size').value);
+        if (!Number.isInteger(offset) || offset < 0) throw new Error('Offset must be a non-negative integer.');
+        if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 10000) throw new Error('Page size must be between 1 and 10,000.');
+        state.searchOffset = offset; state.searchLimit = pageSize;
+        path = '/api/search/metadata'; payload = { filters, offset, limit: pageSize, includeMetadata: true, includeText: true };
       } else if (state.searchMode === 'text') {
         const query = $('#text-query').value.trim(); if (!query) throw new Error('Enter a text query.');
         path = '/api/search/text'; payload = { query, k, includeMetadata: true, includeText: true };
       } else {
         const rawVector = $('#query-input').value.trim(); const query = rawVector ? parseQuery(rawVector) : null;
-        if (state.searchMode === 'vector' && !query) throw new Error('Enter a query vector.');
+        if ((state.searchMode === 'vector' || state.searchMode === 'radius') && !query) throw new Error('Enter a query vector.');
         if (state.searchMode === 'hybrid' && !query && !$('#text-query').value.trim()) throw new Error('Enter a vector, text, or both.');
         if (state.searchMode === 'hybrid') {
           const alpha = Number($('#search-alpha').value); if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error('Vector weight must be between 0 and 1.');
           path = '/api/search/hybrid'; payload = { query, text: $('#text-query').value.trim(), k, alpha, includeMetadata: true, includeText: true };
+          const rrfK = Number($('#rrf-k').value); if (!Number.isInteger(rrfK) || rrfK < 1 || rrfK > 10000) throw new Error('RRF k must be between 1 and 10,000.'); payload.rrfK = rrfK;
+        } else if (state.searchMode === 'radius') {
+          const radius = $('#radius-max-distance').value.trim();
+          if (!radius) throw new Error('Enter a radius (maximum distance).');
+          const distance = Number(radius); if (!Number.isFinite(distance) || distance < 0) throw new Error('Radius must be a non-negative number.');
+          const maxResults = Number($('#radius-max-results').value); if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10000) throw new Error('Max results must be between 1 and 10,000.');
+          path = '/api/search/radius'; payload = { query, maxDistance: distance, maxResults, includeMetadata: true, includeText: true };
         } else {
-          path = '/api/search'; payload = { query, k, includeMetadata: true };
+          path = '/api/search'; payload = { query, k, includeMetadata: true, includeText: true };
           const maxDistance = $('#max-distance').value.trim(); if (maxDistance) { const distance = Number(maxDistance); if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.'); payload.maxDistance = distance; }
           const rerankingMethod = $('#reranking-method').value;
-          if (rerankingMethod) { payload.rerankingMethod = rerankingMethod; payload.rerank = true; if (rerankingMethod === 'diversity') { const lambda = Number($('#rerank-lambda').value); if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) throw new Error('Diversity balance must be between 0 and 1.'); payload.rerankLambda = lambda; } }
+          if (rerankingMethod) {
+            payload.rerankingMethod = rerankingMethod; payload.rerank = true;
+            if (rerankingMethod === 'diversity') { const lambda = Number($('#rerank-lambda').value); if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) throw new Error('Diversity balance must be between 0 and 1.'); payload.rerankLambda = lambda; }
+            if (rerankingMethod === 'weighted') {
+              const weightsText = $('#rerank-weights').value.trim();
+              if (!weightsText) throw new Error('Enter rerank weights as a JSON object, e.g. {"score": 0.5}.');
+              const weights = parseUserJson(weightsText);
+              if (!weights || Array.isArray(weights) || typeof weights !== 'object' || !Object.keys(weights).length) throw new Error('Rerank weights must be a non-empty JSON object.');
+              for (const [field, weight] of Object.entries(weights)) { if (!field || typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Rerank weights must map field names to finite numbers.'); }
+              rawWeightText = weightsText; payload.rerankWeights = '__NBASE_RAW_WEIGHTS__';
+            }
+          }
         }
+        const engineMode = $('#search-engine-mode').value; if (engineMode) payload.mode = engineMode;
+        const efSearch = $('#ef-search').value.trim();
+        if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
+        if ($('#skip-cache').checked) payload.skipCache = true;
         if (metric) payload.metric = metric;
       }
       if (filters) payload.filters = '__NBASE_RAW_FILTERS__';
       let requestBody = JSON.stringify(payload);
       if (filters) requestBody = requestBody.replace('"filters":"__NBASE_RAW_FILTERS__"', `"filters":${filterText}`);
+      if (rawWeightText) requestBody = requestBody.replace('"rerankWeights":"__NBASE_RAW_WEIGHTS__"', `"rerankWeights":${rawWeightText}`);
       request = ++state.searchRequest; state.searchController?.abort(); controller = new AbortController(); state.searchController = controller;
        button.disabled = true; button.innerHTML = '<span class="loader"></span> Searching…';
       $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding nearest neighbors</strong></div>';
+      $('#search-pager').hidden = true;
       const data = await api(path, { method: 'POST', body: requestBody, signal: controller.signal }); if (request !== state.searchRequest) return; const results = data.results || data.matches || [];
       $('#search-results').innerHTML = results.length ? results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('') : '<div class="results-placeholder"><strong>No matches found</strong><span>Try a different query.</span></div>';
+      if (state.searchMode === 'metadata') updateSearchPager(data, results.length);
       toast(`${results.length} ${state.searchMode === 'metadata' ? 'metadata match' : state.searchMode === 'text' ? 'text' : state.searchMode} result${results.length === 1 ? '' : 's'} found`);
     } catch (error) { if (request === null) toast(error.message); else if (request === state.searchRequest) $('#search-results').innerHTML = `<div class="results-placeholder"><strong>Search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
-    finally { if (request !== null && request === state.searchRequest) { button.disabled = false; button.innerHTML = `<span>⌕</span> ${state.searchMode === 'text' ? 'Search text' : state.searchMode === 'hybrid' ? 'Hybrid search' : state.searchMode === 'metadata' ? 'Find records' : 'Search vectors'} <kbd>↵</kbd>`; state.searchController = null; } }
+    finally { if (request !== null && request === state.searchRequest) { button.disabled = false; button.innerHTML = `<span>⌕</span> ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`; state.searchController = null; } }
   }
   function setSearchMode(mode) {
     if (state.searchMode !== mode) {
       state.searchRequest++; state.searchController?.abort(); state.searchController = null;
       const button = $('#search-submit'); button.disabled = false;
       $('#search-results').innerHTML = '<div class="results-placeholder"><strong>Ready to search</strong><span>Choose a query and run the search.</span></div>';
+      state.searchOffset = 0; state.searchTotal = 0;
+      $('#metadata-offset').value = '0';
+      $('#search-pager').hidden = true;
     }
     state.searchMode = mode;
     document.querySelectorAll('[data-search-mode]').forEach((button) => button.classList.toggle('active', button.dataset.searchMode === mode));
-    $('#vector-query-field').hidden = mode === 'text' || mode === 'metadata'; $('#text-query-field').hidden = mode === 'vector' || mode === 'metadata'; $('#metric-field').hidden = mode === 'text' || mode === 'metadata'; $('#alpha-field').hidden = mode !== 'hybrid'; $('#vector-advanced').hidden = mode !== 'vector';
-    $('#search-submit').innerHTML = `<span>⌕</span> ${mode === 'text' ? 'Search text' : mode === 'hybrid' ? 'Hybrid search' : mode === 'metadata' ? 'Find records' : 'Search vectors'} <kbd>↵</kbd>`;
+    const vectorLike = mode === 'vector' || mode === 'hybrid' || mode === 'radius';
+    $('#vector-query-field').hidden = mode === 'text' || mode === 'metadata';
+    $('#text-query-field').hidden = mode === 'vector' || mode === 'metadata' || mode === 'radius';
+    $('#metric-field').hidden = mode === 'text' || mode === 'metadata';
+    $('#alpha-field').hidden = mode !== 'hybrid';
+    $('#radius-controls').hidden = mode !== 'radius';
+    $('#metadata-controls').hidden = mode !== 'metadata';
+    $('#k-field').hidden = mode === 'metadata' || mode === 'radius';
+    $('#vector-advanced').hidden = !vectorLike;
+    $('#max-distance-field').hidden = mode !== 'vector';
+    $('#reranking-field').hidden = mode !== 'vector';
+    $('#rrf-k-field').hidden = mode !== 'hybrid';
+    $('#search-mode-field').hidden = mode === 'text' || mode === 'metadata';
+    $('#ef-search-field').hidden = mode === 'text' || mode === 'metadata';
+    $('#skip-cache-field').hidden = mode === 'text' || mode === 'metadata';
+    syncAdvancedVisibility();
+    if (mode !== 'metadata') $('#search-pager').hidden = true;
+    $('#search-submit').innerHTML = `<span>⌕</span> ${searchButtonLabel(mode)} <kbd>↵</kbd>`;
+  }
+  function syncAdvancedVisibility() {
+    const mode = state.searchMode;
+    $('#rerank-lambda-field').hidden = mode !== 'vector' || $('#reranking-method').value !== 'diversity';
+    $('#rerank-weights-field').hidden = mode !== 'vector' || $('#reranking-method').value !== 'weighted';
+  }
+  function updateSearchPager(data, shown) {
+    const pager = $('#search-pager');
+    const total = Number(data.total ?? 0); const offset = Number(data.offset ?? state.searchOffset); const limit = Number(data.limit ?? state.searchLimit);
+    state.searchOffset = offset; state.searchTotal = total; state.searchLimit = limit;
+    $('#metadata-offset').value = String(offset);
+    pager.hidden = false;
+    const from = total ? offset + 1 : 0; const to = offset + shown;
+    $('#search-pager-label').textContent = `${formatNumber(from)}–${formatNumber(to)} of ${formatNumber(total)} matches · page ${Math.floor(offset / Math.max(1, limit)) + 1}`;
+    $('#search-pager-prev').disabled = offset <= 0;
+    $('#search-pager-next').disabled = offset + limit >= total;
+  }
+  function pageSearch(delta) {
+    const next = state.searchOffset + delta * state.searchLimit;
+    $('#metadata-offset').value = String(Math.max(0, next));
+    runSearch();
   }
   function renderRelationshipGraph(edges) {
     const nodes = new Map(); const visibleEdges = [];
@@ -1048,8 +1167,15 @@
     upsert: ['POST', '/api/vectors/upsert', '{\n  "id": "1",\n  "vector": []\n}'],
     patch: ['PATCH', '/api/vectors/patch', '{\n  "items": [{"id": "1", "metadata": {"category": "example"}}]\n}'],
     delete: ['POST', '/api/vectors/delete', '{\n  "ids": ["1"]\n}'],
+    'delete-filter': ['POST', '/api/vectors/delete', '{\n  "filters": [{"key": "category", "op": "eq", "value": "example"}]\n}'],
+    'put-vector': ['PUT', '/api/vectors/1', '{\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
+    'patch-vector': ['PATCH', '/api/vectors/1', '{\n  "metadata": {"category": "example"},\n  "text": "updated text"\n}'],
+    'delete-vector': ['DELETE', '/api/vectors/1', ''],
+    metrics: ['GET', '/metrics', ''],
+    import: ['POST', '/api/vectors/import', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
     'vector-search': ['POST', '/api/search', '{\n  "query": [],\n  "k": 5,\n  "includeMetadata": true\n}'],
-    'metadata-search': ['POST', '/api/search/metadata', '{\n  "filters": {"category": "example"},\n  "limit": 100,\n  "includeMetadata": true\n}'],
+    'radius-search': ['POST', '/api/search/radius', '{\n  "query": [],\n  "maxDistance": 0.35,\n  "maxResults": 100,\n  "includeMetadata": true\n}'],
+    'metadata-search': ['POST', '/api/search/metadata', '{\n  "filters": {"category": "example"},\n  "offset": 0,\n  "limit": 100,\n  "includeMetadata": true\n}'],
     'text-search': ['POST', '/api/search/text', '{\n  "query": "example search",\n  "k": 5\n}'],
     'hybrid-search': ['POST', '/api/search/hybrid', '{\n  "query": null,\n  "text": "example search",\n  "k": 5,\n  "alpha": 0.5\n}'],
     'batch-search': ['POST', '/api/search/batch', '{\n  "queries": [[], []],\n  "k": 5,\n  "threads": 0\n}'],
@@ -1119,6 +1245,7 @@
   }
   function syncSelectionUi() {
     const count = state.selectedIds.size; const button = $('#delete-selected'); button.disabled = count === 0; button.querySelector('span').textContent = `Delete selected (${formatNumber(count)})`; $('#bulk-edit').disabled = count === 0;
+    const similarButton = $('#similar-selected'); similarButton.disabled = count === 0; similarButton.querySelector('span').textContent = count ? `Find similar (${formatNumber(count)})` : 'Find similar'; similarButton.title = count ? `Run /api/search/similar for the ${formatNumber(count)} selected ID${count === 1 ? '' : 's'}` : 'Select vectors to find their neighbors';
     $('#export-button').querySelector('span').textContent = count ? `Export selected (${formatNumber(count)})` : 'Export';
     $('#export-button').title = count ? `Download ${formatNumber(count)} selected vectors as NDJSON` : 'Download all vectors as NDJSON';
     const selectAll = $('#select-all-vectors'); const clearing = count > 0 && (state.total > 100000 || count >= state.total); selectAll.disabled = !state.total || (!clearing && (state.total > 100000 || count >= state.total)); selectAll.querySelector('span').textContent = clearing ? `Clear selection (${formatNumber(count)})` : state.total > 100000 ? 'Select all (limit 100k)' : `Select all (${formatNumber(state.total)})`; selectAll.style.display = $('#vector-filter').value.trim() && !clearing ? 'none' : '';
@@ -1194,6 +1321,64 @@
       if (task?.completed || task?.cancelled || deleted > 0 || (inFlightBatchSize && error.status == null)) { state.offset = 0; await loadOverview(); }
       if (task) finishTask(task, task.cancelled ? 'Bulk delete cancelled' : 'Bulk delete stopped');
     } finally { if (!task || task.connectionGeneration === state.connectionGeneration) { syncSelectionUi(); button.disabled = state.selectedIds.size === 0; } }
+  }
+  async function findSimilarSelected() {
+    const ids = [...state.selectedIds].slice(0, 1000);
+    if (!ids.length) { toast('Select at least one vector first.'); return; }
+    if (state.selectedIds.size > 1000) toast(`The server accepts up to 1,000 IDs; searching from the first 1,000 of ${formatNumber(state.selectedIds.size)}.`);
+    const k = Number($('#search-k').value); if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
+    const button = $('#similar-selected'); button.disabled = true;
+    setSearchMode('vector');
+    const request = ++state.searchRequest; state.searchController?.abort(); const controller = new AbortController(); state.searchController = controller;
+    $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding similar vectors</strong></div>';
+    $('#search-pager').hidden = true;
+    document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
+    try {
+      const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: true };
+      const data = await api('/api/search/similar', { method: 'POST', body: JSON.stringify(payload), signal: controller.signal });
+      if (request !== state.searchRequest) return;
+      const groups = Array.isArray(data.results) ? data.results : [];
+      const flat = groups.flat ? groups.flat() : [];
+      $('#search-results').innerHTML = flat.length ? groups.map((hits, groupIndex) => {
+        const heading = groups.length > 1 ? `<div class="similar-group-heading">Neighbors of ${vectorLink(ids[groupIndex])}</div>` : '';
+        return heading + hits.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
+      }).join('') : '<div class="results-placeholder"><strong>No similar vectors found</strong><span>Try a larger k or a different selection.</span></div>';
+      toast(`${formatNumber(flat.length)} similar result${flat.length === 1 ? '' : 's'} for ${formatNumber(ids.length)} ID${ids.length === 1 ? '' : 's'}`);
+    } catch (error) {
+      if (request === state.searchRequest && error.name !== 'AbortError') $('#search-results').innerHTML = `<div class="results-placeholder"><strong>Similar search failed</strong><span>${escapeHtml(error.message)}</span></div>`;
+      if (error.name !== 'AbortError') toast(error.message);
+    } finally {
+      if (request === state.searchRequest) { state.searchController = null; }
+      syncSelectionUi();
+    }
+  }
+  function openFilterDelete() {
+    const count = state.selectedIds.size;
+    $('#filter-delete-summary').textContent = count ? `${formatNumber(count)} vector${count === 1 ? '' : 's'} are selected, but this action ignores the selection and deletes every record matching the filter.` : 'Every vector matching the filter is removed from the database.';
+    $('#filter-delete-input').value = '';
+    openModal('filter-delete-modal');
+  }
+  function closeFilterDelete() { closeModal('filter-delete-modal'); }
+  async function applyFilterDelete(event) {
+    event.preventDefault();
+    const raw = $('#filter-delete-input').value.trim();
+    if (!raw) { toast('Enter a metadata filter to delete by.'); return; }
+    let filters;
+    try { filters = parseUserJson(raw); } catch { toast('The filter must be valid JSON.'); return; }
+    if (!filters || typeof filters !== 'object' || (Array.isArray(filters) && !filters.length) || (!Array.isArray(filters) && !Object.keys(filters).length)) { toast('Metadata filters must be a non-empty JSON object or condition array.'); return; }
+    const matching = Number(state.stats?.active_vectors || 0);
+    if (!window.confirm(`Delete every vector matching this filter${matching ? ` (database currently holds ${formatNumber(matching)} vectors)` : ''}? This cannot be undone.`)) return;
+    const button = $('#confirm-filter-delete'); button.disabled = true;
+    try {
+      const body = `{"filters":${raw}}`;
+      const result = await api('/api/vectors/delete', { method: 'POST', body });
+      const deleted = Number(result.deleted || 0);
+      closeFilterDelete();
+      state.selectedIds.clear(); state.offset = 0;
+      toast(`Deleted ${formatNumber(deleted)} vector${deleted === 1 ? '' : 's'} matching the filter`);
+      await loadOverview();
+    } catch (error) { toast(`Delete by filter failed: ${error.message}`); }
+    finally { button.disabled = false; }
   }
   function updateBulkEditor() {
     const operation = $('#bulk-operation').value; const noValue = operation.endsWith('-delete'); const isText = operation.startsWith('text-');
@@ -1275,6 +1460,13 @@
   $('#delete-selected').addEventListener('click', deleteSelected);
   $('#select-all-vectors').addEventListener('click', selectAllVectors);
   $('#bulk-edit').addEventListener('click', openBulkEditor); $('#bulk-operation').addEventListener('change', updateBulkEditor); $('#bulk-edit-form').addEventListener('submit', applyBulkEdit); $('#close-bulk-edit').addEventListener('click', closeBulkEditor); $('#cancel-bulk-edit').addEventListener('click', closeBulkEditor);
+  $('#similar-selected').addEventListener('click', findSimilarSelected);
+  $('#delete-by-filter').addEventListener('click', openFilterDelete); $('#close-filter-delete').addEventListener('click', closeFilterDelete); $('#cancel-filter-delete').addEventListener('click', closeFilterDelete); $('#filter-delete-form').addEventListener('submit', applyFilterDelete);
+  $('#reranking-method').addEventListener('change', syncAdvancedVisibility);
+  $('#search-pager-prev').addEventListener('click', () => pageSearch(-1));
+  $('#search-pager-next').addEventListener('click', () => pageSearch(1));
+  $('#open-metrics').addEventListener('click', () => openApiExplorer('GET', '/metrics', ''));
+  setSearchMode('vector');
   $('#cancel-task').addEventListener('click', () => { if ($('#cancel-task').textContent === 'Close') { $('#task-progress').hidden = true; return; } const task = state.activeTask; if (!task || task.cancelled) return; task.cancelled = true; task.controller.abort(); $('#cancel-task').disabled = true; $('#cancel-task').textContent = 'Stopping…'; $('#task-progress-title').textContent = `Stopping ${task.title.toLowerCase()}…`; $('#task-progress-detail').textContent = 'Stopped waiting for the current request. A request already received by the server may still finish; remaining batches will not run.'; });
   $('#select-page').addEventListener('change', (event) => { const boxes = [...document.querySelectorAll('[data-select-id]')]; if (event.target.checked && boxes.reduce((count, box) => count + Number(!state.selectedIds.has(box.dataset.selectId)), 0) + state.selectedIds.size > 100000) { event.target.checked = false; toast('Bulk actions are limited to 100,000 vectors.'); return; } boxes.forEach((box) => { if (event.target.checked) addSelectedId(box.dataset.selectId); else state.selectedIds.delete(box.dataset.selectId); }); syncSelectionUi(); });
   document.addEventListener('change', (event) => { const box = event.target.closest('[data-select-id]'); if (!box) return; if (box.checked && !addSelectedId(box.dataset.selectId)) box.checked = false; else if (!box.checked) state.selectedIds.delete(box.dataset.selectId); syncSelectionUi(); });

@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Search, Delete & Metrics Feature Parity (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`)**:
+  - Added a **Radius** search mode (`POST /api/search/radius`) with required radius and max-results fields alongside vector, text, hybrid, and metadata search.
+  - Added advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, and reranking with `weighted` + `rerankWeights` (plus the existing `standard` and `diversity` methods), with controls shown only for the modes that accept them.
+  - Added offset/page-size controls and a result pager for `POST /api/search/metadata`, rendering the server's `total`/`offset`/`limit` values.
+  - Added **Find similar** for up to 1,000 selected IDs through `POST /api/search/similar`, grouping results by source vector.
+  - Added **Delete by filter** (`POST /api/vectors/delete` with `filters`) behind a confirmation modal that reports the deleted count.
+  - Added a live Prometheus panel scraping `GET /metrics` on every overview refresh (requests, errors, searches, keep-alive, vectors, tombstones, HNSW nodes, text docs, memory, cache, and latency percentiles).
+  - Completed the API explorer presets with import, radius search, `/metrics`, delete-by-filter, and per-ID `PUT`/`PATCH`/`DELETE`.
+  - Fixed `[hidden]` elements remaining visible when a class set `display: grid/flex` (`[hidden]{display:none!important}`).
 - **IVF-PQ Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
   - Added single-lock `nbase_ivfpq_contains_batch`, `nbase_ivfpq_find_similar_radius`, and parallel work-stealing `nbase_ivfpq_find_similar_radius_batch` (sharing `ivfpq_find_similar_internal` / `ivfpq_find_similar_batch_internal`), plus C++17 RAII `IvfPq::contains_batch`, `IvfPq::find_similar_radius`, and `IvfPq::find_similar_radius_batch`.
   - Added `test_ivfpq_contains_batch_and_find_similar_radius_tsan`.

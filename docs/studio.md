@@ -62,11 +62,15 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Bulk metadata and searchable-text updates.
 - NDJSON export of selected vectors or the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks and add/upsert modes.
-- Vector, BM25 text, hybrid, and metadata search with filters.
+- Vector, BM25 text, hybrid, metadata, and radius search with filters.
+- Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, and reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`).
+- Paginated metadata search with offset/page-size controls and a result pager.
+- Find-similar for up to 1,000 selected IDs through `POST /api/search/similar`.
+- Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion.
 - Vector, radius, text, and hybrid batch search.
 - k-NN relationship and community analytics.
-- Rolling latency and query-cache telemetry.
-- Interactive API playground.
+- Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
+- Interactive API playground covering the full endpoint surface, including import, radius search, `/metrics`, and per-ID `PUT`/`PATCH`/`DELETE`.
 - Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
 
 Studio splits export and batch-search requests when the server response limit requires it. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
