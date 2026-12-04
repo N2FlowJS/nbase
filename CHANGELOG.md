@@ -20,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio REST API Parity, Round 2 (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:
   - Completed the API explorer preset list (62 presets grouped by server, vector, metadata/text, search, graph, and admin) with per-ID `GET`/`PUT`/`PATCH`/`DELETE` metadata and text, `GET /api/vectors/:id/exists`, `GET`/`POST /api/vectors/:id/similar`, bulk `POST`/`PATCH /api/vectors/metadata`, `POST /api/vectors/text`, `DELETE /api/vectors`, batch search, `GET /api/vectors/export`, and `POST /api/admin/cache`, plus a `HEAD` method option.
   - The row **Find similar** action now calls `GET /api/vectors/:id/similar` directly and renders the neighbours, instead of copying the vector into the query box.
-  - Multi-ID **Find similar** now forwards `filters`, `metric`, `mode`, `efSearch`, and `skipCache` from the search panel to `POST /api/search/similar`.
+  - Multi-ID **Find similar** now forwards `filters`, `metric`, `maxDistance`, `mode`, `efSearch`, and `skipCache` from the search panel to `POST /api/search/similar`, and the row action forwards `maxDistance` to `GET /api/vectors/:id/similar`.
   - Batch search now forwards `mode`, `efSearch`, `skipCache`, `metric`, and hybrid `rrfK` through a new Advanced search options group on `POST /api/search/{,radius/,text/,hybrid/}batch`.
   - Added a **Filter only** export that counts matching vectors with `POST /api/vectors/count`, pages their IDs through `POST /api/search/metadata`, and streams them as NDJSON with `POST /api/vectors/export`.
 - **IVF-PQ Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
