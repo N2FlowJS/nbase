@@ -191,6 +191,7 @@
     svg.innerHTML = `${grids}${series}<text class="chart-axis" x="${left}" y="${height - 3}">oldest</text><text class="chart-axis" x="${width - right}" y="${height - 3}" text-anchor="end">latest</text>`;
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+  const icon = (name, className = 'icon') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const vectorLink = (id) => `<button class="id-chip id-link" data-edit="${escapeHtml(id)}" title="Open vector ${escapeHtml(id)}">${escapeHtml(id)}</button>`;
   const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
   const validId = (value) => /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
@@ -360,7 +361,7 @@
     if (task.cancelled) throw new Error(`Cancelled after ${formatNumber(task.completed)} ${task.unit}.`);
   }
   function setConnection(online, label = '') { const dot = $('#connection-dot'); dot.className = `status-dot ${online ? 'online' : 'offline'}`; $('#connection-label').textContent = label || (online ? 'Connected' : 'Disconnected'); $('#health-pill').classList.toggle('offline', !online); $('#health-pill').querySelector('span').textContent = online ? 'Operational' : 'Unavailable'; }
-  function showConnectionError(error) { setConnection(false, 'Connection failed'); $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}<br><button class="text-button" data-open-settings="true">Check connection settings →</button></td></tr>`; $('#last-updated').textContent = 'Could not reach instance'; }
+  function showConnectionError(error) { setConnection(false, 'Connection failed'); $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}<br><button class="text-button" data-open-settings="true">Check connection settings ${icon('arrow-right', 'icon icon-xs')}</button></td></tr>`; $('#last-updated').textContent = 'Could not reach instance'; }
   function resetServerView() {
     state.connectionGeneration++; state.overviewRequest++; state.vectorRequest++; state.searchRequest++; state.graphRequest++; state.batchRequest++; state.apiExplorerRequest++; state.editRequest++;
     state.apiExplorerController?.abort(); state.apiExplorerController = null;
@@ -369,8 +370,8 @@
     state.selectedIds = new Set(); state.editingRecord = null; state.editingMetadataRaw = ''; closeVectorModal(); state.total = 0; state.stats = null; state.telemetryHistory = []; state.communityGroups = []; state.communityCount = 0; state.communityPage = 0; state.communityIdPages = new Map(); setConnection(false, 'Connecting…');
     $('#search-submit').disabled = false; $('#batch-run').disabled = false; $('#graph-run').disabled = false;
     $('#api-send').disabled = false; $('#api-send').innerHTML = 'Send request <kbd>↵</kbd>'; $('#api-cancel').hidden = true; $('#api-cancel').disabled = false;
-    $('#search-submit').innerHTML = `<span>⌕</span> ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`;
-    $('#batch-run').innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>'; $('#graph-run').innerHTML = 'Analyze graph <span>→</span>';
+    $('#search-submit').innerHTML = `${icon('search', 'icon icon-sm')} ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`;
+    $('#batch-run').innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`; $('#graph-run').innerHTML = `Analyze graph ${icon('arrow-right', 'icon icon-xs')}`;
     ['stat-vectors', 'stat-dim', 'stat-metric', 'stat-memory', 'stat-text', 'nav-vector-count', 'health-version', 'health-simd', 'health-hnsw', 'health-latency', 'telemetry-p50', 'telemetry-p95', 'telemetry-p99', 'telemetry-cache-hits', 'telemetry-cache-misses', 'telemetry-cache-entries', 'telemetry-cache-capacity', 'telemetry-memory'].forEach((selector) => { $(`#${selector}`).textContent = '—'; });
     $('#cache-hit-rate').textContent = '—'; $('#cache-rate-bar').style.width = '0%'; $('#cache-summary').textContent = '—'; $('#latency-chart').innerHTML = '<text x="300" y="76" text-anchor="middle">Waiting for latency samples…</text>';
     state.metrics = null; $('#metrics-grid').innerHTML = '<span class="metrics-placeholder">Waiting for the first scrape…</span>';
@@ -378,7 +379,7 @@
     $('#vector-rows').innerHTML = '<tr class="empty-row"><td colspan="6">Connecting to the selected instance…</td></tr>'; $('#select-page').checked = false; $('#select-page').indeterminate = false; $('#select-page').disabled = true; $('#table-summary').textContent = 'Connecting…'; $('#last-updated').textContent = 'Connecting to instance';
     $('#search-results').innerHTML = '<div class="results-placeholder"><strong>Ready when you are</strong><span>Search results will appear here.</span></div>';
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Batch search ready</strong><span>Enter a list of queries to see results.</span></div>';
-    $('#graph-results').innerHTML = '<div class="results-placeholder"><span class="placeholder-icon">⌘</span><strong>Graph analytics ready</strong><span>Choose a graph view and run the analysis.</span></div>';
+    $('#graph-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('graph')}</span><strong>Graph analytics ready</strong><span>Choose a graph view and run the analysis.</span></div>`;
     $('#api-response-status').textContent = 'No request yet'; setExplorerResponse('Choose an endpoint or enter a request to inspect its response.');
   }
   async function loadOverview() {
@@ -452,7 +453,7 @@
   function vectorRowHtml(row, { forceShow = false } = {}) {
     const showMetadata = forceShow || state.includeMetadata;
     const showText = forceShow || state.includeText;
-    return `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td>${showMetadata ? `<span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td>${showText ? `<span class="metadata-chip">${escapeHtml(row.text || '—')}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">⌕</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">×</button></div></td></tr>`;
+    return `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td>${showMetadata ? `<span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td>${showText ? `<span class="metadata-chip">${escapeHtml(row.text || '—')}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">${icon('search', 'icon icon-sm')}</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">${icon('trash', 'icon icon-sm')}</button></div></td></tr>`;
   }
   function metadataFilterInput() {
     const raw = $('#vector-filter').value.trim();
@@ -596,7 +597,7 @@
       if (state.searchMode === 'metadata') updateSearchPager(data, results.length);
       toast(`${results.length} ${state.searchMode === 'metadata' ? 'metadata match' : state.searchMode === 'text' ? 'text' : state.searchMode} result${results.length === 1 ? '' : 's'} found`);
     } catch (error) { if (request === null) toast(error.message); else if (request === state.searchRequest) $('#search-results').innerHTML = `<div class="results-placeholder"><strong>Search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
-    finally { if (request !== null && request === state.searchRequest) { button.disabled = false; button.innerHTML = `<span>⌕</span> ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`; state.searchController = null; } }
+    finally { if (request !== null && request === state.searchRequest) { button.disabled = false; button.innerHTML = `${icon('search', 'icon icon-sm')} ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`; state.searchController = null; } }
   }
   function setSearchMode(mode) {
     if (state.searchMode !== mode) {
@@ -626,7 +627,7 @@
     $('#skip-cache-field').hidden = mode === 'text' || mode === 'metadata';
     syncAdvancedVisibility();
     if (mode !== 'metadata') $('#search-pager').hidden = true;
-    $('#search-submit').innerHTML = `<span>⌕</span> ${searchButtonLabel(mode)} <kbd>↵</kbd>`;
+    $('#search-submit').innerHTML = `${icon('search', 'icon icon-sm')} ${searchButtonLabel(mode)} <kbd>↵</kbd>`;
   }
   function syncAdvancedVisibility() {
     const mode = state.searchMode;
@@ -670,7 +671,7 @@
     const start = state.communityPage * pageSize; const groups = state.communityGroups.slice(start, start + pageSize);
     const cards = groups.map(([label, ids], localIndex) => {
       const index = start + localIndex; const idPage = state.communityIdPages.get(index) || 0; const idStart = idPage * idPageSize; const shownIds = ids.slice(idStart, idStart + idPageSize);
-      const idControls = ids.length > idPageSize ? `<span class="community-page-label">${formatNumber(idStart + 1)}–${formatNumber(Math.min(idStart + idPageSize, ids.length))} of ${formatNumber(ids.length)}</span><button type="button" class="community-more" data-community-more="${index}" ${idStart + idPageSize >= ids.length ? 'disabled' : ''}>${idStart + idPageSize >= ids.length ? 'End' : 'Show next 12 →'}</button>` : '';
+      const idControls = ids.length > idPageSize ? `<span class="community-page-label">${formatNumber(idStart + 1)}–${formatNumber(Math.min(idStart + idPageSize, ids.length))} of ${formatNumber(ids.length)}</span><button type="button" class="community-more" data-community-more="${index}" ${idStart + idPageSize >= ids.length ? 'disabled' : ''}>${idStart + idPageSize >= ids.length ? 'End' : `Show next 12 ${icon('arrow-right', 'icon icon-xs')}`}</button>` : '';
       return `<article class="community-card"><div><span>COMMUNITY ${escapeHtml(label)}</span><strong>${formatNumber(ids.length)}</strong></div><p>${shownIds.map((id) => vectorLink(id)).join(' ')}</p><div class="community-card-pages">${idControls}</div></article>`;
     }).join('');
     const range = total ? `${formatNumber(start + 1)}–${formatNumber(Math.min(start + pageSize, total))} of ${formatNumber(total)} communities` : '0 communities';
@@ -701,12 +702,12 @@
         $('#graph-results').innerHTML = state.communityGroups.length ? renderCommunityResults() : '<div class="results-placeholder"><strong>No communities found</strong><span>Try different graph thresholds.</span></div>';
       }
     } catch (error) { if (request === state.graphRequest) $('#graph-results').innerHTML = `<div class="results-placeholder"><strong>Graph analysis failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
-    finally { if (request === state.graphRequest) { button.disabled = false; button.innerHTML = 'Analyze graph <span>→</span>'; state.graphController = null; } }
+    finally { if (request === state.graphRequest) { button.disabled = false; button.innerHTML = `Analyze graph ${icon('arrow-right', 'icon icon-xs')}`; state.graphController = null; } }
   }
   function updateBatchMode() {
     const mode = $('#batch-mode').value; const isText = mode === 'text'; const isHybrid = mode === 'hybrid'; const isRadius = mode === 'radius';
     state.batchRequest++; state.batchController?.abort(); state.batchController = null;
-    const button = $('#batch-run'); button.disabled = false; button.innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>';
+    const button = $('#batch-run'); button.disabled = false; button.innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`;
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Ready for batch search</strong><span>Choose a mode and enter queries.</span></div>';
     $('#batch-alpha-field').hidden = !isHybrid; $('#batch-distance-field').hidden = isText || isHybrid;
     $('#batch-advanced').hidden = isText; $('#batch-rrf-field').hidden = !isHybrid;
@@ -786,7 +787,7 @@
       $('#batch-results').innerHTML = batches.map((hits, index) => `<article class="batch-result"><div class="batch-result-heading"><strong>${String(index + 1).padStart(2, '0')} · ${escapeHtml(queryLabel(queries[index], index))}</strong><span>${formatNumber(hits.length)} matches</span></div>${hits.length ? hits.map((hit) => `<div class="result-row"><div><div class="result-id">${vectorLink(hit.id)}</div>${hit.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(hit.metadata))}</div>` : hit.text ? `<div class="result-meta">${escapeHtml(hit.text)}</div>` : ''}</div><span class="result-distance">${hit.distance == null ? Number(hit.score || 0).toFixed(5) : Number(hit.distance).toFixed(5)}</span></div>`).join('') : '<div class="batch-no-hits">No matches</div>'}</article>`).join('') || '<div class="results-placeholder"><strong>No results</strong></div>';
       toast(`Batch complete · ${queries.length} queries`);
     } catch (error) { if (request === state.batchRequest) $('#batch-results').innerHTML = `<div class="results-placeholder"><strong>Batch search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
-    finally { if (request === state.batchRequest) { button.disabled = false; button.innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>'; state.batchController = null; } }
+    finally { if (request === state.batchRequest) { button.disabled = false; button.innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`; state.batchController = null; } }
   }
   async function exportVectors() {
     const button = $('#export-button'); button.disabled = true;
@@ -1223,7 +1224,7 @@
   function openVectorModal(record = null) {
     state.editingRecord = record;
     state.editingMetadataRaw = record?.metadataRaw ?? (record?.metadata && Object.keys(record.metadata).length ? JSON.stringify(record.metadata, null, 2) : '');
-    $('#vector-form').reset(); $('#vector-modal-title').textContent = record ? `Edit vector ${record.id}` : 'Add a vector'; $('#save-vector').innerHTML = record ? 'Save changes <span>→</span>' : 'Save vector <span>→</span>';
+    $('#vector-form').reset(); $('#vector-modal-title').textContent = record ? `Edit vector ${record.id}` : 'Add a vector'; $('#save-vector').innerHTML = record ? `Save changes ${icon('arrow-right', 'icon icon-xs')}` : `Save vector ${icon('arrow-right', 'icon icon-xs')}`;
     $('#record-id').readOnly = Boolean(record); $('#record-id').value = record?.id ?? ''; $('#record-vector').value = record?.vector ? JSON.stringify(record.vector) : '';
     $('#record-metadata').value = state.editingMetadataRaw; $('#record-text').value = record?.text || '';
     $('#record-vector-hint').textContent = state.stats?.dim ? `${state.stats.dim} DIMENSIONS` : 'JSON ARRAY'; openModal('vector-modal');
@@ -1659,7 +1660,7 @@
     const mode = button.dataset.graphMode;
     if (state.graphMode !== mode) {
       state.graphRequest++; state.graphController?.abort(); state.graphController = null;
-      const runButton = $('#graph-run'); runButton.disabled = false; runButton.innerHTML = 'Analyze graph <span>→</span>';
+      const runButton = $('#graph-run'); runButton.disabled = false; runButton.innerHTML = `Analyze graph ${icon('arrow-right', 'icon icon-xs')}`;
       $('#graph-results').innerHTML = '<div class="results-placeholder"><strong>Ready to analyze</strong><span>Choose a graph view and run the analysis.</span></div>';
     }
     state.graphMode = mode;

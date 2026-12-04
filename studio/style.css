@@ -4,7 +4,7 @@
 @media(max-width:480px){.topbar{height:54px}.connection{font-size:0}.settings-button{font-size:0;width:31px;justify-content:center;padding:0}.settings-button span{font-size:13px}.page-wrap{padding:21px 12px}.page-heading{align-items:flex-start;gap:10px}.page-heading h1{font-size:21px}.page-subtitle{font-size:10px;max-width:210px}.page-heading .primary-button{font-size:0;width:34px;padding:0;justify-content:center;margin-top:19px}.page-heading .primary-button span{font-size:16px}.metric-grid{gap:8px}.metric-card{min-height:102px;padding:11px}.metric-value{font-size:20px}.metric-sub{font-size:8px}.vectors-panel{padding:14px 10px 0}.search-panel,.health-panel,.endpoint-panel{padding-left:13px;padding-right:13px}.toolbar-button{font-size:0}.toolbar-button span{display:none}.toolbar-button .toggle-switch{display:block}.endpoint-desc{display:none}.page-footer{font-size:8px}.page-footer span:last-child{max-width:95px;text-align:right}}
 .heading-actions{display:flex;align-items:center;gap:13px}.compact-button{height:29px;padding:0 9px;font-size:9px}.row-actions{display:flex;align-items:center;gap:2px}.row-action.danger:hover{color:#d45c5c}.id-link{border:0;cursor:pointer;font:500 10px 'DM Mono'}.id-link:hover{background:#eae5ff;color:#5138bd}.vector-modal{max-height:calc(100vh - 32px);overflow:auto}.vector-modal textarea{width:100%;height:76px;resize:vertical;border:1px solid #e8e8ed;border-radius:5px;padding:8px 9px;font:10px/1.5 'DM Mono';outline:none;color:#50515a;background:#fcfcfd;margin-bottom:13px}.vector-modal textarea:focus{border-color:#bdb1f0;box-shadow:0 0 0 3px #f3f0ff}.vector-modal textarea.short-json{height:52px}.vector-modal input{margin-bottom:13px}.vector-modal .field-label{margin:2px 0 6px}.vector-modal .field-label span{float:right}.vector-modal .modal-actions{position:sticky;bottom:-28px;background:#fff;padding:10px 0 0}
 .search-modes{display:flex;gap:3px;padding:3px;background:#f6f5f9;border-radius:6px;margin-top:14px}.search-mode{flex:1;height:25px;border:0;border-radius:4px;background:transparent;color:#888994;font:500 9px 'DM Sans';cursor:pointer}.search-mode.active{background:#fff;color:#654ed0;box-shadow:0 1px 3px #29233d12}.search-panel form{margin-top:13px}#text-query{height:86px;border:1px solid #ececf0;border-radius:6px;padding:10px;font:10px/1.6 'DM Mono',monospace;outline:none;background:#fcfcfd;color:#454650;width:100%;resize:vertical}#text-query:focus{border-color:#bdb1f0;box-shadow:0 0 0 3px #f3f0ff}.import-export{flex:none}.table-toolbar{flex-wrap:wrap}.import-upsert-opt{display:flex;align-items:center;gap:4px;color:#888994;font-size:8px;white-space:nowrap}.import-upsert-opt input{accent-color:#7157df;margin:0;width:11px;height:11px}
-.filter-details{margin:0 0 10px;border:1px solid #eeedf2;border-radius:5px;padding:7px 9px}.filter-details summary{cursor:pointer;list-style:none;color:#777984;font-size:9px}.filter-details summary::-webkit-details-marker{display:none}.filter-details summary:after{content:'＋';float:right;color:#8975dc}.filter-details[open] summary:after{content:'−'}.filter-details summary span{color:#b0b1b8;font-size:8px;margin-left:4px}.filter-details textarea{display:block;width:100%;height:54px;resize:vertical;margin-top:8px;border:1px solid #ececf0;border-radius:4px;padding:7px;font:9px/1.4 'DM Mono';outline:0}.filter-details small{display:block;color:#a0a1aa;font-size:8px;margin-top:5px}
+.filter-details{margin:0 0 10px;border:1px solid #eeedf2;border-radius:5px;padding:7px 9px}.filter-details summary{cursor:pointer;list-style:none;color:#777984;font-size:9px}.filter-details summary::-webkit-details-marker{display:none}.filter-details summary:after{content:'';float:right;width:11px;height:11px;margin:0 1px 0 0;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238975dc' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center/contain no-repeat;transition:transform .15s}.filter-details[open] summary:after{transform:rotate(180deg)}.filter-details summary span{color:#b0b1b8;font-size:8px;margin-left:4px}.filter-details textarea{display:block;width:100%;height:54px;resize:vertical;margin-top:8px;border:1px solid #ececf0;border-radius:4px;padding:7px;font:9px/1.4 'DM Mono';outline:0}.filter-details small{display:block;color:#a0a1aa;font-size:8px;margin-top:5px}
 .maintenance-panel{padding:17px;margin-top:15px}.maintenance-actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-top:15px}.maintenance-button{border:1px solid #ededf1;border-radius:6px;background:#fff;display:grid;grid-template-columns:25px 1fr;grid-template-rows:1fr 1fr;align-items:center;text-align:left;padding:9px;cursor:pointer}.maintenance-button:hover{border-color:#d7d0f3;background:#fcfbff}.maintenance-button>span{grid-row:1/3;color:#755ddd;font-size:15px}.maintenance-button strong{font-size:9px;color:#555761}.maintenance-button small{font-size:8px;color:#a0a1aa}.maintenance-button:disabled{opacity:.5;cursor:wait}.cache-controls{display:flex;align-items:center;gap:8px;padding-top:12px;margin-top:13px;border-top:1px solid #f0f0f3}.cache-controls label{font-size:9px;color:#858792}.cache-controls input{width:80px;height:27px;border:1px solid #ececf0;border-radius:4px;padding:0 7px;font:10px 'DM Mono'}.cache-controls .toolbar-button{height:27px}.cache-controls span{margin-left:auto;color:#a0a1aa;font-size:8px}
 .advanced-controls{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:9px}.advanced-controls label{font-size:8px;color:#91929c}.advanced-controls input,.advanced-controls select{display:block;width:100%;height:27px;margin-top:4px;border:1px solid #ececf0;border-radius:4px;padding:0 7px;background:#fff;color:#62646e;font:9px 'DM Sans'}.advanced-controls #rerank-lambda-field{grid-column:1/-1}
 .row-select{width:13px;height:13px;accent-color:#7157df;cursor:pointer}.bulk-delete-button{color:#b34e4e;border-color:#f0dddd}.bulk-delete-button:not(:disabled):hover{background:#fff5f5;border-color:#e8bcbc}.bulk-delete-button:disabled{opacity:.5}
@@ -49,3 +49,37 @@
 .table-footer-right{display:flex;align-items:center;gap:14px}
 .page-size-label{display:flex;align-items:center;gap:5px;font-size:8px;letter-spacing:.04em;color:#a0a1aa}
 .page-size-label select{height:22px;border:1px solid #ececf0;border-radius:4px;background:#fff;color:#777985;font:500 9px 'DM Sans';padding:0 4px;cursor:pointer}
+.icon-sprite{position:absolute;width:0;height:0;overflow:hidden}
+.icon{width:16px;height:16px;display:inline-block;vertical-align:-.18em;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-xs{width:11px;height:11px;stroke-width:2}
+.icon-sm{width:13px;height:13px;stroke-width:1.9}
+.icon-md{width:19px;height:19px;stroke-width:1.7}
+.nav-icon{display:grid;place-items:center}
+.nav-icon .icon{width:17px;height:17px}
+.metric-icon .icon{width:14px;height:14px}
+.toolbar-button .icon{width:13px;height:13px;stroke-width:1.9}
+.table-search .icon{width:13px;height:13px}
+.icon-button{display:inline-flex;align-items:center;justify-content:center;padding:0}
+.icon-button .icon{width:15px;height:15px}
+.settings-button .icon{width:13px;height:13px}
+.primary-button .icon,.search-submit .icon{width:13px;height:13px;stroke-width:2}
+.pagination button{display:inline-flex;align-items:center;justify-content:center;padding:0}
+.pagination .icon{width:12px;height:12px}
+.row-action{display:inline-flex;align-items:center;justify-content:center;padding:2px}
+.row-action .icon{width:13px;height:13px}
+.modal-close{display:grid;place-items:center;width:28px;height:28px;padding:0}
+.modal-close .icon{width:17px;height:17px}
+.chevron{display:inline-flex;align-items:center}
+.chevron .icon{width:14px;height:14px}
+.maintenance-button>span{display:grid;place-items:center}
+.maintenance-button>span .icon{width:16px;height:16px}
+.footer-mark{display:inline-flex;vertical-align:-2px}
+.copy-mark{display:inline-flex}
+.tip-orb .icon{width:13px;height:13px}
+.sparkle .icon{width:19px;height:19px}
+.placeholder-icon .icon{width:16px;height:16px}
+.modal-note>span:first-child{display:inline-flex}
+.modal-note>span:first-child .icon{width:13px;height:13px}
+.profile-menu{display:inline-flex;align-items:center;justify-content:center;padding:0}
+.text-button .icon{margin-left:4px}
+.sidebar-tip a .icon{margin-left:4px}

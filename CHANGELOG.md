@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Icon System (`studio/index.html`, `studio/app.js`, `studio/style.css`)**:
+  - Replaced the mixed Unicode glyphs with one inline SVG sprite (36 symbols, 24×24 viewBox, 1.8px `currentColor` strokes, round caps/joins) rendered through a shared `icon()` helper.
+  - Added size tokens (`icon-xs` 11px, `icon-sm` 13px, `icon-md` 19px, plus per-context sizes for nav, metrics, toolbar, row actions, pagination, and modals) so every icon is optically aligned instead of inheriting mismatched font metrics.
+  - The metadata filter accordions now use the same chevron as the icon set instead of text `＋`/`−` glyphs.
 - **Studio Search, Delete & Metrics Feature Parity (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`)**:
   - Added a **Radius** search mode (`POST /api/search/radius`) with required radius and max-results fields alongside vector, text, hybrid, and metadata search.
   - Added advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, and reranking with `weighted` + `rerankWeights` (plus the existing `standard` and `diversity` methods), with controls shown only for the modes that accept them.
