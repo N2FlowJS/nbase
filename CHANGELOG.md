@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added a live Prometheus panel scraping `GET /metrics` on every overview refresh (requests, errors, searches, keep-alive, vectors, tombstones, HNSW nodes, text docs, memory, cache, and latency percentiles).
   - Completed the API explorer presets with import, radius search, `/metrics`, delete-by-filter, and per-ID `PUT`/`PATCH`/`DELETE`.
   - Fixed `[hidden]` elements remaining visible when a class set `display: grid/flex` (`[hidden]{display:none!important}`).
+- **Studio REST API Parity, Round 2 (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:
+  - Completed the API explorer preset list (62 presets grouped by server, vector, metadata/text, search, graph, and admin) with per-ID `GET`/`PUT`/`PATCH`/`DELETE` metadata and text, `GET /api/vectors/:id/exists`, `GET`/`POST /api/vectors/:id/similar`, bulk `POST`/`PATCH /api/vectors/metadata`, `POST /api/vectors/text`, `DELETE /api/vectors`, batch search, `GET /api/vectors/export`, and `POST /api/admin/cache`, plus a `HEAD` method option.
+  - The row **Find similar** action now calls `GET /api/vectors/:id/similar` directly and renders the neighbours, instead of copying the vector into the query box.
+  - Multi-ID **Find similar** now forwards `filters`, `metric`, `mode`, `efSearch`, and `skipCache` from the search panel to `POST /api/search/similar`.
+  - Batch search now forwards `mode`, `efSearch`, `skipCache`, `metric`, and hybrid `rrfK` through a new Advanced search options group on `POST /api/search/{,radius/,text/,hybrid/}batch`.
+  - Added a **Filter only** export that counts matching vectors with `POST /api/vectors/count`, pages their IDs through `POST /api/search/metadata`, and streams them as NDJSON with `POST /api/vectors/export`.
 - **IVF-PQ Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
   - Added single-lock `nbase_ivfpq_contains_batch`, `nbase_ivfpq_find_similar_radius`, and parallel work-stealing `nbase_ivfpq_find_similar_radius_batch` (sharing `ivfpq_find_similar_internal` / `ivfpq_find_similar_batch_internal`), plus C++17 RAII `IvfPq::contains_batch`, `IvfPq::find_similar_radius`, and `IvfPq::find_similar_radius_batch`.
   - Added `test_ivfpq_contains_batch_and_find_similar_radius_tsan`.

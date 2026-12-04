@@ -192,6 +192,7 @@
   }
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const vectorLink = (id) => `<button class="id-chip id-link" data-edit="${escapeHtml(id)}" title="Open vector ${escapeHtml(id)}">${escapeHtml(id)}</button>`;
+  const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
   const validId = (value) => /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
   const rawIdBody = (id, fields = {}) => JSON.stringify({ id: String(id), ...fields });
   function preserveIdPrecision(json, { preserveMetadata = true } = {}) {
@@ -549,7 +550,7 @@
       $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding nearest neighbors</strong></div>';
       $('#search-pager').hidden = true;
       const data = await api(path, { method: 'POST', body: requestBody, signal: controller.signal }); if (request !== state.searchRequest) return; const results = data.results || data.matches || [];
-      $('#search-results').innerHTML = results.length ? results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('') : '<div class="results-placeholder"><strong>No matches found</strong><span>Try a different query.</span></div>';
+      $('#search-results').innerHTML = results.length ? renderResultRows(results) : '<div class="results-placeholder"><strong>No matches found</strong><span>Try a different query.</span></div>';
       if (state.searchMode === 'metadata') updateSearchPager(data, results.length);
       toast(`${results.length} ${state.searchMode === 'metadata' ? 'metadata match' : state.searchMode === 'text' ? 'text' : state.searchMode} result${results.length === 1 ? '' : 's'} found`);
     } catch (error) { if (request === null) toast(error.message); else if (request === state.searchRequest) $('#search-results').innerHTML = `<div class="results-placeholder"><strong>Search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
@@ -666,6 +667,7 @@
     const button = $('#batch-run'); button.disabled = false; button.innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>';
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Ready for batch search</strong><span>Choose a mode and enter queries.</span></div>';
     $('#batch-alpha-field').hidden = !isHybrid; $('#batch-distance-field').hidden = !isRadius;
+    $('#batch-advanced').hidden = isText; $('#batch-rrf-field').hidden = !isHybrid;
     $('#batch-k-label').innerHTML = isRadius ? 'MAX RESULTS' : 'RESULTS <small>k</small>';
     $('#batch-k').max = '10000';
     $('#batch-query-hint').textContent = isText ? 'JSON array of strings' : isHybrid ? 'JSON array of {query?, text?} objects' : 'JSON array of vectors';
@@ -694,6 +696,14 @@
     const path = mode === 'text' ? '/api/search/text/batch' : mode === 'hybrid' ? '/api/search/hybrid/batch' : mode === 'radius' ? '/api/search/radius/batch' : '/api/search/batch';
     const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: true, includeText: mode === 'text' || mode === 'hybrid', threads };
     if (mode === 'hybrid') payload.alpha = Number($('#batch-alpha').value);
+    if (mode !== 'text') {
+      const engineMode = $('#batch-engine-mode').value; if (engineMode) payload.mode = engineMode;
+      const efSearch = $('#batch-ef-search').value.trim();
+      if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) { toast('efSearch must be an integer between 1 and 100,000.'); return; } payload.efSearch = ef; }
+      if ($('#batch-skip-cache').checked) payload.skipCache = true;
+      const metric = $('#batch-metric').value; if (metric) payload.metric = metric;
+    }
+    if (mode === 'hybrid') { const rrfK = Number($('#batch-rrf-k').value); if (!Number.isInteger(rrfK) || rrfK < 1 || rrfK > 10000) { toast('RRF k must be between 1 and 10,000.'); return; } payload.rrfK = rrfK; }
     if (filters) payload.filters = '__NBASE_RAW_FILTERS__';
     if (mode === 'radius' && (!Number.isFinite(payload.maxDistance) || payload.maxDistance < 0)) { toast('Maximum distance must be a non-negative number.'); return; }
     if (mode === 'hybrid' && (!Number.isFinite(payload.alpha) || payload.alpha < 0 || payload.alpha > 1)) { toast('Vector weight must be between 0 and 1.'); return; }
@@ -737,7 +747,17 @@
   async function exportVectors() {
     const button = $('#export-button'); button.disabled = true;
     let task; let writable = null; let exportDb = null; let exportDbName = ''; let exportedRecords = 0; let exportBytes = 0; const selectedIds = [...state.selectedIds]; const selectedOnly = selectedIds.length > 0;
-    const filename = `nbase-${selectedOnly ? 'selected-' : ''}vectors-${new Date().toISOString().slice(0, 10)}.ndjson`;
+    const filterRaw = selectedOnly ? '' : ($('#vector-filter').value || '').trim();
+    const exportFiltered = !selectedOnly && Boolean($('#export-filter-scope')?.checked);
+    let exportFilterText = '';
+    if (exportFiltered) {
+      if (!filterRaw) { toast('Enter a metadata filter in the table filter box, then enable “Filter only”.'); return; }
+      let parsedFilter;
+      try { parsedFilter = parseUserJson(filterRaw); } catch { toast('The filter must be valid JSON without duplicate object keys.'); return; }
+      if (!parsedFilter || typeof parsedFilter !== 'object' || (Array.isArray(parsedFilter) ? !parsedFilter.length : !Object.keys(parsedFilter).length)) { toast('Metadata filters must be a non-empty JSON object or condition array.'); return; }
+      exportFilterText = filterRaw;
+    }
+    const filename = `nbase-${selectedOnly ? 'selected-' : exportFiltered ? 'filtered-' : ''}vectors-${new Date().toISOString().slice(0, 10)}.ndjson`;
     try {
       if ('showSaveFilePicker' in window) {
         const handle = await window.showSaveFilePicker({
@@ -746,10 +766,21 @@
         });
         writable = await handle.createWritable();
       } else { exportDb = await openExportStore(); exportDbName = exportDb.name; }
-      const stats = selectedOnly ? null : await api('/stats'); const total = selectedOnly ? selectedIds.length : Number(stats.active_vectors || 0);
-      if (!total) { if (writable) { await writable.abort(); writable = null; } toast('There are no vectors to export.'); return; }
-      task = beginTask(selectedOnly ? 'Exporting selected vectors' : 'Exporting vectors', total);
-      const pageSize = 512;
+      const stats = selectedOnly || exportFiltered ? null : await api('/stats');
+      let total;
+      if (exportFiltered) { const countData = await api('/api/vectors/count', { method: 'POST', body: `{"filters":${exportFilterText}}` }); total = Number(countData.count || 0); }
+      else total = selectedOnly ? selectedIds.length : Number(stats.active_vectors || 0);
+      if (!total) { if (writable) { await writable.abort(); writable = null; } toast(exportFiltered ? 'No vectors match this filter.' : 'There are no vectors to export.'); return; }
+      task = beginTask(selectedOnly ? 'Exporting selected vectors' : exportFiltered ? 'Exporting vectors matching the filter' : 'Exporting vectors', total);
+      const pageSize = exportFiltered ? 1024 : 512;
+      const collectFilteredIds = async (offset, limit) => {
+        ensureTaskActive(task);
+        const body = `{"filters":${exportFilterText},"offset":${offset},"limit":${limit},"includeMetadata":false,"includeVectors":false,"includeText":false}`;
+        const data = await apiWithTaskRetry(task, '/api/search/metadata', { method: 'POST', body });
+        const rows = Array.isArray(data.results) ? data.results : [];
+        updateTask(task, `Matched ${formatNumber(Math.min(offset + rows.length, total))} of ${formatNumber(total)} vectors`);
+        return rows.map((row) => String(row.id));
+      };
       const writeExportBatch = async (ids, offset) => {
         ensureTaskActive(task);
         const body = JSON.stringify({ ids: ids.map(String), includeVectors: true, includeMetadata: true, includeText: true });
@@ -787,12 +818,17 @@
         ensureTaskActive(task);
         const ids = selectedOnly
           ? selectedIds.slice(offset, offset + pageSize)
-          : (await apiWithTaskRetry(task, `/api/vectors?offset=${offset}&limit=${Math.min(pageSize, total - offset)}`, {})).ids?.map(String) || [];
+          : exportFiltered
+            ? await collectFilteredIds(offset, pageSize)
+            : (await apiWithTaskRetry(task, `/api/vectors?offset=${offset}&limit=${Math.min(pageSize, total - offset)}`, {})).ids?.map(String) || [];
         if (!ids.length) break;
         await writeExportBatch(ids, offset);
       }
       if (task.cancelled) throw new Error(`Cancelled after ${formatNumber(task.completed)} records.`);
-      if (exportedRecords !== total) throw new Error(`Server exported ${formatNumber(exportedRecords)} of ${formatNumber(total)} requested vectors.`);
+      if (exportedRecords !== total) {
+        if (exportFiltered && exportedRecords > 0) toast(`Exported ${formatNumber(exportedRecords)} of ${formatNumber(total)} matching vectors`);
+        else throw new Error(`Server exported ${formatNumber(exportedRecords)} of ${formatNumber(total)} requested vectors.`);
+      }
       if (!exportedRecords) { if (writable) { await writable.abort(); writable = null; } toast('No vectors were available to export.'); finishTask(task, 'Export complete'); return; }
       if (writable) { await writable.close(); writable = null; }
       else {
@@ -800,7 +836,7 @@
         const blob = new Blob(chunks, { type: 'application/x-ndjson' });
         const url = URL.createObjectURL(blob); const anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
       }
-      toast(`Exported ${formatNumber(exportedRecords)} ${selectedOnly ? 'selected ' : ''}vectors as NDJSON`); finishTask(task, 'Export complete');
+      toast(`Exported ${formatNumber(exportedRecords)} ${selectedOnly ? 'selected ' : exportFiltered ? 'filter-matching ' : ''}vectors as NDJSON`); finishTask(task, 'Export complete');
     } catch (error) {
       if (writable) { try { await writable.abort(); } catch {} writable = null; }
       if (error.name !== 'AbortError') toast(`Export ${task?.cancelled ? 'cancelled' : 'failed'}: ${error.message}`);
@@ -1150,39 +1186,68 @@
   }
   function closeVectorModal() { closeModal('vector-modal'); }
   const apiPresets = {
-    health: ['GET', '/health', ''], stats: ['GET', '/stats', ''], list: ['GET', '/api/vectors?limit=20&includeVectors=true&includeMetadata=true&includeText=true', ''],
-    get: ['GET', '/api/vectors/1?includeVector=true&includeMetadata=true&includeText=true', ''],
+    'health': ['GET', '/health', ''],
+    'head-health': ['HEAD', '/health', ''],
+    'stats': ['GET', '/stats', ''],
+    'metrics': ['GET', '/metrics', ''],
+    'list': ['GET', '/api/vectors?limit=20&includeVectors=true&includeMetadata=true&includeText=true', ''],
+    'get': ['GET', '/api/vectors/1?includeVector=true&includeMetadata=true&includeText=true', ''],
     'get-batch': ['POST', '/api/vectors/get', '{\n  "ids": ["1", "2"],\n  "includeVectors": true,\n  "includeMetadata": true,\n  "includeText": true\n}'],
-    exists: ['POST', '/api/vectors/exists', '{\n  "ids": ["1", "2"]\n}'],
-    count: ['GET', '/api/vectors/count', ''],
+    'exists': ['POST', '/api/vectors/exists', '{\n  "ids": ["1", "2"]\n}'],
+    'id-exists': ['GET', '/api/vectors/1/exists', ''],
+    'count': ['GET', '/api/vectors/count', ''],
     'count-filtered': ['POST', '/api/vectors/count', '{\n  "filters": {"category": "example"}\n}'],
     'metadata-get': ['POST', '/api/vectors/metadata/get', '{\n  "ids": ["1", "2"]\n}'],
     'text-get': ['POST', '/api/vectors/text/get', '{\n  "ids": ["1", "2"]\n}'],
     'metadata-delete': ['POST', '/api/vectors/metadata/delete', '{\n  "ids": ["1", "2"]\n}'],
     'text-delete': ['POST', '/api/vectors/text/delete', '{\n  "ids": ["1", "2"]\n}'],
-    similar: ['POST', '/api/search/similar', '{\n  "ids": ["1", "2"],\n  "k": 5\n}'],
-    distance: ['POST', '/api/distance', '{\n  "query": [],\n  "vectors": [[], []]\n}'],
-    rerank: ['POST', '/api/rerank', '{\n  "candidates": [{"id": "1", "distance": 0.25}, {"id": "2", "distance": 0.4}],\n  "method": "diversity",\n  "lambda": 0.5,\n  "k": 2\n}'],
-    create: ['POST', '/api/vectors', '{\n  "id": "1",\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
-    upsert: ['POST', '/api/vectors/upsert', '{\n  "id": "1",\n  "vector": []\n}'],
-    patch: ['PATCH', '/api/vectors/patch', '{\n  "items": [{"id": "1", "metadata": {"category": "example"}}]\n}'],
-    delete: ['POST', '/api/vectors/delete', '{\n  "ids": ["1"]\n}'],
+    'metadata-id-get': ['GET', '/api/vectors/1/metadata', ''],
+    'metadata-id-put': ['PUT', '/api/vectors/1/metadata', '{\n  "metadata": {"category": "example"}\n}'],
+    'metadata-id-patch': ['PATCH', '/api/vectors/1/metadata', '{\n  "metadata": {"category": "example"}\n}'],
+    'metadata-id-delete': ['DELETE', '/api/vectors/1/metadata', ''],
+    'metadata-set': ['POST', '/api/vectors/metadata', '{\n  "mode": "set",\n  "items": [{"id": "1", "metadata": {"category": "example"}}]\n}'],
+    'metadata-update': ['PATCH', '/api/vectors/metadata', '{\n  "mode": "update",\n  "items": [{"id": "1", "metadata": {"category": "example"}}]\n}'],
+    'metadata-delete-direct': ['DELETE', '/api/vectors/metadata', '{\n  "ids": ["1", "2"]\n}'],
+    'text-set': ['POST', '/api/vectors/text', '{\n  "items": [{"id": "1", "text": "example"}]\n}'],
+    'text-id-get': ['GET', '/api/vectors/1/text', ''],
+    'text-id-put': ['PUT', '/api/vectors/1/text', '{\n  "text": "example"\n}'],
+    'text-id-delete': ['DELETE', '/api/vectors/1/text', ''],
+    'text-delete-direct': ['DELETE', '/api/vectors/text', '{\n  "ids": ["1", "2"]\n}'],
+    'create': ['POST', '/api/vectors', '{\n  "id": "1",\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
+    'create-bulk': ['POST', '/api/vectors', '{\n  "vectors": [{"id": "1", "vector": [], "metadata": {}, "text": ""}],\n  "threads": 4\n}'],
+    'upsert': ['POST', '/api/vectors/upsert', '{\n  "id": "1",\n  "vector": []\n}'],
+    'upsert-bulk': ['POST', '/api/vectors/upsert', '{\n  "vectors": [{"id": "1", "vector": []}],\n  "threads": 4\n}'],
+    'patch': ['PATCH', '/api/vectors/patch', '{\n  "items": [{"id": "1", "metadata": {"category": "example"}}]\n}'],
+    'delete': ['POST', '/api/vectors/delete', '{\n  "ids": ["1"]\n}'],
     'delete-filter': ['POST', '/api/vectors/delete', '{\n  "filters": [{"key": "category", "op": "eq", "value": "example"}]\n}'],
+    'delete-direct': ['DELETE', '/api/vectors', '{\n  "ids": ["1"]\n}'],
     'put-vector': ['PUT', '/api/vectors/1', '{\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
     'patch-vector': ['PATCH', '/api/vectors/1', '{\n  "metadata": {"category": "example"},\n  "text": "updated text"\n}'],
     'delete-vector': ['DELETE', '/api/vectors/1', ''],
-    metrics: ['GET', '/metrics', ''],
-    import: ['POST', '/api/vectors/import', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
+    'import': ['POST', '/api/vectors/import', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
+    'export': ['POST', '/api/vectors/export', '{\n  "includeVectors": true,\n  "includeMetadata": true,\n  "includeText": true\n}'],
+    'export-get': ['GET', '/api/vectors/export', ''],
     'vector-search': ['POST', '/api/search', '{\n  "query": [],\n  "k": 5,\n  "includeMetadata": true\n}'],
     'radius-search': ['POST', '/api/search/radius', '{\n  "query": [],\n  "maxDistance": 0.35,\n  "maxResults": 100,\n  "includeMetadata": true\n}'],
+    'radius-batch-search': ['POST', '/api/search/radius/batch', '{\n  "queries": [[]],\n  "maxDistance": 0.35,\n  "maxResults": 100,\n  "threads": 0\n}'],
     'metadata-search': ['POST', '/api/search/metadata', '{\n  "filters": {"category": "example"},\n  "offset": 0,\n  "limit": 100,\n  "includeMetadata": true\n}'],
     'text-search': ['POST', '/api/search/text', '{\n  "query": "example search",\n  "k": 5\n}'],
+    'text-batch-search': ['POST', '/api/search/text/batch', '{\n  "queries": ["example search"],\n  "k": 5,\n  "threads": 0\n}'],
     'hybrid-search': ['POST', '/api/search/hybrid', '{\n  "query": null,\n  "text": "example search",\n  "k": 5,\n  "alpha": 0.5\n}'],
+    'hybrid-batch-search': ['POST', '/api/search/hybrid/batch', '{\n  "queries": [{"text": "example search"}],\n  "k": 5,\n  "alpha": 0.5,\n  "threads": 0\n}'],
     'batch-search': ['POST', '/api/search/batch', '{\n  "queries": [[], []],\n  "k": 5,\n  "threads": 0\n}'],
-    relationships: ['POST', '/api/search/relationships', '{\n  "kNeighbors": 5,\n  "maxDistance": 1\n}'],
-    communities: ['POST', '/api/search/communities', '{\n  "kNeighbors": 5,\n  "maxDistance": 1\n}'],
-    export: ['POST', '/api/vectors/export', '{\n  "includeVectors": true,\n  "includeMetadata": true,\n  "includeText": true\n}'],
-    save: ['POST', '/api/admin/save', '{}'], checkpoint: ['POST', '/api/admin/checkpoint', '{}'], compact: ['POST', '/api/admin/compact', '{}'], rebuild: ['POST', '/api/admin/rebuild', '{}']
+    'similar': ['POST', '/api/search/similar', '{\n  "ids": ["1", "2"],\n  "k": 5\n}'],
+    'id-similar': ['GET', '/api/vectors/1/similar?k=5&includeMetadata=true&includeText=true', ''],
+    'id-similar-post': ['POST', '/api/vectors/1/similar', '{\n  "k": 5,\n  "includeMetadata": true\n}'],
+    'distance': ['POST', '/api/distance', '{\n  "query": [],\n  "vectors": [[], []]\n}'],
+    'rerank': ['POST', '/api/rerank', '{\n  "candidates": [{"id": "1", "distance": 0.25}, {"id": "2", "distance": 0.4}],\n  "method": "diversity",\n  "lambda": 0.5,\n  "k": 2\n}'],
+    'relationships': ['POST', '/api/search/relationships', '{\n  "kNeighbors": 5,\n  "maxDistance": 1\n}'],
+    'communities': ['POST', '/api/search/communities', '{\n  "kNeighbors": 5,\n  "maxDistance": 1\n}'],
+    'save': ['POST', '/api/admin/save', '{}'],
+    'checkpoint': ['POST', '/api/admin/checkpoint', '{}'],
+    'compact': ['POST', '/api/admin/compact', '{}'],
+    'rebuild': ['POST', '/api/admin/rebuild', '{}'],
+    'admin-cache': ['POST', '/api/admin/cache', '{\n  "max_entries": 256,\n  "clear": false\n}']
   };
   function applyApiPreset() { const preset = apiPresets[$('#api-preset').value]; if (!preset) return; $('#api-method').value = preset[0]; $('#api-path').value = preset[1]; $('#api-body').value = preset[2]; syncApiBodyVisibility(); }
   function openApiExplorer(method = 'GET', path = '/health', body = '') {
@@ -1248,6 +1313,8 @@
     const similarButton = $('#similar-selected'); similarButton.disabled = count === 0; similarButton.querySelector('span').textContent = count ? `Find similar (${formatNumber(count)})` : 'Find similar'; similarButton.title = count ? `Run /api/search/similar for the ${formatNumber(count)} selected ID${count === 1 ? '' : 's'}` : 'Select vectors to find their neighbors';
     $('#export-button').querySelector('span').textContent = count ? `Export selected (${formatNumber(count)})` : 'Export';
     $('#export-button').title = count ? `Download ${formatNumber(count)} selected vectors as NDJSON` : 'Download all vectors as NDJSON';
+    const filterScope = $('#export-filter-scope');
+    if (filterScope) { filterScope.disabled = count > 0; filterScope.closest('label').title = count > 0 ? 'Clear the selection to export by metadata filter.' : 'Export only the vectors matching the metadata filter in the filter box.'; }
     const selectAll = $('#select-all-vectors'); const clearing = count > 0 && (state.total > 100000 || count >= state.total); selectAll.disabled = !state.total || (!clearing && (state.total > 100000 || count >= state.total)); selectAll.querySelector('span').textContent = clearing ? `Clear selection (${formatNumber(count)})` : state.total > 100000 ? 'Select all (limit 100k)' : `Select all (${formatNumber(state.total)})`; selectAll.style.display = $('#vector-filter').value.trim() && !clearing ? 'none' : '';
     const boxes = [...document.querySelectorAll('[data-select-id]')]; const selected = boxes.filter((box) => state.selectedIds.has(box.dataset.selectId));
     $('#select-page').disabled = boxes.length === 0; $('#select-page').checked = boxes.length > 0 && selected.length === boxes.length; $('#select-page').indeterminate = selected.length > 0 && selected.length < boxes.length;
@@ -1322,6 +1389,29 @@
       if (task) finishTask(task, task.cancelled ? 'Bulk delete cancelled' : 'Bulk delete stopped');
     } finally { if (!task || task.connectionGeneration === state.connectionGeneration) { syncSelectionUi(); button.disabled = state.selectedIds.size === 0; } }
   }
+  async function findSimilarById(id) {
+    const k = Number($('#search-k').value);
+    if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
+    const request = ++state.searchRequest; state.searchController?.abort(); const controller = new AbortController(); state.searchController = controller;
+    $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding similar vectors</strong></div>';
+    $('#search-pager').hidden = true;
+    document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
+    try {
+      const params = new URLSearchParams({ k: String(k), includeMetadata: 'true', includeText: 'true' });
+      const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar?${params}`, { signal: controller.signal });
+      if (request !== state.searchRequest) return;
+      const results = Array.isArray(data.results) ? data.results : [];
+      $('#search-results').innerHTML = results.length
+        ? `<div class="similar-group-heading">Neighbors of ${vectorLink(id)}</div>${renderResultRows(results)}`
+        : '<div class="results-placeholder"><strong>No similar vectors found</strong><span>Try a larger k or open the vector first.</span></div>';
+      toast(`${formatNumber(results.length)} similar vector${results.length === 1 ? '' : 's'} for ${id}`);
+    } catch (error) {
+      if (request === state.searchRequest && error.name !== 'AbortError') $('#search-results').innerHTML = `<div class="results-placeholder"><strong>Similar search failed</strong><span>${escapeHtml(error.message)}</span></div>`;
+      if (error.name !== 'AbortError') toast(error.message);
+    } finally {
+      if (request === state.searchRequest) { state.searchController = null; }
+    }
+  }
   async function findSimilarSelected() {
     const ids = [...state.selectedIds].slice(0, 1000);
     if (!ids.length) { toast('Select at least one vector first.'); return; }
@@ -1335,13 +1425,27 @@
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
       const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: true };
-      const data = await api('/api/search/similar', { method: 'POST', body: JSON.stringify(payload), signal: controller.signal });
+      const engineMode = $('#search-engine-mode').value; if (engineMode) payload.mode = engineMode;
+      const efSearch = $('#ef-search').value.trim();
+      if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
+      if ($('#skip-cache').checked) payload.skipCache = true;
+      const metric = $('#search-metric').value; if (metric) payload.metric = metric;
+      const similarFilterText = $('#search-filters').value.trim();
+      let similarRawFilters = '';
+      if (similarFilterText) {
+        let parsedFilters = null;
+        try { parsedFilters = parseUserJson(similarFilterText); } catch { throw new Error('Metadata filters must be valid JSON without duplicate object keys.'); }
+        if (parsedFilters && typeof parsedFilters === 'object' && (Array.isArray(parsedFilters) ? parsedFilters.length : Object.keys(parsedFilters).length)) { similarRawFilters = similarFilterText; payload.filters = '__NBASE_RAW_FILTERS__'; }
+      }
+      let similarBody = JSON.stringify(payload);
+      if (similarRawFilters) similarBody = similarBody.replace('"filters":"__NBASE_RAW_FILTERS__"', `"filters":${similarRawFilters}`);
+      const data = await api('/api/search/similar', { method: 'POST', body: similarBody, signal: controller.signal });
       if (request !== state.searchRequest) return;
       const groups = Array.isArray(data.results) ? data.results : [];
       const flat = groups.flat ? groups.flat() : [];
       $('#search-results').innerHTML = flat.length ? groups.map((hits, groupIndex) => {
         const heading = groups.length > 1 ? `<div class="similar-group-heading">Neighbors of ${vectorLink(ids[groupIndex])}</div>` : '';
-        return heading + hits.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
+        return heading + renderResultRows(hits);
       }).join('') : '<div class="results-placeholder"><strong>No similar vectors found</strong><span>Try a larger k or a different selection.</span></div>';
       toast(`${formatNumber(flat.length)} similar result${flat.length === 1 ? '' : 's'} for ${formatNumber(ids.length)} ID${ids.length === 1 ? '' : 's'}`);
     } catch (error) {
@@ -1552,7 +1656,7 @@
     if (event.target.closest('[data-open-settings]')) openSettings();
     const edit = event.target.closest('[data-edit]'); if (edit) editVector(edit.dataset.edit);
     const remove = event.target.closest('[data-delete]'); if (remove) deleteVector(remove.dataset.delete);
-    const similar = event.target.closest('[data-similar]'); if (similar) { api(`/api/vectors/${encodeURIComponent(similar.dataset.similar)}`).then((data) => { const vector = data.vector || data.result?.vector; if (!Array.isArray(vector)) throw new Error('Vector data was not returned.'); setSearchMode('vector'); $('#query-input').value = JSON.stringify(vector); runSearch(); document.getElementById('search').scrollIntoView({ behavior: 'smooth' }); }).catch((error) => toast(error.message)); }
+    const similar = event.target.closest('[data-similar]'); if (similar) findSimilarById(similar.dataset.similar);
   });
   document.addEventListener('keydown', (event) => {
     const graphNode = event.target.closest?.('.graph-node[data-edit]'); if (graphNode && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); editVector(graphNode.dataset.edit); return; }

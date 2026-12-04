@@ -60,20 +60,20 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Multiple saved connection profiles per browser.
 - Vector create, edit, delete, lookup, and bulk deletion.
 - Bulk metadata and searchable-text updates.
-- NDJSON export of selected vectors or the full database, with streamed downloads where the browser supports the File System Access API.
+- NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks and add/upsert modes.
 - Vector, BM25 text, hybrid, metadata, and radius search with filters.
 - Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, and reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`).
 - Paginated metadata search with offset/page-size controls and a result pager.
-- Find-similar for up to 1,000 selected IDs through `POST /api/search/similar`.
+- Find-similar for a single row through `GET /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, search mode, `efSearch`, and `skipCache`.
 - Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion.
-- Vector, radius, text, and hybrid batch search.
+- Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, hybrid `rrfK`).
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
-- Interactive API playground covering the full endpoint surface, including import, radius search, `/metrics`, and per-ID `PUT`/`PATCH`/`DELETE`.
+- Interactive API playground covering the endpoint surface, including `HEAD`, per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
 - Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
 
-Studio splits export and batch-search requests when the server response limit requires it. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
+Studio splits export and batch-search requests when the server response limit requires it. Exports scoped to a metadata filter collect matching IDs page by page through `POST /api/search/metadata` and then request those IDs as NDJSON chunks, so the filter is applied by the server rather than the browser. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
 
 ## Backup, Verify & Restore
 
