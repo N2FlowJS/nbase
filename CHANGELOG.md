@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Multi-ID **Find similar** now forwards `filters`, `metric`, `maxDistance`, `mode`, `efSearch`, and `skipCache` from the search panel to `POST /api/search/similar`, and the row action forwards `maxDistance` to `GET /api/vectors/:id/similar`.
   - Batch search now forwards `mode`, `efSearch`, `skipCache`, `metric`, and hybrid `rrfK` through a new Advanced search options group on `POST /api/search/{,radius/,text/,hybrid/}batch`.
   - Added a **Filter only** export that counts matching vectors with `POST /api/vectors/count`, pages their IDs through `POST /api/search/metadata`, and streams them as NDJSON with `POST /api/vectors/export`.
+- **Studio Vectors Table Filtering & Paging (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`)**:
+  - The Vectors table filter now accepts metadata JSON (an object or a condition array) and runs it server-side through `POST /api/search/metadata`, with paging and match counts instead of only matching IDs on the current page.
+  - Added a page-size selector (6/20/50/100 rows) next to the table pager, kept in sync with **Show 20**.
+  - **Select all** now works on a metadata-filtered result set by paging matching IDs through `POST /api/search/metadata`, and the **Delete by filter** modal prefills the table filter when it is valid metadata JSON.
+  - Batch vector search now forwards an optional `maxDistance`, matching the single vector search panel.
 - **IVF-PQ Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/ivfpq.c`, `tests/test_ivfpq.c`, `docs/api-reference.md`)**:
   - Added single-lock `nbase_ivfpq_contains_batch`, `nbase_ivfpq_find_similar_radius`, and parallel work-stealing `nbase_ivfpq_find_similar_radius_batch` (sharing `ivfpq_find_similar_internal` / `ivfpq_find_similar_batch_internal`), plus C++17 RAII `IvfPq::contains_batch`, `IvfPq::find_similar_radius`, and `IvfPq::find_similar_radius_batch`.
   - Added `test_ivfpq_contains_batch_and_find_similar_radius_tsan`.

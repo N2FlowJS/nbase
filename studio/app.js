@@ -449,20 +449,62 @@
   }
   function metadataLabel(meta) { if (!meta || typeof meta !== 'object') return '—'; if (containsUnsafeInteger(meta)) return 'Large integer — inspect raw JSON'; const entries = Object.entries(meta); if (!entries.length) return '—'; const [key, value] = entries[0]; return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}${entries.length > 1 ? ` +${entries.length - 1}` : ''}`; }
   function vectorPreview(vector) { if (!Array.isArray(vector)) return '<span class="preview-more">—</span>'; const vals = vector.slice(0, 4); return `<span class="vector-preview">${vals.map((v, i) => `<i style="--h:${Math.max(2, Math.min(12, Math.abs(Number(v) || 0) * 10))}px" title="${escapeHtml(v)}"></i>`).join('')}<span class="preview-more">${vector.length}d</span></span>`; }
+  function vectorRowHtml(row, { forceShow = false } = {}) {
+    const showMetadata = forceShow || state.includeMetadata;
+    const showText = forceShow || state.includeText;
+    return `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td>${showMetadata ? `<span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td>${showText ? `<span class="metadata-chip">${escapeHtml(row.text || '—')}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">⌕</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">×</button></div></td></tr>`;
+  }
+  function metadataFilterInput() {
+    const raw = $('#vector-filter').value.trim();
+    if (!raw || validId(raw)) return null;
+    let parsed;
+    try { parsed = parseUserJson(raw); } catch { return null; }
+    if (!parsed || typeof parsed !== 'object' || (Array.isArray(parsed) ? !parsed.length : !Object.keys(parsed).length)) return null;
+    return { raw, parsed };
+  }
+  function updateTablePager(total) {
+    $('#page-indicator').textContent = String(Math.floor(state.offset / Math.max(1, state.limit)) + 1);
+    $('#prev-page').disabled = state.offset <= 0;
+    $('#next-page').disabled = state.offset + state.limit >= total;
+  }
   async function loadVectors() {
     const request = ++state.vectorRequest;
     const params = new URLSearchParams({ offset: String(state.offset), limit: String(state.limit), includeVectors: 'true' });
     if (state.includeMetadata) params.set('includeMetadata', 'true'); if (state.includeText) params.set('includeText', 'true');
+    const filter = $('#vector-filter').value.trim();
     try {
-      const filter = $('#vector-filter').value.trim();
       if (filter && validId(filter)) {
         try {
           const row = await api(`/api/vectors/${encodeURIComponent(filter)}?includeVector=true&includeMetadata=true&includeText=true`);
           if (request !== state.vectorRequest) return;
           state.total = 1;
-          $('#vector-rows').innerHTML = `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td><span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span></td><td><span class="metadata-chip">${escapeHtml(row.text || '—')}</span></td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">⌕</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">×</button></div></td></tr>`;
+          $('#vector-rows').innerHTML = vectorRowHtml(row, { forceShow: true });
           $('#table-summary').textContent = 'Exact ID match'; $('#page-indicator').textContent = '1'; $('#prev-page').disabled = true; $('#next-page').disabled = true; syncSelectionUi(); return;
         } catch (error) { if (request !== state.vectorRequest) return; if (!/404|not found/i.test(error.message)) throw error; }
+      }
+      const metaFilter = metadataFilterInput();
+      if (metaFilter) {
+        const body = `{"filters":${metaFilter.raw},"offset":${state.offset},"limit":${state.limit},"includeVectors":true,"includeMetadata":${state.includeMetadata},"includeText":${state.includeText}}`;
+        const data = await api('/api/search/metadata', { method: 'POST', body });
+        if (request !== state.vectorRequest) return;
+        state.total = Number(data.total || 0);
+        const rows = Array.isArray(data.results) ? data.results : [];
+        if (!rows.length) $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${state.total ? 'This page is past the last match. Use the pager to go back.' : 'No vectors match this metadata filter.'}</td></tr>`;
+        else $('#vector-rows').innerHTML = rows.map((row) => vectorRowHtml(row)).join('');
+        const range = state.total ? `${formatNumber(state.offset + 1)}–${formatNumber(Math.min(state.offset + state.limit, state.total))} of ${formatNumber(state.total)} matching vectors` : '0 matching vectors';
+        const allVectors = Number(state.stats?.active_vectors || 0);
+        $('#table-summary').textContent = allVectors ? `${range} · ${formatNumber(allVectors)} total` : range;
+        updateTablePager(state.total);
+        syncSelectionUi();
+        return;
+      }
+      if (filter.startsWith('{') || filter.startsWith('[')) {
+        state.total = 0;
+        $('#vector-rows').innerHTML = '<tr class="empty-row"><td colspan="6">Metadata filter is not valid JSON yet. Use an object or an array of key/op/value conditions.</td></tr>';
+        $('#table-summary').textContent = 'Waiting for a valid metadata filter';
+        $('#prev-page').disabled = true; $('#next-page').disabled = true;
+        syncSelectionUi();
+        return;
       }
       const data = await api(`/api/vectors?${params}`);
       if (request !== state.vectorRequest) return;
@@ -470,10 +512,10 @@
       const pageFilter = filter.toLowerCase();
       const rows = (data.results || []).filter((row) => !pageFilter || String(row.id).toLowerCase().includes(pageFilter));
       if (!rows.length) { $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${filter ? 'No vector IDs match this filter.' : 'No vectors yet. Add data through the API to see it here.'}</td></tr>`; }
-      else { $('#vector-rows').innerHTML = rows.map((row) => `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td>${state.includeMetadata ? `<span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td>${state.includeText ? `<span class="metadata-chip">${escapeHtml(row.text || '—')}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">⌕</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">×</button></div></td></tr>`).join(''); }
+      else $('#vector-rows').innerHTML = rows.map((row) => vectorRowHtml(row)).join('');
       const pageRange = state.total ? `${formatNumber(state.offset + 1)}–${formatNumber(Math.min(state.offset + state.limit, state.total))} of ${formatNumber(state.total)} vectors` : '0 vectors';
       $('#table-summary').textContent = filter && !validId(filter) ? `${formatNumber(rows.length)} ID matches on this page · ${pageRange}` : pageRange;
-      $('#page-indicator').textContent = String(Math.floor(state.offset / state.limit) + 1); $('#prev-page').disabled = state.offset <= 0; $('#next-page').disabled = state.offset + state.limit >= state.total;
+      updateTablePager(state.total);
       syncSelectionUi();
     } catch (error) { if (request === state.vectorRequest) { $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}</td></tr>`; syncSelectionUi(); } }
   }
@@ -666,7 +708,7 @@
     state.batchRequest++; state.batchController?.abort(); state.batchController = null;
     const button = $('#batch-run'); button.disabled = false; button.innerHTML = '<span>▤</span> Run batch <kbd>⌘ ↵</kbd>';
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Ready for batch search</strong><span>Choose a mode and enter queries.</span></div>';
-    $('#batch-alpha-field').hidden = !isHybrid; $('#batch-distance-field').hidden = !isRadius;
+    $('#batch-alpha-field').hidden = !isHybrid; $('#batch-distance-field').hidden = isText || isHybrid;
     $('#batch-advanced').hidden = isText; $('#batch-rrf-field').hidden = !isHybrid;
     $('#batch-k-label').innerHTML = isRadius ? 'MAX RESULTS' : 'RESULTS <small>k</small>';
     $('#batch-k').max = '10000';
@@ -695,6 +737,7 @@
     try { if (filterText) { filters = parseUserJson(filterText); if (!filters || (Array.isArray(filters) && !filters.length) || typeof filters !== 'object') throw new Error('Metadata filter must be a JSON object or condition array.'); } } catch (error) { toast(error instanceof SyntaxError ? 'Metadata filter must be valid JSON without duplicate object keys.' : error.message); return; }
     const path = mode === 'text' ? '/api/search/text/batch' : mode === 'hybrid' ? '/api/search/hybrid/batch' : mode === 'radius' ? '/api/search/radius/batch' : '/api/search/batch';
     const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: true, includeText: mode === 'text' || mode === 'hybrid', threads };
+    if (mode === 'vector' && $('#batch-distance').value.trim()) payload.maxDistance = Number($('#batch-distance').value);
     if (mode === 'hybrid') payload.alpha = Number($('#batch-alpha').value);
     if (mode !== 'text') {
       const engineMode = $('#batch-engine-mode').value; if (engineMode) payload.mode = engineMode;
@@ -706,6 +749,7 @@
     if (mode === 'hybrid') { const rrfK = Number($('#batch-rrf-k').value); if (!Number.isInteger(rrfK) || rrfK < 1 || rrfK > 10000) { toast('RRF k must be between 1 and 10,000.'); return; } payload.rrfK = rrfK; }
     if (filters) payload.filters = '__NBASE_RAW_FILTERS__';
     if (mode === 'radius' && (!Number.isFinite(payload.maxDistance) || payload.maxDistance < 0)) { toast('Maximum distance must be a non-negative number.'); return; }
+    if (mode === 'vector' && payload.maxDistance != null && (!Number.isFinite(payload.maxDistance) || payload.maxDistance < 0)) { toast('Maximum distance must be a non-negative number.'); return; }
     if (mode === 'hybrid' && (!Number.isFinite(payload.alpha) || payload.alpha < 0 || payload.alpha > 1)) { toast('Vector weight must be between 0 and 1.'); return; }
     const request = ++state.batchRequest; state.batchController?.abort(); const controller = new AbortController(); state.batchController = controller;
     button.disabled = true; button.textContent = 'Searching…'; $('#batch-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Running batch queries</strong></div>';
@@ -1315,15 +1359,37 @@
     $('#export-button').title = count ? `Download ${formatNumber(count)} selected vectors as NDJSON` : 'Download all vectors as NDJSON';
     const filterScope = $('#export-filter-scope');
     if (filterScope) { filterScope.disabled = count > 0; filterScope.closest('label').title = count > 0 ? 'Clear the selection to export by metadata filter.' : 'Export only the vectors matching the metadata filter in the filter box.'; }
-    const selectAll = $('#select-all-vectors'); const clearing = count > 0 && (state.total > 100000 || count >= state.total); selectAll.disabled = !state.total || (!clearing && (state.total > 100000 || count >= state.total)); selectAll.querySelector('span').textContent = clearing ? `Clear selection (${formatNumber(count)})` : state.total > 100000 ? 'Select all (limit 100k)' : `Select all (${formatNumber(state.total)})`; selectAll.style.display = $('#vector-filter').value.trim() && !clearing ? 'none' : '';
+    const selectAll = $('#select-all-vectors'); const filterText = $('#vector-filter').value.trim(); const filterMode = Boolean(filterText && metadataFilterInput()); const clearing = count > 0 && (filterMode || state.total > 100000 || count >= state.total); selectAll.disabled = !state.total || (!clearing && (state.total > 100000 || count >= state.total)); selectAll.querySelector('span').textContent = clearing ? `Clear selection (${formatNumber(count)})` : state.total > 100000 ? 'Select all (limit 100k)' : `Select all (${formatNumber(state.total)})`; selectAll.title = clearing ? 'Clear the current selection' : filterMode ? `Select all ${formatNumber(state.total)} vectors matching the metadata filter` : 'Select every vector for bulk actions'; selectAll.style.display = filterText && !filterMode && !clearing ? 'none' : '';
     const boxes = [...document.querySelectorAll('[data-select-id]')]; const selected = boxes.filter((box) => state.selectedIds.has(box.dataset.selectId));
     $('#select-page').disabled = boxes.length === 0; $('#select-page').checked = boxes.length > 0 && selected.length === boxes.length; $('#select-page').indeterminate = selected.length > 0 && selected.length < boxes.length;
     boxes.forEach((box) => { box.checked = state.selectedIds.has(box.dataset.selectId); });
   }
   function addSelectedId(id) { if (state.selectedIds.has(id)) return true; if (state.selectedIds.size >= 100000) { toast('Select up to 100,000 vectors per bulk action.'); return false; } state.selectedIds.add(id); return true; }
+  async function selectAllFiltered(metaFilter, total) {
+    const button = $('#select-all-vectors'); button.disabled = true; const pageSize = 10000; let task;
+    try {
+      task = beginTask('Selecting matching vectors', total);
+      for (let offset = 0; offset < total; offset += pageSize) {
+        ensureTaskActive(task);
+        const body = `{"filters":${metaFilter.raw},"offset":${offset},"limit":${Math.min(pageSize, total - offset)},"includeVectors":false,"includeMetadata":false,"includeText":false}`;
+        const page = await apiWithTaskRetry(task, '/api/search/metadata', { method: 'POST', body });
+        ensureTaskActive(task);
+        const expectedCount = Math.min(pageSize, total - offset);
+        if (Number(page.total) !== total || Number(page.offset) !== offset || !Array.isArray(page.results) || page.results.length !== expectedCount) throw new Error('The vector list changed during selection. Refresh the list and try again.');
+        for (const row of page.results) { ensureTaskActive(task); if (!addSelectedId(String(row.id))) throw new Error('Reached the 100,000 vector selection limit.'); task.completed++; }
+        updateTask(task);
+      }
+      ensureTaskActive(task);
+      if (state.selectedIds.size !== total) throw new Error('The vector list changed during selection. Refresh the list and try again.');
+      toast(`Selected ${formatNumber(state.selectedIds.size)} matching vectors`); finishTask(task, 'Selection complete');
+    } catch (error) { if (error.name !== 'AbortError' || !task?.cancelled) toast(`Selection ${task?.cancelled ? 'cancelled' : 'stopped'} at ${formatNumber(state.selectedIds.size)} vectors${error.name === 'AbortError' ? '.' : `: ${error.message}`}`); if (error.message.includes('list changed')) { state.offset = 0; await loadVectors(); } if (task) finishTask(task, task.cancelled ? 'Selection cancelled' : 'Selection stopped'); }
+    finally { if (!task || task.connectionGeneration === state.connectionGeneration) syncSelectionUi(); }
+  }
   async function selectAllVectors() {
-    if (state.selectedIds.size > 0 && (state.total > 100000 || state.selectedIds.size >= state.total)) { state.selectedIds.clear(); syncSelectionUi(); toast('Selection cleared'); return; }
+    const metaFilter = metadataFilterInput();
+    if (state.selectedIds.size > 0 && (metaFilter || state.total > 100000 || state.selectedIds.size >= state.total)) { state.selectedIds.clear(); syncSelectionUi(); toast('Selection cleared'); return; }
     const total = state.total; if (!total || total > 100000) { toast(total > 100000 ? 'Select all is limited to databases with at most 100,000 vectors.' : 'There are no vectors to select.'); return; }
+    if (metaFilter) return selectAllFiltered(metaFilter, total);
     const button = $('#select-all-vectors'); button.disabled = true; const pageSize = 10000; let task;
     try {
       task = beginTask('Selecting vectors', total);
@@ -1470,8 +1536,9 @@
   }
   function openFilterDelete() {
     const count = state.selectedIds.size;
+    const metaFilter = metadataFilterInput();
     $('#filter-delete-summary').textContent = count ? `${formatNumber(count)} vector${count === 1 ? '' : 's'} are selected, but this action ignores the selection and deletes every record matching the filter.` : 'Every vector matching the filter is removed from the database.';
-    $('#filter-delete-input').value = '';
+    $('#filter-delete-input').value = metaFilter ? metaFilter.raw : '';
     openModal('filter-delete-modal');
   }
   function closeFilterDelete() { closeModal('filter-delete-modal'); }
@@ -1567,7 +1634,8 @@
   }
   window.addEventListener('hashchange', updateActiveNavigation);
   updateActiveNavigation();
-  $('#view-all-button').addEventListener('click', () => { state.limit = 20; state.offset = 0; loadVectors(); });
+  $('#view-all-button').addEventListener('click', () => { state.limit = 20; state.offset = 0; $('#page-size').value = '20'; loadVectors(); });
+  $('#page-size').addEventListener('change', () => { state.limit = Math.max(1, Number($('#page-size').value) || 20); state.offset = 0; loadVectors(); });
   $('#prev-page').addEventListener('click', () => { state.offset = Math.max(0, state.offset - state.limit); loadVectors(); });
   $('#next-page').addEventListener('click', () => { state.offset += state.limit; loadVectors(); });
   $('#vector-filter').addEventListener('input', () => { state.offset = 0; clearTimeout(state.filterTimer); state.filterTimer = setTimeout(loadVectors, 180); });

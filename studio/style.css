@@ -46,3 +46,6 @@
 .danger-note{background:#fdf5f5;color:#a45252}
 .danger-note span:first-child{color:#c05b5b}
 [hidden]{display:none!important}
+.table-footer-right{display:flex;align-items:center;gap:14px}
+.page-size-label{display:flex;align-items:center;gap:5px;font-size:8px;letter-spacing:.04em;color:#a0a1aa}
+.page-size-label select{height:22px;border:1px solid #ececf0;border-radius:4px;background:#fff;color:#777985;font:500 9px 'DM Sans';padding:0 4px;cursor:pointer}
