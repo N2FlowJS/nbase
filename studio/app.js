@@ -1459,22 +1459,44 @@
       if (task) finishTask(task, task.cancelled ? 'Bulk delete cancelled' : 'Bulk delete stopped');
     } finally { if (!task || task.connectionGeneration === state.connectionGeneration) { syncSelectionUi(); button.disabled = state.selectedIds.size === 0; } }
   }
-  async function findSimilarById(id) {
-    const k = Number($('#search-k').value);
-    if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
-    const params = new URLSearchParams({ k: String(k), includeMetadata: 'true', includeText: 'true' });
+  function applySimilarSearchOptions(payload) {
+    const engineMode = $('#search-engine-mode').value; if (engineMode) payload.mode = engineMode;
+    const efSearch = $('#ef-search').value.trim();
+    if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
+    if ($('#skip-cache').checked) payload.skipCache = true;
+    const metric = $('#search-metric').value; if (metric) payload.metric = metric;
     const maxDistanceField = $('#max-distance');
     if (maxDistanceField && !$('#max-distance-field').hidden && maxDistanceField.value.trim()) {
       const distance = Number(maxDistanceField.value.trim());
-      if (!Number.isFinite(distance) || distance < 0) { toast('Maximum distance must be a non-negative number.'); return; }
-      params.set('maxDistance', String(distance));
+      if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.');
+      payload.maxDistance = distance;
     }
+    let rawFilters = '';
+    const filterText = $('#search-filters').value.trim();
+    if (filterText) {
+      let parsedFilters = null;
+      try { parsedFilters = parseUserJson(filterText); } catch { throw new Error('Metadata filters must be valid JSON without duplicate object keys.'); }
+      if (parsedFilters && typeof parsedFilters === 'object' && (Array.isArray(parsedFilters) ? parsedFilters.length : Object.keys(parsedFilters).length)) { rawFilters = filterText; payload.filters = '__NBASE_RAW_FILTERS__'; }
+    }
+    return rawFilters;
+  }
+  function similarRequestBody(payload, rawFilters) {
+    let body = JSON.stringify(payload);
+    if (rawFilters) body = body.replace('"filters":"__NBASE_RAW_FILTERS__"', `"filters":${rawFilters}`);
+    return body;
+  }
+  async function findSimilarById(id) {
+    const k = Number($('#search-k').value);
+    if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
+    setSearchMode('vector');
     const request = ++state.searchRequest; state.searchController?.abort(); const controller = new AbortController(); state.searchController = controller;
     $('#search-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Finding similar vectors</strong></div>';
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar?${params}`, { signal: controller.signal });
+      const payload = { k, includeMetadata: true, includeText: true };
+      const rawFilters = applySimilarSearchOptions(payload);
+      const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar`, { method: 'POST', body: similarRequestBody(payload, rawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
       const results = Array.isArray(data.results) ? data.results : [];
       $('#search-results').innerHTML = results.length
@@ -1501,27 +1523,8 @@
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
       const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: true };
-      const engineMode = $('#search-engine-mode').value; if (engineMode) payload.mode = engineMode;
-      const efSearch = $('#ef-search').value.trim();
-      if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
-      if ($('#skip-cache').checked) payload.skipCache = true;
-      const metric = $('#search-metric').value; if (metric) payload.metric = metric;
-      const maxDistanceField = $('#max-distance');
-      if (maxDistanceField && !$('#max-distance-field').hidden && maxDistanceField.value.trim()) {
-        const distance = Number(maxDistanceField.value.trim());
-        if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.');
-        payload.maxDistance = distance;
-      }
-      const similarFilterText = $('#search-filters').value.trim();
-      let similarRawFilters = '';
-      if (similarFilterText) {
-        let parsedFilters = null;
-        try { parsedFilters = parseUserJson(similarFilterText); } catch { throw new Error('Metadata filters must be valid JSON without duplicate object keys.'); }
-        if (parsedFilters && typeof parsedFilters === 'object' && (Array.isArray(parsedFilters) ? parsedFilters.length : Object.keys(parsedFilters).length)) { similarRawFilters = similarFilterText; payload.filters = '__NBASE_RAW_FILTERS__'; }
-      }
-      let similarBody = JSON.stringify(payload);
-      if (similarRawFilters) similarBody = similarBody.replace('"filters":"__NBASE_RAW_FILTERS__"', `"filters":${similarRawFilters}`);
-      const data = await api('/api/search/similar', { method: 'POST', body: similarBody, signal: controller.signal });
+      const similarRawFilters = applySimilarSearchOptions(payload);
+      const data = await api('/api/search/similar', { method: 'POST', body: similarRequestBody(payload, similarRawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
       const groups = Array.isArray(data.results) ? data.results : [];
       const flat = groups.flat ? groups.flat() : [];

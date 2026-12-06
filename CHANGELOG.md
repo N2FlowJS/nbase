@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Find Similar Parity (`studio/app.js`, `docs/studio.md`, `docs/server.md`)**:
+  - The Vectors row **Find similar** action now uses `POST /api/vectors/:id/similar`, so it forwards the same advanced options as multi-ID find-similar: metadata `filters`, distance `metric`, search `mode`, `efSearch`, `maxDistance`, and `skipCache`. The previous `GET` request only forwarded `k` and `maxDistance`, silently ignoring the filter and engine controls.
+  - Extracted shared option/body builders for both similar flows, and documented the `GET`/`POST` parameter split for `/api/vectors/:id/similar`.
 - **Studio Distance, Rerank & Bulk Create (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
   - Added a **Distance & rerank** panel. The distance tab calls `POST /api/distance` with a query vector and up to 10,000 candidate vectors, forwards any supported metric, and renders each computed distance. The rerank tab calls `POST /api/rerank` with existing `{id, distance}` candidates and supports `standard`, `diversity` (MMR `lambda`), and `weighted` (metadata `weights`) methods, an optional result limit, and metadata/text enrichment.
   - Added **Bulk add** to the Vectors toolbar: paste a JSON array of records, choose add or upsert mode and a thread count, and Studio validates every record (unsigned 64-bit ID, float32 vector with the database dimension, scalar metadata, string text), splits large arrays into bounded batches, retries rate-limited requests, and reports progress through the task bar. Add mode surfaces duplicate-ID conflicts; upsert mode replaces matching records.
