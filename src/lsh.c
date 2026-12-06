@@ -571,6 +571,38 @@ bool nbase_lsh_contains(const nbase_lsh_t *lsh, uint64_t id) {
   return found;
 }
 
+nbase_status_t nbase_lsh_contains_batch(
+    const nbase_lsh_t *lsh,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count) {
+  if (!lsh || (count > 0U && (!ids || !out_found))) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (out_existing_count != NULL) {
+    *out_existing_count = 0U;
+  }
+  if (count == 0U) {
+    return NBASE_OK;
+  }
+  nbase_lsh_t *mutable_lsh = (nbase_lsh_t *)(uintptr_t)lsh;
+  pthread_rwlock_rdlock(&mutable_lsh->rwlock);
+  uint32_t existing = 0U;
+  for (uint32_t i = 0U; i < count; i++) {
+    bool found = nbase_store_find_slot(lsh->store, ids[i], NULL);
+    out_found[i] = found;
+    if (found) {
+      existing++;
+    }
+  }
+  pthread_rwlock_unlock(&mutable_lsh->rwlock);
+  if (out_existing_count != NULL) {
+    *out_existing_count = existing;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_lsh_list_ids(
     const nbase_lsh_t *lsh,
     uint64_t offset,
@@ -978,16 +1010,19 @@ static bool lsh_exclude_id_filter(uint64_t cand_id, void *raw) {
   return ctx->inner ? ctx->inner(cand_id, ctx->inner_ctx) : true;
 }
 
-nbase_status_t nbase_lsh_find_similar(
+static nbase_status_t lsh_find_similar_internal(
     const nbase_lsh_t *lsh,
     uint64_t id,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t multi_probe,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_count) {
-  if (!lsh || !out_count || (k > 0U && !out_results)) {
+  if (!lsh || !out_count || (use_radius && !isfinite(max_distance)) ||
+      (max_results > 0U && !out_results)) {
     return NBASE_ERR_INVALID_ARG;
   }
   *out_count = 0U;
@@ -1003,16 +1038,63 @@ nbase_status_t nbase_lsh_find_similar(
     pthread_rwlock_unlock(&mutable_lsh->rwlock);
     return NBASE_ERR_NOT_FOUND;
   }
-  if (k == 0U) {
+  if (max_results == 0U) {
     pthread_rwlock_unlock(&mutable_lsh->rwlock);
     return NBASE_OK;
   }
 
   lsh_exclude_id_ctx_t ex = {id, filter, filter_ctx};
   nbase_status_t st = lsh_search_core_unlocked(
-      lsh, qvec, lsh->dim, k, false, 0.0f, multi_probe, lsh_exclude_id_filter, &ex, NULL, out_results, out_count);
+      lsh,
+      qvec,
+      lsh->dim,
+      max_results,
+      use_radius,
+      max_distance,
+      multi_probe,
+      lsh_exclude_id_filter,
+      &ex,
+      NULL,
+      out_results,
+      out_count);
   pthread_rwlock_unlock(&mutable_lsh->rwlock);
   return st;
+}
+
+nbase_status_t nbase_lsh_find_similar(
+    const nbase_lsh_t *lsh,
+    uint64_t id,
+    uint32_t k,
+    uint32_t multi_probe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return lsh_find_similar_internal(
+      lsh, id, k, false, 0.0f, multi_probe, filter, filter_ctx, out_results, out_count);
+}
+
+nbase_status_t nbase_lsh_find_similar_radius(
+    const nbase_lsh_t *lsh,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t multi_probe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count) {
+  return lsh_find_similar_internal(
+      lsh,
+      id,
+      max_results,
+      true,
+      max_distance,
+      multi_probe,
+      filter,
+      filter_ctx,
+      out_results,
+      out_count);
 }
 
 typedef struct lsh_similar_batch_ctx {
@@ -1021,6 +1103,8 @@ typedef struct lsh_similar_batch_ctx {
   const uint32_t *slots;
   uint32_t id_count;
   uint32_t k;
+  bool use_radius;
+  float max_distance;
   uint32_t multi_probe;
   nbase_filter_fn filter;
   void *filter_ctx;
@@ -1054,8 +1138,8 @@ static void *lsh_similar_batch_worker(void *raw) {
         qvec,
         ctx->lsh->dim,
         ctx->k,
-        false,
-        0.0f,
+        ctx->use_radius,
+        ctx->max_distance,
         ctx->multi_probe,
         lsh_exclude_id_filter,
         &ex,
@@ -1075,24 +1159,27 @@ static void *lsh_similar_batch_worker(void *raw) {
   return NULL;
 }
 
-nbase_status_t nbase_lsh_find_similar_batch(
+static nbase_status_t lsh_find_similar_batch_internal(
     const nbase_lsh_t *lsh,
     const uint64_t *ids,
     uint32_t id_count,
-    uint32_t k,
+    uint32_t max_results,
+    bool use_radius,
+    float max_distance,
     uint32_t multi_probe,
     uint32_t num_threads,
     nbase_filter_fn filter,
     void *filter_ctx,
     nbase_result_t *out_results,
     uint32_t *out_counts) {
-  if (!lsh || (id_count > 0U && (!ids || !out_counts || (k > 0U && !out_results)))) {
+  if (!lsh || (use_radius && !isfinite(max_distance)) ||
+      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
     return NBASE_ERR_INVALID_ARG;
   }
   if (id_count == 0U) {
     return NBASE_OK;
   }
-  if (k > 0U && (size_t)id_count > SIZE_MAX / (size_t)k) {
+  if (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results) {
     return NBASE_ERR_NOMEM;
   }
   memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
@@ -1117,7 +1204,7 @@ nbase_status_t nbase_lsh_find_similar_batch(
     }
     slots[i] = s;
   }
-  if (k == 0U) {
+  if (max_results == 0U) {
     pthread_rwlock_unlock(&mutable_lsh->rwlock);
     if (slots != stack_slots) {
       free(slots);
@@ -1138,7 +1225,9 @@ nbase_status_t nbase_lsh_find_similar_batch(
   ctx.ids = ids;
   ctx.slots = slots;
   ctx.id_count = id_count;
-  ctx.k = k;
+  ctx.k = max_results;
+  ctx.use_radius = use_radius;
+  ctx.max_distance = max_distance;
   ctx.multi_probe = multi_probe;
   ctx.filter = filter;
   ctx.filter_ctx = filter_ctx;
@@ -1171,6 +1260,59 @@ nbase_status_t nbase_lsh_find_similar_batch(
     free(slots);
   }
   return (nbase_status_t)atomic_load_explicit(&ctx.first_err, memory_order_acquire);
+}
+
+nbase_status_t nbase_lsh_find_similar_batch(
+    const nbase_lsh_t *lsh,
+    const uint64_t *ids,
+    uint32_t id_count,
+    uint32_t k,
+    uint32_t multi_probe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return lsh_find_similar_batch_internal(
+      lsh,
+      ids,
+      id_count,
+      k,
+      false,
+      0.0f,
+      multi_probe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
+}
+
+nbase_status_t nbase_lsh_find_similar_radius_batch(
+    const nbase_lsh_t *lsh,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t multi_probe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return lsh_find_similar_batch_internal(
+      lsh,
+      ids,
+      id_count,
+      max_results,
+      true,
+      max_distance,
+      multi_probe,
+      num_threads,
+      filter,
+      filter_ctx,
+      out_results,
+      out_counts);
 }
 
 typedef struct lsh_batch_ctx {

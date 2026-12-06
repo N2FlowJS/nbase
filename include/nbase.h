@@ -803,6 +803,12 @@ nbase_status_t nbase_lsh_delete_batch(nbase_lsh_t *lsh, const uint64_t *ids, uin
 nbase_status_t nbase_lsh_get(const nbase_lsh_t *lsh, uint64_t id, float *out_vec, uint32_t dim);
 nbase_status_t nbase_lsh_get_batch(const nbase_lsh_t *lsh, const uint64_t *ids, uint32_t count, uint32_t dim, float *out_vectors, bool *out_found);
 bool nbase_lsh_contains(const nbase_lsh_t *lsh, uint64_t id);
+nbase_status_t nbase_lsh_contains_batch(
+    const nbase_lsh_t *lsh,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count);
 nbase_status_t nbase_lsh_list_ids(
     const nbase_lsh_t *lsh,
     uint64_t offset,
@@ -851,6 +857,28 @@ nbase_status_t nbase_lsh_find_similar_batch(
     const uint64_t *ids,
     uint32_t id_count,
     uint32_t k,
+    uint32_t multi_probe,
+    uint32_t num_threads,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_counts);
+nbase_status_t nbase_lsh_find_similar_radius(
+    const nbase_lsh_t *lsh,
+    uint64_t id,
+    float max_distance,
+    uint32_t max_results,
+    uint32_t multi_probe,
+    nbase_filter_fn filter,
+    void *filter_ctx,
+    nbase_result_t *out_results,
+    uint32_t *out_count);
+nbase_status_t nbase_lsh_find_similar_radius_batch(
+    const nbase_lsh_t *lsh,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
     uint32_t multi_probe,
     uint32_t num_threads,
     nbase_filter_fn filter,

@@ -1214,6 +1214,198 @@ static void test_lsh_search_radius_batch_and_tsan(void) {
   free(ids);
 }
 
+typedef struct lsh_contains_rad_tsan_ctx {
+  const nbase_lsh_t *lsh;
+  atomic_bool stop;
+  atomic_int errors;
+} lsh_contains_rad_tsan_ctx_t;
+
+static void *lsh_contains_rad_tsan_reader(void *raw) {
+  lsh_contains_rad_tsan_ctx_t *ctx = (lsh_contains_rad_tsan_ctx_t *)raw;
+  const uint64_t cids[4] = {0ULL, 15ULL, 999999ULL, 30ULL};
+  const uint64_t qids[2] = {0ULL, 20ULL};
+  nbase_result_t res[32];
+  uint32_t cnts[2] = {0};
+  while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+    bool found[4] = {false};
+    uint32_t ex_cnt = 0U;
+    if (nbase_lsh_contains_batch(ctx->lsh, cids, 4U, found, &ex_cnt) != NBASE_OK ||
+        !found[0] || !found[1] || found[2] || !found[3] || ex_cnt != 3U) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    if (nbase_lsh_find_similar_radius_batch(
+            ctx->lsh, qids, 2U, 0.35f, 16U, 4U, 2U, lsh_sim_even_filter, NULL, res, cnts) !=
+        NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    for (uint32_t q = 0U; q < 2U; q++) {
+      for (uint32_t j = 0U; j < cnts[q]; j++) {
+        nbase_result_t item = res[(size_t)q * 16U + (size_t)j];
+        if (item.id == qids[q] || (item.id % 2ULL) != 0ULL || item.distance > 0.35f + 1e-5f) {
+          atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+          break;
+        }
+      }
+    }
+  }
+  return NULL;
+}
+
+static void test_lsh_contains_batch_and_find_similar_radius_tsan(void) {
+  const uint32_t dim = 4U;
+  const uint32_t n = 40U;
+  nbase_lsh_config_t cfg = nbase_lsh_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.num_tables = 8U;
+  cfg.num_bits = 6U;
+  cfg.bucket_width = 2.0f;
+  cfg.seed = 9901ULL;
+
+  nbase_lsh_t *lsh = NULL;
+  ASSERT_STATUS(nbase_lsh_create(&cfg, &lsh), NBASE_OK);
+
+  for (uint32_t i = 0U; i < n; i++) {
+    uint64_t id = (i == 0U) ? 0ULL : (10ULL + (uint64_t)i);
+    float v[4] = {(float)i * 0.1f, 0.0f, 0.0f, 0.0f};
+    ASSERT_STATUS(nbase_lsh_add(lsh, id, v, dim), NBASE_OK);
+  }
+
+  /* 1. contains_batch */
+  const uint64_t cids[5] = {0ULL, 999999ULL, 20ULL, 0ULL, 49ULL};
+  bool found[5] = {false};
+  uint32_t ex_cnt = 0U;
+  ASSERT_STATUS(nbase_lsh_contains_batch(lsh, cids, 5U, found, &ex_cnt), NBASE_OK);
+  ASSERT_TRUE(found[0] && !found[1] && found[2] && found[3] && found[4]);
+  ASSERT_EQ_U64(ex_cnt, 4ULL);
+  ASSERT_STATUS(nbase_lsh_contains_batch(lsh, cids, 5U, found, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_lsh_contains_batch(lsh, NULL, 0U, NULL, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 0ULL);
+  ASSERT_STATUS(nbase_lsh_contains_batch(NULL, cids, 1U, found, NULL), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(nbase_lsh_contains_batch(lsh, NULL, 1U, found, NULL), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(nbase_lsh_contains_batch(lsh, cids, 1U, NULL, NULL), NBASE_ERR_INVALID_ARG);
+
+  /* 2. find_similar_radius */
+  const float max_dist = 0.25f;
+  nbase_result_t sres[16];
+  uint32_t scnt = 0U;
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, max_dist, 16U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_OK);
+  ASSERT_TRUE(scnt >= 2U);
+  for (uint32_t i = 0U; i < scnt; i++) {
+    ASSERT_TRUE(sres[i].id != 20ULL);
+    ASSERT_TRUE(sres[i].distance <= max_dist + 1e-5f);
+    if (i > 0U) {
+      ASSERT_TRUE(sres[i].distance >= sres[i - 1U].distance - 1e-6f);
+    }
+  }
+  uint32_t fcnt = 0U;
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(
+          lsh, 20ULL, max_dist, 16U, 4U, lsh_sim_even_filter, NULL, sres, &fcnt),
+      NBASE_OK);
+  for (uint32_t i = 0U; i < fcnt; i++) {
+    ASSERT_TRUE(sres[i].id != 20ULL && (sres[i].id % 2ULL) == 0ULL);
+    ASSERT_TRUE(sres[i].distance <= max_dist + 1e-5f);
+  }
+  scnt = 99U;
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, max_dist, 0U, 4U, NULL, NULL, NULL, &scnt),
+      NBASE_OK);
+  ASSERT_EQ_U64(scnt, 0ULL);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 999999ULL, max_dist, 4U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, NAN, 4U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, INFINITY, 4U, 4U, NULL, NULL, sres, &scnt),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, max_dist, 4U, 4U, NULL, NULL, NULL, &scnt),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius(lsh, 20ULL, max_dist, 4U, 4U, NULL, NULL, sres, NULL),
+      NBASE_ERR_INVALID_ARG);
+
+  /* 3. find_similar_radius_batch: 1t vs 4t vs single parity + validation */
+  const uint64_t qids[3] = {0ULL, 20ULL, 49ULL};
+  nbase_result_t b1[3U * 16U];
+  nbase_result_t b4[3U * 16U];
+  uint32_t c1[3] = {0};
+  uint32_t c4[3] = {0};
+  for (int flt = 0; flt < 2; flt++) {
+    nbase_filter_fn fn = (flt == 1) ? lsh_sim_even_filter : NULL;
+    ASSERT_STATUS(
+        nbase_lsh_find_similar_radius_batch(lsh, qids, 3U, max_dist, 16U, 4U, 1U, fn, NULL, b1, c1),
+        NBASE_OK);
+    ASSERT_STATUS(
+        nbase_lsh_find_similar_radius_batch(lsh, qids, 3U, max_dist, 16U, 4U, 4U, fn, NULL, b4, c4),
+        NBASE_OK);
+    for (uint32_t q = 0U; q < 3U; q++) {
+      uint32_t sc = 0U;
+      ASSERT_STATUS(
+          nbase_lsh_find_similar_radius(lsh, qids[q], max_dist, 16U, 4U, fn, NULL, sres, &sc),
+          NBASE_OK);
+      ASSERT_EQ_U64(c1[q], sc);
+      ASSERT_EQ_U64(c4[q], sc);
+      for (uint32_t j = 0U; j < sc; j++) {
+        size_t idx = (size_t)q * 16U + (size_t)j;
+        ASSERT_TRUE(b1[idx].id != qids[q]);
+        ASSERT_EQ_U64(b1[idx].id, sres[j].id);
+        ASSERT_EQ_U64(b4[idx].id, sres[j].id);
+        ASSERT_NEAR(b1[idx].distance, sres[j].distance, 1e-6, 1e-6);
+        ASSERT_NEAR(b4[idx].distance, sres[j].distance, 1e-6, 1e-6);
+      }
+    }
+  }
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius_batch(lsh, NULL, 0U, max_dist, 8U, 4U, 2U, NULL, NULL, NULL, NULL),
+      NBASE_OK);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius_batch(lsh, NULL, 0U, NAN, 8U, 4U, 2U, NULL, NULL, NULL, NULL),
+      NBASE_ERR_INVALID_ARG);
+  uint32_t zc[2] = {5U, 5U};
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius_batch(lsh, qids, 2U, max_dist, 0U, 4U, 2U, NULL, NULL, NULL, zc),
+      NBASE_OK);
+  ASSERT_EQ_U64(zc[0], 0ULL);
+  ASSERT_EQ_U64(zc[1], 0ULL);
+  const uint64_t miss[2] = {0ULL, 999999ULL};
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius_batch(lsh, miss, 2U, max_dist, 8U, 4U, 2U, NULL, NULL, b1, c1),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_lsh_find_similar_radius_batch(lsh, qids, 2U, max_dist, 8U, 4U, 2U, NULL, NULL, NULL, c1),
+      NBASE_ERR_INVALID_ARG);
+
+  /* 4. Concurrent TSan readers + writer */
+  lsh_contains_rad_tsan_ctx_t tctx;
+  tctx.lsh = lsh;
+  atomic_init(&tctx.stop, false);
+  atomic_init(&tctx.errors, 0);
+  pthread_t t1, t2;
+  ASSERT_TRUE(pthread_create(&t1, NULL, lsh_contains_rad_tsan_reader, &tctx) == 0);
+  ASSERT_TRUE(pthread_create(&t2, NULL, lsh_contains_rad_tsan_reader, &tctx) == 0);
+  for (uint32_t step = 0U; step < 24U; step++) {
+    uint64_t tid = 2200ULL + (uint64_t)(step % 4U);
+    float uv[4] = {10.0f + (float)step * 0.1f, 0.0f, 0.0f, 0.0f};
+    ASSERT_STATUS(nbase_lsh_upsert(lsh, tid, uv, dim), NBASE_OK);
+    if ((step % 3U) == 2U) {
+      ASSERT_STATUS(nbase_lsh_delete(lsh, tid), NBASE_OK);
+    }
+  }
+  atomic_store_explicit(&tctx.stop, true, memory_order_relaxed);
+  pthread_join(t1, NULL);
+  pthread_join(t2, NULL);
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&tctx.errors, memory_order_relaxed), 0ULL);
+
+  nbase_lsh_destroy(lsh);
+}
+
 void test_lsh_run(void) {
   RUN_TEST(test_lsh_cosine_and_multiprobe);
   RUN_TEST(test_lsh_euclidean_save_load_and_errors);
@@ -1226,4 +1418,5 @@ void test_lsh_run(void) {
   RUN_TEST(test_lsh_search_batch_filtered_and_tsan);
   RUN_TEST(test_lsh_find_similar_batch_and_tsan);
   RUN_TEST(test_lsh_search_radius_batch_and_tsan);
+  RUN_TEST(test_lsh_contains_batch_and_find_similar_radius_tsan);
 }
