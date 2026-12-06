@@ -77,7 +77,7 @@
       return text + decoder.decode();
     } finally { signal?.removeEventListener('abort', abortRead); reader.releaseLock(); }
   }
-  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map() };
+  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map(), toolMode: 'distance', toolRequest: 0, toolController: null };
   const searchButtonLabel = (mode) => mode === 'text' ? 'Search text' : mode === 'hybrid' ? 'Hybrid search' : mode === 'metadata' ? 'Find records' : mode === 'radius' ? 'Radius search' : 'Search vectors';
   const matchingProfiles = state.profiles.filter((profile) => profile.base === state.base);
   state.activeProfileId = matchingProfiles.length === 1 ? matchingProfiles[0].id : '';
@@ -363,9 +363,9 @@
   function setConnection(online, label = '') { const dot = $('#connection-dot'); dot.className = `status-dot ${online ? 'online' : 'offline'}`; $('#connection-label').textContent = label || (online ? 'Connected' : 'Disconnected'); $('#health-pill').classList.toggle('offline', !online); $('#health-pill').querySelector('span').textContent = online ? 'Operational' : 'Unavailable'; }
   function showConnectionError(error) { setConnection(false, 'Connection failed'); $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}<br><button class="text-button" data-open-settings="true">Check connection settings ${icon('arrow-right', 'icon icon-xs')}</button></td></tr>`; $('#last-updated').textContent = 'Could not reach instance'; }
   function resetServerView() {
-    state.connectionGeneration++; state.overviewRequest++; state.vectorRequest++; state.searchRequest++; state.graphRequest++; state.batchRequest++; state.apiExplorerRequest++; state.editRequest++;
+    state.connectionGeneration++; state.overviewRequest++; state.vectorRequest++; state.searchRequest++; state.graphRequest++; state.batchRequest++; state.apiExplorerRequest++; state.editRequest++; state.toolRequest++;
     state.apiExplorerController?.abort(); state.apiExplorerController = null;
-    state.searchController?.abort(); state.searchController = null; state.graphController?.abort(); state.graphController = null; state.batchController?.abort(); state.batchController = null;
+    state.searchController?.abort(); state.searchController = null; state.graphController?.abort(); state.graphController = null; state.batchController?.abort(); state.batchController = null; state.toolController?.abort(); state.toolController = null;
     if (state.activeTask) { state.activeTask.cancelled = true; state.activeTask.controller.abort(); state.activeTask = null; $('#task-progress').hidden = true; }
     state.selectedIds = new Set(); state.editingRecord = null; state.editingMetadataRaw = ''; closeVectorModal(); state.total = 0; state.stats = null; state.telemetryHistory = []; state.communityGroups = []; state.communityCount = 0; state.communityPage = 0; state.communityIdPages = new Map(); setConnection(false, 'Connecting…');
     $('#search-submit').disabled = false; $('#batch-run').disabled = false; $('#graph-run').disabled = false;
@@ -381,6 +381,9 @@
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Batch search ready</strong><span>Enter a list of queries to see results.</span></div>';
     $('#graph-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('graph')}</span><strong>Graph analytics ready</strong><span>Choose a graph view and run the analysis.</span></div>`;
     $('#api-response-status').textContent = 'No request yet'; setExplorerResponse('Choose an endpoint or enter a request to inspect its response.');
+    $('#distance-dim-hint').textContent = '· paste an array';
+    $('#distance-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('cpu')}</span><strong>Distance calculator ready</strong><span>Paste a query and one or more candidate vectors.</span></div>`;
+    $('#rerank-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('activity')}</span><strong>Rerank playground ready</strong><span>Paste candidates with their current distances.</span></div>`;
   }
   async function loadOverview() {
     const request = ++state.overviewRequest;
@@ -397,7 +400,7 @@
       $('#cache-capacity').value = String(stats.cache_capacity ?? 0); $('#cache-summary').textContent = `${formatNumber(stats.cache_entries)} cached · ${formatNumber(stats.cache_hits)} hits · ${formatNumber(stats.cache_misses)} misses`;
       $('#health-version').textContent = health.version || '—'; $('#health-simd').textContent = health.simd || '—'; $('#health-hnsw').textContent = stats.hnsw_enabled ? `Enabled · level ${stats.hnsw_max_level}` : 'Disabled';
       const latency = Number(stats.search_p50_us || 0); $('#health-latency').textContent = latency ? `${latency < 1000 ? `${latency} μs` : `${(latency / 1000).toFixed(1)} ms`} p50` : 'No samples yet';
-      $('#query-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      $('#query-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#distance-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       loadMetrics(request);
       await loadVectors();
     } catch (error) { if (request === state.overviewRequest) showConnectionError(error); }
@@ -1624,6 +1627,228 @@
       if (task) finishTask(task, task.cancelled ? 'Bulk update cancelled' : 'Bulk update stopped');
     } finally { if (!task || task.connectionGeneration === state.connectionGeneration) { button.disabled = false; syncSelectionUi(); } }
   }
+  function setToolMode(mode) {
+    state.toolMode = mode;
+    document.querySelectorAll('[data-tool-mode]').forEach((button) => button.classList.toggle('active', button.dataset.toolMode === mode));
+    $('#distance-form').hidden = mode !== 'distance';
+    $('#distance-results').hidden = mode !== 'distance';
+    $('#rerank-form').hidden = mode !== 'rerank';
+    $('#rerank-results').hidden = mode !== 'rerank';
+  }
+  function syncRerankTool() {
+    const method = $('#rerank-tool-method').value;
+    $('#rerank-tool-lambda-field').hidden = method !== 'diversity';
+    $('#rerank-tool-weights-field').hidden = method !== 'weighted';
+  }
+  async function runDistanceTool() {
+    const button = $('#distance-run'); let query; let candidates; let metric;
+    try {
+      query = parseQuery($('#distance-query').value.trim());
+      const raw = $('#distance-vectors').value.trim();
+      if (!raw) throw new Error('Enter at least one candidate vector.');
+      let parsed;
+      try { parsed = parseUserJson(raw); } catch { throw new Error('Candidate vectors must be valid JSON without duplicate keys.'); }
+      if (!Array.isArray(parsed) || !parsed.length) throw new Error('Candidate vectors must be a non-empty JSON array of arrays.');
+      if (parsed.length > 10000) throw new Error('Up to 10,000 candidate vectors are supported.');
+      parsed.forEach((row, index) => validateQueryVector(row, `Candidate ${index + 1}`));
+      candidates = parsed; metric = $('#distance-metric').value;
+    } catch (error) { toast(error.message); return; }
+    const request = ++state.toolRequest; state.toolController?.abort(); const controller = new AbortController(); state.toolController = controller;
+    button.disabled = true; button.innerHTML = '<span class="loader"></span> Computing…';
+    $('#distance-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Computing distances</strong></div>';
+    try {
+      const payload = { query, vectors: candidates }; if (metric) payload.metric = metric;
+      const data = await api('/api/distance', { method: 'POST', body: JSON.stringify(payload), signal: controller.signal });
+      if (request !== state.toolRequest) return;
+      const distances = data?.distances;
+      if (data?.success !== true || !Array.isArray(distances) || distances.length !== candidates.length || distances.some((value) => typeof value !== 'number' || !Number.isFinite(value))) throw new Error('Server returned an invalid distance response.');
+      $('#distance-results').innerHTML = `<div class="graph-result-heading"><strong>${formatNumber(distances.length)} distance${distances.length === 1 ? '' : 's'}</strong><span>${escapeHtml(String(data.metric || metric || 'default'))} · ${formatNumber(data.dimension)} dimensions</span></div>${distances.map((distance, index) => `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;Candidate ${index + 1}</div></div><span class="result-distance">${Number(distance).toFixed(5)}</span></div>`).join('')}`;
+      toast(`Computed ${formatNumber(distances.length)} distance${distances.length === 1 ? '' : 's'}`);
+    } catch (error) {
+      if (request === state.toolRequest && error.name !== 'AbortError') $('#distance-results').innerHTML = `<div class="results-placeholder"><strong>Distance calculation failed</strong><span>${escapeHtml(error.message)}</span></div>`;
+    } finally {
+      if (request === state.toolRequest) { button.disabled = false; button.innerHTML = `Compute distances ${icon('arrow-right', 'icon icon-xs')}`; state.toolController = null; }
+    }
+  }
+  async function runRerankTool() {
+    const button = $('#rerank-tool-run'); let candidates; let payload;
+    try {
+      const raw = $('#rerank-candidates').value.trim();
+      if (!raw) throw new Error('Enter at least one candidate.');
+      let parsed;
+      try { rejectDuplicateJsonKeys(raw); parsed = JSON.parse(preserveIdPrecision(raw)); } catch { throw new Error('Candidates must be valid JSON without duplicate keys.'); }
+      if (!Array.isArray(parsed) || !parsed.length) throw new Error('Candidates must be a non-empty JSON array.');
+      if (parsed.length > 10000) throw new Error('Up to 10,000 candidates are supported.');
+      candidates = parsed.map((item, index) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error(`Candidate ${index + 1} must be an object.`);
+        if (!validId(String(item.id ?? ''))) throw new Error(`Candidate ${index + 1} needs an unsigned 64-bit id.`);
+        if (typeof item.distance !== 'number' || !Number.isFinite(item.distance)) throw new Error(`Candidate ${index + 1} needs a finite distance.`);
+        return { id: String(item.id), distance: item.distance };
+      });
+      const method = $('#rerank-tool-method').value; const k = Number($('#rerank-tool-k').value);
+      if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
+      const include = $('#rerank-tool-include').checked;
+      payload = { candidates, method, k, includeMetadata: include, includeText: include };
+      if (method === 'diversity') {
+        const lambda = Number($('#rerank-tool-lambda').value);
+        if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) throw new Error('Diversity balance must be between 0 and 1.');
+        payload.lambda = lambda;
+      }
+      if (method === 'weighted') {
+        const weightsText = $('#rerank-tool-weights').value.trim();
+        if (!weightsText) throw new Error('Enter rerank weights as a JSON object, e.g. {"category": 0.5}.');
+        let weights;
+        try { weights = parseUserJson(weightsText); } catch { throw new Error('Rerank weights must be valid JSON without duplicate keys.'); }
+        if (!weights || Array.isArray(weights) || typeof weights !== 'object' || !Object.keys(weights).length) throw new Error('Rerank weights must be a non-empty JSON object.');
+        for (const [field, weight] of Object.entries(weights)) { if (!field || typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Rerank weights must map field names to finite numbers.'); }
+        payload.weights = weights;
+      }
+    } catch (error) { toast(error.message); return; }
+    const request = ++state.toolRequest; state.toolController?.abort(); const controller = new AbortController(); state.toolController = controller;
+    button.disabled = true; button.innerHTML = '<span class="loader"></span> Reranking…';
+    $('#rerank-results').innerHTML = '<div class="results-placeholder"><span class="loader"></span><strong>Reranking candidates</strong></div>';
+    try {
+      const data = await api('/api/rerank', { method: 'POST', body: JSON.stringify(payload), signal: controller.signal });
+      if (request !== state.toolRequest) return;
+      const results = data?.results;
+      if (data?.success !== true || !Array.isArray(results) || results.some((row) => !row || typeof row !== 'object' || !validId(String(row.id ?? '')) || typeof row.distance !== 'number' || !Number.isFinite(row.distance))) throw new Error('Server returned an invalid rerank response.');
+      $('#rerank-results').innerHTML = `<div class="graph-result-heading"><strong>${formatNumber(results.length)} ranked candidate${results.length === 1 ? '' : 's'}</strong><span>${escapeHtml(String(data.method || payload.method))}${payload.k < payload.candidates.length ? ` · top ${formatNumber(payload.k)}` : ''}</span></div>${results.map((row, index) => `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${Number(row.distance).toFixed(5)}</span></div>`).join('')}`;
+      toast(`Reranked ${formatNumber(results.length)} candidate${results.length === 1 ? '' : 's'}`);
+    } catch (error) {
+      if (request === state.toolRequest && error.name !== 'AbortError') $('#rerank-results').innerHTML = `<div class="results-placeholder"><strong>Rerank failed</strong><span>${escapeHtml(error.message)}</span></div>`;
+    } finally {
+      if (request === state.toolRequest) { button.disabled = false; button.innerHTML = `Rerank candidates ${icon('arrow-right', 'icon icon-xs')}`; state.toolController = null; }
+    }
+  }
+  function splitJsonArray(raw) {
+    const text = raw.trim();
+    if (text[0] !== '[') throw new Error('Records must be a JSON array.');
+    const items = [];
+    const skipSpace = (index) => { while (/\s/.test(text[index] || '')) index++; return index; };
+    const stringEnd = (start) => { let index = start + 1; while (index < text.length) { if (text[index] === '\\') index += 2; else if (text[index++] === '"') break; } return index; };
+    const valueEnd = (start) => {
+      let index = skipSpace(start); const first = text[index];
+      if (first === '"') return stringEnd(index);
+      if (first === '{' || first === '[') {
+        const stack = [first === '{' ? '}' : ']']; let inString = false;
+        for (index++; index < text.length; index++) {
+          const char = text[index];
+          if (inString) { if (char === '\\') index++; else if (char === '"') inString = false; }
+          else if (char === '"') inString = true;
+          else if (char === '{') stack.push('}');
+          else if (char === '[') stack.push(']');
+          else if (char === '}' || char === ']') { stack.pop(); if (!stack.length) return index + 1; }
+        }
+        return index;
+      }
+      while (index < text.length && !/[\s,}\]]/.test(text[index])) index++;
+      return index;
+    };
+    let index = skipSpace(1);
+    if (text[index] === ']') { index = skipSpace(index + 1); if (index !== text.length) throw new Error('Unexpected data after the record array.'); return items; }
+    while (index < text.length) {
+      const start = index; const end = valueEnd(start);
+      if (end <= start) throw new Error('Expected a JSON record.');
+      items.push(text.slice(start, end));
+      index = skipSpace(end);
+      if (text[index] === ',') { index = skipSpace(index + 1); continue; }
+      if (text[index] === ']') { index = skipSpace(index + 1); if (index !== text.length) throw new Error('Unexpected data after the record array.'); return items; }
+      throw new Error('Expected a comma or closing bracket between records.');
+    }
+    throw new Error('Unterminated record array.');
+  }
+  function validateBulkRecord(raw, index) {
+    const label = `Record ${index + 1}`;
+    try { rejectDuplicateJsonKeys(raw); } catch (error) { throw new Error(`${label} has invalid JSON: ${error.message}`); }
+    let record;
+    try { record = JSON.parse(preserveIdPrecision(raw)); } catch { throw new Error(`${label} is not valid JSON.`); }
+    if (!record || typeof record !== 'object' || Array.isArray(record)) throw new Error(`${label} must be a JSON object.`);
+    if (typeof record.id !== 'string' || !validId(record.id)) throw new Error(`${label} needs an unsigned 64-bit id.`);
+    if (!Array.isArray(record.vector) || !record.vector.length || record.vector.some((value) => typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) > 3.4028234663852886e38)) throw new Error(`${label} needs a non-empty vector array of finite float32 values.`);
+    if (state.stats?.dim && record.vector.length !== Number(state.stats.dim)) throw new Error(`${label} has ${record.vector.length} dimensions; this database expects ${state.stats.dim}.`);
+    const rawMetadata = rawObjectProperty(raw, 'metadata');
+    if (rawMetadata != null && rawMetadata !== 'null') {
+      let metadata;
+      try { metadata = parseUserJson(rawMetadata); } catch { throw new Error(`${label} metadata is invalid JSON or contains duplicate keys.`); }
+      if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error(`${label} metadata must be a JSON object.`);
+      validateMetadataKeys(metadata);
+      for (const [key, value] of Object.entries(metadata)) {
+        if (value === null || typeof value === 'object') throw new Error(`${label} metadata field “${key}” must be a scalar value.`);
+        if (typeof value === 'number') {
+          if (!Number.isFinite(value)) throw new Error(`${label} metadata number “${key}” must be finite.`);
+          const rawValue = rawObjectProperty(rawMetadata, key);
+          if (/^-?\d+$/.test(rawValue || '')) { const exact = BigInt(rawValue); if (exact < -(1n << 63n) || exact > (1n << 63n) - 1n) throw new Error(`${label} metadata integer “${key}” must fit signed 64-bit values.`); }
+        }
+      }
+    }
+    if (record.text != null && typeof record.text !== 'string') throw new Error(`${label} text must be a string.`);
+  }
+  function syncBulkVectorMode() {
+    $('#apply-bulk-vector').innerHTML = `${$('#bulk-vector-mode').value === 'upsert' ? 'Upsert' : 'Add'} vectors ${icon('arrow-right', 'icon icon-xs')}`;
+  }
+  function openBulkVectorModal() {
+    if (state.activeTask) { toast('Finish or cancel the current task first.'); return; }
+    $('#bulk-vector-form').reset(); $('#bulk-vector-mode').value = 'create'; $('#bulk-vector-threads').value = '0';
+    syncBulkVectorMode();
+    openModal('bulk-vector-modal');
+  }
+  function closeBulkVectorModal() { closeModal('bulk-vector-modal'); }
+  async function applyBulkVectors(event) {
+    event.preventDefault();
+    if (state.activeTask) { toast('Finish or cancel the current task first.'); return; }
+    const raw = $('#bulk-vector-input').value.trim(); let records;
+    try {
+      if (!raw) throw new Error('Paste at least one vector record.');
+      records = splitJsonArray(raw);
+      if (!records.length) throw new Error('The record array is empty.');
+      if (records.length > 100000) throw new Error('Up to 100,000 records can be sent at once.');
+      records.forEach((record, index) => validateBulkRecord(record, index));
+    } catch (error) { toast(error.message); return; }
+    const mode = $('#bulk-vector-mode').value; const threads = Number($('#bulk-vector-threads').value);
+    if (!Number.isInteger(threads) || threads < 0 || threads > 64) { toast('Threads must be between 0 and 64.'); return; }
+    if (mode === 'upsert' && !window.confirm(`Upsert ${formatNumber(records.length)} vectors? Existing IDs will be replaced.`)) return;
+    const button = $('#apply-bulk-vector'); button.disabled = true;
+    const path = mode === 'upsert' ? '/api/vectors/upsert' : '/api/vectors';
+    const action = mode === 'upsert' ? 'upserted' : 'added'; let task; let completed = 0; let inFlight = 0;
+    try {
+      task = beginTask(mode === 'upsert' ? 'Upserting vectors' : 'Adding vectors', records.length);
+      const sendBatch = async (batch) => {
+        ensureTaskActive(task);
+        const body = `{"vectors":[${batch.join(',')}]${threads ? `,"threads":${threads}` : ''}}`;
+        inFlight = batch.length;
+        let result;
+        try { result = await apiWithTaskRetry(task, path, { method: 'POST', body }); }
+        catch (error) {
+          if (error.status !== 413 || batch.length <= 1) throw error;
+          inFlight = 0;
+          const midpoint = Math.floor(batch.length / 2);
+          await sendBatch(batch.slice(0, midpoint)); await sendBatch(batch.slice(midpoint));
+          return;
+        }
+        ensureTaskActive(task);
+        const confirmed = mode === 'upsert' ? Number(result?.upserted) : Number(result?.added);
+        if (result?.success !== true || confirmed !== batch.length) throw new Error(`Server confirmed ${Number.isFinite(confirmed) ? formatNumber(confirmed) : 0} of ${formatNumber(batch.length)} records in this batch.`);
+        completed += batch.length; inFlight = 0; task.completed = completed; updateTask(task);
+      };
+      let batch = []; let batchBytes = 0; const maxBatchBytes = 768 * 1024; const maxBatchRecords = 1000; const encoder = new TextEncoder();
+      for (const record of records) {
+        const recordBytes = encoder.encode(record).length + 1;
+        if (batch.length && (batchBytes + recordBytes > maxBatchBytes || batch.length >= maxBatchRecords)) { await sendBatch(batch); batch = []; batchBytes = 0; }
+        batch.push(record); batchBytes += recordBytes;
+      }
+      if (batch.length) await sendBatch(batch);
+      ensureTaskActive(task);
+      if (completed !== records.length) throw new Error(`Server confirmed ${formatNumber(completed)} of ${formatNumber(records.length)} records.`);
+      closeBulkVectorModal(); state.offset = 0; $('#vector-filter').value = ''; await loadOverview();
+      toast(`${mode === 'upsert' ? 'Upserted' : 'Added'} ${formatNumber(completed)} vector${completed === 1 ? '' : 's'}`);
+      finishTask(task, mode === 'upsert' ? 'Bulk upsert complete' : 'Bulk add complete');
+    } catch (error) {
+      const uncertain = inFlight ? (error.status === 413 || error.status === 429 ? ` The current batch of ${formatNumber(inFlight)} records was rejected before processing; it was not written.` : ` The current batch of up to ${formatNumber(inFlight)} records may still be processed; check those IDs before retrying.`) : '';
+      if (error.name !== 'AbortError' || !task?.cancelled || inFlight) toast(`Bulk ${mode === 'upsert' ? 'upsert' : 'add'} ${task?.cancelled ? 'cancelled' : 'stopped'}${completed ? ` after ${formatNumber(completed)} confirmed records` : ''}${uncertain}${error.name === 'AbortError' ? '.' : `: ${error.message}`}`);
+      if (completed || task?.cancelled || inFlight) { state.offset = 0; await loadOverview(); }
+      if (task) finishTask(task, task.cancelled ? 'Bulk write cancelled' : 'Bulk write stopped');
+    } finally { if (!task || task.connectionGeneration === state.connectionGeneration) button.disabled = false; }
+  }
   $('#refresh-button').addEventListener('click', () => { state.offset = 0; loadOverview(); });
   function updateActiveNavigation() {
     const current = window.location.hash || '#overview';
@@ -1651,6 +1876,12 @@
   $('#search-pager-prev').addEventListener('click', () => pageSearch(-1));
   $('#search-pager-next').addEventListener('click', () => pageSearch(1));
   $('#open-metrics').addEventListener('click', () => openApiExplorer('GET', '/metrics', ''));
+  document.querySelectorAll('[data-tool-mode]').forEach((button) => button.addEventListener('click', () => setToolMode(button.dataset.toolMode)));
+  $('#distance-form').addEventListener('submit', (event) => { event.preventDefault(); runDistanceTool(); });
+  $('#rerank-tool-method').addEventListener('change', syncRerankTool); syncRerankTool();
+  $('#rerank-form').addEventListener('submit', (event) => { event.preventDefault(); runRerankTool(); });
+  $('#bulk-add-button').addEventListener('click', openBulkVectorModal); $('#close-bulk-vector').addEventListener('click', closeBulkVectorModal); $('#cancel-bulk-vector').addEventListener('click', closeBulkVectorModal); $('#bulk-vector-form').addEventListener('submit', applyBulkVectors); $('#bulk-vector-mode').addEventListener('change', syncBulkVectorMode);
+  setToolMode(state.toolMode);
   setSearchMode('vector');
   $('#cancel-task').addEventListener('click', () => { if ($('#cancel-task').textContent === 'Close') { $('#task-progress').hidden = true; return; } const task = state.activeTask; if (!task || task.cancelled) return; task.cancelled = true; task.controller.abort(); $('#cancel-task').disabled = true; $('#cancel-task').textContent = 'Stopping…'; $('#task-progress-title').textContent = `Stopping ${task.title.toLowerCase()}…`; $('#task-progress-detail').textContent = 'Stopped waiting for the current request. A request already received by the server may still finish; remaining batches will not run.'; });
   $('#select-page').addEventListener('change', (event) => { const boxes = [...document.querySelectorAll('[data-select-id]')]; if (event.target.checked && boxes.reduce((count, box) => count + Number(!state.selectedIds.has(box.dataset.selectId)), 0) + state.selectedIds.size > 100000) { event.target.checked = false; toast('Bulk actions are limited to 100,000 vectors.'); return; } boxes.forEach((box) => { if (event.target.checked) addSelectedId(box.dataset.selectId); else state.selectedIds.delete(box.dataset.selectId); }); syncSelectionUi(); });
@@ -1671,6 +1902,8 @@
   $('#batch-queries').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); runBatchSearch(); } });
   $('#query-input').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#search-form').requestSubmit(); } });
   $('#text-query').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#search-form').requestSubmit(); } });
+  ['#distance-query', '#distance-vectors'].forEach((selector) => $(selector).addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#distance-form').requestSubmit(); } }));
+  $('#rerank-candidates').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#rerank-form').requestSubmit(); } });
   document.querySelectorAll('[data-search-mode]').forEach((button) => button.addEventListener('click', () => setSearchMode(button.dataset.searchMode)));
   $('#export-button').addEventListener('click', exportVectors); $('#import-button').addEventListener('click', () => {
     if (state.activeTask) { toast('Finish or cancel the current task first.'); return; }

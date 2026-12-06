@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Distance, Rerank & Bulk Create (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
+  - Added a **Distance & rerank** panel. The distance tab calls `POST /api/distance` with a query vector and up to 10,000 candidate vectors, forwards any supported metric, and renders each computed distance. The rerank tab calls `POST /api/rerank` with existing `{id, distance}` candidates and supports `standard`, `diversity` (MMR `lambda`), and `weighted` (metadata `weights`) methods, an optional result limit, and metadata/text enrichment.
+  - Added **Bulk add** to the Vectors toolbar: paste a JSON array of records, choose add or upsert mode and a thread count, and Studio validates every record (unsigned 64-bit ID, float32 vector with the database dimension, scalar metadata, string text), splits large arrays into bounded batches, retries rate-limited requests, and reports progress through the task bar. Add mode surfaces duplicate-ID conflicts; upsert mode replaces matching records.
+  - Added a **Distance & rerank** sidebar entry and `#tools` anchor, plus tool-mode switching that keeps the distance and rerank forms in sync with their active tab.
 - **Studio Icon System (`studio/index.html`, `studio/app.js`, `studio/style.css`)**:
   - Replaced the mixed Unicode glyphs with one inline SVG sprite (36 symbols, 24×24 viewBox, 1.8px `currentColor` strokes, round caps/joins) rendered through a shared `icon()` helper.
   - Added size tokens (`icon-xs` 11px, `icon-sm` 13px, `icon-md` 19px, plus per-context sizes for nav, metrics, toolbar, row actions, pagination, and modals) so every icon is optically aligned instead of inheriting mismatched font metrics.
