@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **BM25 Batch Existence Check (`include/nbase.h`, `include/nbase.hpp`, `src/bm25.c`, `tests/test_bm25.c`, `docs/api-reference.md`)**:
+  - Added single-lock `nbase_bm25_contains_batch` and C++17 RAII `Bm25::contains_batch` for batch document existence checks (completing `contains_batch` parity across all standalone indexes).
+  - Added `test_bm25_contains_batch_and_tsan` covering validation, edge cases (`count == 0`, `0ULL`/`UINT64_MAX`, tombstones, duplicates), post-compact checks, and concurrent TSan readers/writers.
 - **LSH Batch Existence & By-ID Radius Search (`include/nbase.h`, `include/nbase.hpp`, `src/lsh.c`, `tests/test_lsh.c`, `docs/api-reference.md`)**:
   - Added single-lock `nbase_lsh_contains_batch`, `nbase_lsh_find_similar_radius`, and parallel work-stealing `nbase_lsh_find_similar_radius_batch` (sharing `lsh_find_similar_internal` / `lsh_find_similar_batch_internal`), plus C++17 RAII `Lsh::contains_batch`, `Lsh::find_similar_radius`, and `Lsh::find_similar_radius_batch`.
   - Added `test_lsh_contains_batch_and_find_similar_radius_tsan`.

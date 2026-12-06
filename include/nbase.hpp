@@ -1193,6 +1193,24 @@ class Bm25 {
 
   bool contains(uint64_t id) const { return nbase_bm25_contains(ptr_, id); }
 
+  std::vector<bool> contains_batch(
+      const std::vector<uint64_t> &ids, uint32_t *out_existing_count = nullptr) const {
+    size_t n = ids.size();
+    std::vector<bool> res(n, false);
+    if (n == 0U) {
+      detail::check(nbase_bm25_contains_batch(
+          ptr_, nullptr, 0U, nullptr, out_existing_count));
+      return res;
+    }
+    std::unique_ptr<bool[]> buf(new bool[n]);
+    detail::check(nbase_bm25_contains_batch(
+        ptr_, ids.data(), static_cast<uint32_t>(n), buf.get(), out_existing_count));
+    for (size_t i = 0U; i < n; ++i) {
+      res[i] = buf[i];
+    }
+    return res;
+  }
+
   void remove(uint64_t id) { detail::check(nbase_bm25_delete(ptr_, id)); }
 
   uint32_t delete_batch(const std::vector<uint64_t> &ids) {

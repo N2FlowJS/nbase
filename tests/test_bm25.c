@@ -565,6 +565,111 @@ static void test_bm25_search_batch_filtered_and_tsan(void) {
   nbase_bm25_destroy(bm25);
 }
 
+typedef struct bm25_contains_batch_tsan_ctx {
+  nbase_bm25_t *bm25;
+  atomic_bool stop;
+  atomic_int errors;
+} bm25_contains_batch_tsan_ctx_t;
+
+static void *bm25_contains_batch_reader_fn(void *raw) {
+  bm25_contains_batch_tsan_ctx_t *ctx = (bm25_contains_batch_tsan_ctx_t *)raw;
+  static const uint64_t qids[5] = {0ULL, 10ULL, 999ULL, 100ULL, UINT64_MAX};
+  while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+    bool found[5] = {false, false, false, false, false};
+    uint32_t ex_cnt = 0U;
+    if (nbase_bm25_contains_batch(ctx->bm25, qids, 5U, found, &ex_cnt) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    if (!found[0] || !found[1] || found[2] || !found[4]) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    uint32_t cnt_true = 0U;
+    for (uint32_t i = 0U; i < 5U; i++) {
+      if (found[i]) {
+        cnt_true++;
+      }
+    }
+    if (ex_cnt != cnt_true) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+  }
+  return NULL;
+}
+
+static void test_bm25_contains_batch_and_tsan(void) {
+  nbase_bm25_t *bm25 = NULL;
+  ASSERT_STATUS(nbase_bm25_create(1.5f, 0.75f, &bm25), NBASE_OK);
+
+  static const uint64_t init_ids[5] = {0ULL, 10ULL, 20ULL, 30ULL, UINT64_MAX};
+  static const char *const init_texts[5] = {
+      "zero id document",
+      "ten vector simd",
+      "twenty bm25 inverted",
+      "thirty deleted later",
+      "max uint64 id document",
+  };
+  ASSERT_STATUS(nbase_bm25_index_batch(bm25, init_ids, init_texts, 5U), NBASE_OK);
+  ASSERT_STATUS(nbase_bm25_delete(bm25, 30ULL), NBASE_OK);
+
+  /* Argument validation & count == 0 */
+  uint32_t ex_cnt = 77U;
+  ASSERT_STATUS(nbase_bm25_contains_batch(bm25, NULL, 0U, NULL, &ex_cnt), NBASE_OK);
+  ASSERT_EQ_U64(ex_cnt, 0ULL);
+  ASSERT_STATUS(nbase_bm25_contains_batch(bm25, NULL, 0U, NULL, NULL), NBASE_OK);
+  bool dummy_found[2] = {false, false};
+  uint64_t dummy_ids[2] = {0ULL, 10ULL};
+  ASSERT_STATUS(
+      nbase_bm25_contains_batch(NULL, dummy_ids, 2U, dummy_found, &ex_cnt),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_bm25_contains_batch(bm25, NULL, 1U, dummy_found, &ex_cnt),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_bm25_contains_batch(bm25, dummy_ids, 1U, NULL, &ex_cnt),
+      NBASE_ERR_INVALID_ARG);
+
+  /* Mixed existing, tombstoned, missing, and duplicate IDs */
+  uint64_t qids[7] = {0ULL, 30ULL, 999ULL, UINT64_MAX, 10ULL, 10ULL, 20ULL};
+  bool found[7] = {false, true, true, false, false, false, false};
+  ASSERT_STATUS(nbase_bm25_contains_batch(bm25, qids, 7U, found, &ex_cnt), NBASE_OK);
+  ASSERT_TRUE(found[0] == true);
+  ASSERT_TRUE(found[1] == false);
+  ASSERT_TRUE(found[2] == false);
+  ASSERT_TRUE(found[3] == true);
+  ASSERT_TRUE(found[4] == true);
+  ASSERT_TRUE(found[5] == true);
+  ASSERT_TRUE(found[6] == true);
+  ASSERT_EQ_U64(ex_cnt, 5ULL);
+
+  /* out_existing_count == NULL and post-compact check */
+  ASSERT_STATUS(nbase_bm25_compact(bm25), NBASE_OK);
+  memset(found, 0, sizeof(found));
+  ASSERT_STATUS(nbase_bm25_contains_batch(bm25, qids, 7U, found, NULL), NBASE_OK);
+  ASSERT_TRUE(found[0] && !found[1] && !found[2] && found[3] && found[4] && found[5] && found[6]);
+
+  /* TSan concurrent readers vs index/delete writer */
+  bm25_contains_batch_tsan_ctx_t ctx = {bm25, false, 0};
+  pthread_t r1, r2;
+  ASSERT_TRUE(pthread_create(&r1, NULL, bm25_contains_batch_reader_fn, &ctx) == 0);
+  ASSERT_TRUE(pthread_create(&r2, NULL, bm25_contains_batch_reader_fn, &ctx) == 0);
+  for (uint32_t step = 0U; step < 20U; step++) {
+    ASSERT_STATUS(nbase_bm25_index(bm25, 100ULL, "concurrent bm25 contains batch"), NBASE_OK);
+    if ((step % 2U) == 1U) {
+      nbase_status_t dst = nbase_bm25_delete(bm25, 100ULL);
+      ASSERT_TRUE(dst == NBASE_OK || dst == NBASE_ERR_NOT_FOUND);
+    }
+  }
+  atomic_store_explicit(&ctx.stop, true, memory_order_relaxed);
+  pthread_join(r1, NULL);
+  pthread_join(r2, NULL);
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&ctx.errors, memory_order_relaxed), 0ULL);
+
+  nbase_bm25_destroy(bm25);
+}
+
 void test_bm25_run(void) {
   RUN_TEST(test_bm25_index_search_delete_and_persistence);
   RUN_TEST(test_hybrid_rrf_fusion);
@@ -572,4 +677,5 @@ void test_bm25_run(void) {
   RUN_TEST(test_bm25_delete_batch_and_errors);
   RUN_TEST(test_bm25_stats_get_batch_and_search_scratch_tsan);
   RUN_TEST(test_bm25_search_batch_filtered_and_tsan);
+  RUN_TEST(test_bm25_contains_batch_and_tsan);
 }

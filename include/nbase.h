@@ -960,6 +960,12 @@ nbase_status_t nbase_bm25_get_batch(
     bool *out_found);
 void nbase_free_texts(char **texts, uint32_t count);
 bool nbase_bm25_contains(const nbase_bm25_t *bm25, uint64_t id);
+nbase_status_t nbase_bm25_contains_batch(
+    const nbase_bm25_t *bm25,
+    const uint64_t *ids,
+    uint32_t count,
+    bool *out_found,
+    uint32_t *out_existing_count);
 nbase_status_t nbase_bm25_delete(nbase_bm25_t *bm25, uint64_t id);
 nbase_status_t nbase_bm25_delete_batch(nbase_bm25_t *bm25, const uint64_t *ids, uint32_t count, uint32_t *out_deleted);
 nbase_status_t nbase_bm25_list_ids(
