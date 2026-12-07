@@ -193,7 +193,7 @@
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const icon = (name, className = 'icon') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const vectorLink = (id) => `<button class="id-chip id-link" data-edit="${escapeHtml(id)}" title="Open vector ${escapeHtml(id)}">${escapeHtml(id)}</button>`;
-  const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
+  const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}${resultVectorHtml(row)}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
   const validId = (value) => /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
   const rawIdBody = (id, fields = {}) => JSON.stringify({ id: String(id), ...fields });
   function preserveIdPrecision(json, { preserveMetadata = true } = {}) {
@@ -453,6 +453,7 @@
   }
   function metadataLabel(meta) { if (!meta || typeof meta !== 'object') return '—'; if (containsUnsafeInteger(meta)) return 'Large integer — inspect raw JSON'; const entries = Object.entries(meta); if (!entries.length) return '—'; const [key, value] = entries[0]; return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}${entries.length > 1 ? ` +${entries.length - 1}` : ''}`; }
   function vectorPreview(vector) { if (!Array.isArray(vector)) return '<span class="preview-more">—</span>'; const vals = vector.slice(0, 4); return `<span class="vector-preview">${vals.map((v, i) => `<i style="--h:${Math.max(2, Math.min(12, Math.abs(Number(v) || 0) * 10))}px" title="${escapeHtml(v)}"></i>`).join('')}<span class="preview-more">${vector.length}d</span></span>`; }
+  function resultVectorHtml(row) { return Array.isArray(row.vector) ? `<div class="result-vector">${vectorPreview(row.vector)}</div>` : ''; }
   function vectorRowHtml(row, { forceShow = false } = {}) {
     const showMetadata = forceShow || state.includeMetadata;
     const showText = forceShow || state.includeText;
@@ -587,6 +588,7 @@
         if ($('#skip-cache').checked) payload.skipCache = true;
         if (metric) payload.metric = metric;
       }
+      if ($('#include-vectors').checked) payload.includeVectors = true;
       if (filters) payload.filters = '__NBASE_RAW_FILTERS__';
       let requestBody = JSON.stringify(payload);
       if (filters) requestBody = requestBody.replace('"filters":"__NBASE_RAW_FILTERS__"', `"filters":${filterText}`);
@@ -613,7 +615,6 @@
     }
     state.searchMode = mode;
     document.querySelectorAll('[data-search-mode]').forEach((button) => button.classList.toggle('active', button.dataset.searchMode === mode));
-    const vectorLike = mode === 'vector' || mode === 'hybrid' || mode === 'radius';
     $('#vector-query-field').hidden = mode === 'text' || mode === 'metadata';
     $('#text-query-field').hidden = mode === 'vector' || mode === 'metadata' || mode === 'radius';
     $('#metric-field').hidden = mode === 'text' || mode === 'metadata';
@@ -621,7 +622,7 @@
     $('#radius-controls').hidden = mode !== 'radius';
     $('#metadata-controls').hidden = mode !== 'metadata';
     $('#k-field').hidden = mode === 'metadata' || mode === 'radius';
-    $('#vector-advanced').hidden = !vectorLike;
+    $('#vector-advanced').hidden = false;
     $('#max-distance-field').hidden = mode !== 'vector';
     $('#reranking-field').hidden = mode !== 'vector';
     $('#rrf-k-field').hidden = mode !== 'hybrid';
@@ -713,7 +714,9 @@
     const button = $('#batch-run'); button.disabled = false; button.innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`;
     $('#batch-results').innerHTML = '<div class="results-placeholder"><strong>Ready for batch search</strong><span>Choose a mode and enter queries.</span></div>';
     $('#batch-alpha-field').hidden = !isHybrid; $('#batch-distance-field').hidden = isText || isHybrid;
-    $('#batch-advanced').hidden = isText; $('#batch-rrf-field').hidden = !isHybrid;
+    $('#batch-advanced').hidden = false; $('#batch-rrf-field').hidden = !isHybrid;
+    $('#batch-mode-field').hidden = isText; $('#batch-ef-field').hidden = isText;
+    $('#batch-metric-field').hidden = isText; $('#batch-skip-cache').closest('label').hidden = isText;
     $('#batch-k-label').innerHTML = isRadius ? 'MAX RESULTS' : 'RESULTS <small>k</small>';
     $('#batch-k').max = '10000';
     $('#batch-query-hint').textContent = isText ? 'JSON array of strings' : isHybrid ? 'JSON array of {query?, text?} objects' : 'JSON array of vectors';
@@ -740,7 +743,7 @@
     let filters; const filterText = $('#batch-filters').value.trim();
     try { if (filterText) { filters = parseUserJson(filterText); if (!filters || (Array.isArray(filters) && !filters.length) || typeof filters !== 'object') throw new Error('Metadata filter must be a JSON object or condition array.'); } } catch (error) { toast(error instanceof SyntaxError ? 'Metadata filter must be valid JSON without duplicate object keys.' : error.message); return; }
     const path = mode === 'text' ? '/api/search/text/batch' : mode === 'hybrid' ? '/api/search/hybrid/batch' : mode === 'radius' ? '/api/search/radius/batch' : '/api/search/batch';
-    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: true, includeText: mode === 'text' || mode === 'hybrid', threads };
+    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: true, includeText: mode === 'text' || mode === 'hybrid', includeVectors: $('#batch-include-vectors').checked, threads };
     if (mode === 'vector' && $('#batch-distance').value.trim()) payload.maxDistance = Number($('#batch-distance').value);
     if (mode === 'hybrid') payload.alpha = Number($('#batch-alpha').value);
     if (mode !== 'text') {
@@ -787,7 +790,7 @@
       const batches = await runQueries(queries);
       if (request !== state.batchRequest) return;
       const queryLabel = (query, index) => mode === 'text' ? query : mode === 'hybrid' ? (query.text || (query.query ? `Vector query (${query.query.length}d)` : `Query ${index + 1}`)) : `Vector query (${query.length}d)`;
-      $('#batch-results').innerHTML = batches.map((hits, index) => `<article class="batch-result"><div class="batch-result-heading"><strong>${String(index + 1).padStart(2, '0')} · ${escapeHtml(queryLabel(queries[index], index))}</strong><span>${formatNumber(hits.length)} matches</span></div>${hits.length ? hits.map((hit) => `<div class="result-row"><div><div class="result-id">${vectorLink(hit.id)}</div>${hit.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(hit.metadata))}</div>` : hit.text ? `<div class="result-meta">${escapeHtml(hit.text)}</div>` : ''}</div><span class="result-distance">${hit.distance == null ? Number(hit.score || 0).toFixed(5) : Number(hit.distance).toFixed(5)}</span></div>`).join('') : '<div class="batch-no-hits">No matches</div>'}</article>`).join('') || '<div class="results-placeholder"><strong>No results</strong></div>';
+      $('#batch-results').innerHTML = batches.map((hits, index) => `<article class="batch-result"><div class="batch-result-heading"><strong>${String(index + 1).padStart(2, '0')} · ${escapeHtml(queryLabel(queries[index], index))}</strong><span>${formatNumber(hits.length)} matches</span></div>${hits.length ? hits.map((hit) => `<div class="result-row"><div><div class="result-id">${vectorLink(hit.id)}</div>${hit.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(hit.metadata))}</div>` : hit.text ? `<div class="result-meta">${escapeHtml(hit.text)}</div>` : ''}${resultVectorHtml(hit)}</div><span class="result-distance">${hit.distance == null ? Number(hit.score || 0).toFixed(5) : Number(hit.distance).toFixed(5)}</span></div>`).join('') : '<div class="batch-no-hits">No matches</div>'}</article>`).join('') || '<div class="results-placeholder"><strong>No results</strong></div>';
       toast(`Batch complete · ${queries.length} queries`);
     } catch (error) { if (request === state.batchRequest) $('#batch-results').innerHTML = `<div class="results-placeholder"><strong>Batch search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
     finally { if (request === state.batchRequest) { button.disabled = false; button.innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`; state.batchController = null; } }
@@ -1465,6 +1468,7 @@
     if (efSearch) { const ef = Number(efSearch); if (!Number.isInteger(ef) || ef < 1 || ef > 100000) throw new Error('efSearch must be an integer between 1 and 100,000.'); payload.efSearch = ef; }
     if ($('#skip-cache').checked) payload.skipCache = true;
     const metric = $('#search-metric').value; if (metric) payload.metric = metric;
+    if ($('#include-vectors').checked) payload.includeVectors = true;
     const maxDistanceField = $('#max-distance');
     if (maxDistanceField && !$('#max-distance-field').hidden && maxDistanceField.value.trim()) {
       const distance = Number(maxDistanceField.value.trim());

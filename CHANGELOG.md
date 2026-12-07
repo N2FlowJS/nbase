@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Search Result Vectors (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
+  - Added an **Include vectors in results** toggle to the search and batch-search advanced options. Studio forwards `includeVectors: true` to vector, radius, hybrid, text, metadata, batch-search, and find-similar requests, then renders the returned vectors as compact preview bars beside each match.
+  - Advanced options stay visible in text and metadata modes so the result-vector toggle remains available everywhere; controls that do not apply to the active mode stay hidden.
 - **Automated Node.js & Python SDK Tests & CI Integration (`sdk/nodejs/test/client.test.js`, `sdk/nodejs/package.json`, `sdk/python/tests/test_client.py`, `.github/workflows/ci.yml`, `docs/sdks.md`)**:
   - Added dependency-free Node.js (`node:test` + `node:http`) and Python (`unittest` + `http.server`) SDK test suites covering local input validation, full `uint64` ID and signed 64-bit metadata integer precision, HTTP redirect rejection, `prefix`/`suffix` filter operators, `searchMetadata`/`search_metadata` `offset` pagination, `patch`/`patchMany`, batch CRUD, search/distance/rerank helpers, NDJSON export/import, and `NBaseError` partial-write reporting.
   - Added `npm test` (`node --test`) to `sdk/nodejs/package.json`, a `sdk-tests` job to `.github/workflows/ci.yml`, and SDK test commands to `docs/sdks.md`.

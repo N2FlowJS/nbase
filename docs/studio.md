@@ -66,11 +66,11 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks and add/upsert modes.
 - Vector, BM25 text, hybrid, metadata, and radius search with filters.
-- Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, and reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`).
+- Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`), and optional vectors in results (`includeVectors`), rendered as compact previews.
 - Paginated metadata search with offset/page-size controls and a result pager.
-- Find-similar for a single row through `POST /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, maximum distance, search mode, `efSearch`, and `skipCache`.
+- Find-similar for a single row through `POST /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, maximum distance, search mode, `efSearch`, `skipCache`, and optional vectors in results.
 - Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion.
-- Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, maximum distance for vector/radius batches, hybrid `rrfK`).
+- Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, maximum distance for vector/radius batches, hybrid `rrfK`, and optional vectors in results).
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
 - Interactive API playground covering the endpoint surface, including `HEAD`, per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
