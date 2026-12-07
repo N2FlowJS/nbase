@@ -415,6 +415,9 @@ static nbase_status_t pdb_load_partition(nbase_pdb_t *pdb, pdb_part_t *part) {
   free(part_dir);
 
   if (st == NBASE_ERR_NOT_FOUND) {
+    if (part->active_vectors > 0ULL) {
+      return NBASE_ERR_CORRUPT;
+    }
     nbase_config_t pcfg = pdb_make_part_config(pdb, part->part_id);
     st = nbase_create(&pcfg, &db);
     if (st == NBASE_OK) {
@@ -423,6 +426,12 @@ static nbase_status_t pdb_load_partition(nbase_pdb_t *pdb, pdb_part_t *part) {
   }
   if (st != NBASE_OK) {
     return st;
+  }
+  uint64_t actual_count = 0ULL;
+  st = nbase_count(db, NULL, &actual_count);
+  if (st != NBASE_OK || actual_count != part->active_vectors) {
+    nbase_close(db);
+    return (st != NBASE_OK) ? st : NBASE_ERR_CORRUPT;
   }
 
   part->db = db;

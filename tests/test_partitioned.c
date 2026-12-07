@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static void test_pdb_durable_eviction_and_partition_ids(void) {
   char dir[128];
@@ -1438,6 +1439,153 @@ static void test_pdb_find_similar_radius_batch_multi_partition_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+static void test_pdb_io_errors_corrupt_partition_and_recovery(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(4U);
+  cfg.partition_capacity = 2U;
+  cfg.max_active_partitions = 1U;
+  cfg.seed = 6161ULL;
+
+  /* 1. Eviction & save I/O error preservation + recovery. */
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  float v3[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+  float v4[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  float v1_upd[4] = {2.0f, 0.0f, 0.0f, 0.0f};
+  float v2_upd[4] = {0.0f, 2.0f, 0.0f, 0.0f};
+
+  ASSERT_STATUS(nbase_pdb_add(pdb, 1ULL, v1, 4U), NBASE_OK);
+
+  /* Obstruct p_0 directory creation with a regular file so pdb_save_part fails with NBASE_ERR_IO. */
+  char p0_dir[256];
+  snprintf(p0_dir, sizeof(p0_dir), "%s/p_0", dir);
+  test_rm_rf(p0_dir);
+  FILE *blocker = fopen(p0_dir, "wb");
+  ASSERT_TRUE(blocker != NULL);
+  ASSERT_TRUE(fputc('x', blocker) != EOF);
+  fclose(blocker);
+
+  /* Adding {2, 3, 4}: id=2 fills part_000000, then rollover to part_000001 fails on eviction save. */
+  const uint64_t add_ids[3] = {2ULL, 3ULL, 4ULL};
+  float add_vecs[3 * 4];
+  memcpy(add_vecs + 0U, v2, sizeof(v2));
+  memcpy(add_vecs + 4U, v3, sizeof(v3));
+  memcpy(add_vecs + 8U, v4, sizeof(v4));
+  uint32_t added = 99U;
+  ASSERT_STATUS(nbase_pdb_add_batch_ex(pdb, add_ids, add_vecs, 3U, 4U, 2U, &added), NBASE_ERR_IO);
+  ASSERT_EQ_U64(added, 1ULL);
+
+  nbase_pdb_stats_t st;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_vectors, 2ULL);
+  ASSERT_EQ_U64(st.total_partitions, 1ULL);
+  ASSERT_EQ_U64(st.loaded_partitions, 1ULL);
+  ASSERT_EQ_U64(st.eviction_count, 0ULL);
+
+  const uint64_t check_ids[4] = {1ULL, 2ULL, 3ULL, 4ULL};
+  bool found[4] = {false};
+  uint32_t found_cnt = 0U;
+  ASSERT_STATUS(nbase_pdb_contains_batch(pdb, check_ids, 4U, found, &found_cnt), NBASE_OK);
+  ASSERT_EQ_U64(found_cnt, 2ULL);
+  ASSERT_TRUE(found[0] && found[1] && !found[2] && !found[3]);
+
+  /* Upsert {1, 2, 3}: updates 1 & 2 in part_000000, then fails adding 3 on eviction save. */
+  const uint64_t ups_ids[3] = {1ULL, 2ULL, 3ULL};
+  float ups_vecs[3 * 4];
+  memcpy(ups_vecs + 0U, v1_upd, sizeof(v1_upd));
+  memcpy(ups_vecs + 4U, v2_upd, sizeof(v2_upd));
+  memcpy(ups_vecs + 8U, v3, sizeof(v3));
+  uint32_t applied = 99U;
+  ASSERT_STATUS(nbase_pdb_upsert_batch_ex(pdb, ups_ids, ups_vecs, 3U, 4U, 2U, &applied), NBASE_ERR_IO);
+  ASSERT_EQ_U64(applied, 2ULL);
+  uint64_t total_cnt = 0ULL;
+  ASSERT_STATUS(nbase_pdb_count(pdb, NULL, &total_cnt), NBASE_OK);
+  ASSERT_EQ_U64(total_cnt, 2ULL);
+
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_ERR_IO);
+
+  /* Remove the obstructing file -> save & subsequent rollover recover cleanly. */
+  ASSERT_TRUE(unlink(p0_dir) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 3ULL, v3, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_vectors, 3ULL);
+  ASSERT_EQ_U64(st.total_partitions, 2ULL);
+  ASSERT_TRUE(st.eviction_count >= 1ULL);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* 2. Corrupt partition vectors.nbv -> accessing evicted partition returns NBASE_ERR_CORRUPT. */
+  char snap_dir[128];
+  ASSERT_TRUE(test_make_tmpdir(snap_dir, sizeof(snap_dir)));
+  char p0_vec[512];
+  snprintf(p0_vec, sizeof(p0_vec), "%s/vectors.nbv", p0_dir);
+
+  ASSERT_TRUE(test_flip_file_byte(p0_vec, 16L));
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  float out_v[4] = {0};
+  ASSERT_STATUS(nbase_pdb_get(pdb, 1ULL, out_v, 4U), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  ASSERT_TRUE(test_flip_file_byte(p0_vec, 16L));
+
+  /* 3. Missing partition directory when active_vectors > 0 -> NBASE_ERR_CORRUPT (never silent empty DB). */
+  test_rm_rf(p0_dir);
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_get(pdb, 1ULL, out_v, 4U), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* Missing active partition directory on open -> nbase_pdb_open fails with NBASE_ERR_CORRUPT. */
+  char p1_dir[256];
+  snprintf(p1_dir, sizeof(p1_dir), "%s/p_1", dir);
+  test_rm_rf(p1_dir);
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_ERR_CORRUPT);
+
+  /* 4. Partition count mismatch vs manifest.nbp -> NBASE_ERR_CORRUPT. */
+  nbase_pdb_t *pdb2 = NULL;
+  ASSERT_STATUS(nbase_pdb_open(snap_dir, &cfg, &pdb2), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb2, 10ULL, v1, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_save(pdb2), NBASE_OK);
+  /* Save a stale 1-vector copy of p_0/vectors.nbv, then add id=11 and id=12 (rolling to p_1). */
+  char snap_p0[256], snap_p0_vec[512], stale_vec[256];
+  snprintf(snap_p0, sizeof(snap_p0), "%s/p_0", snap_dir);
+  snprintf(snap_p0_vec, sizeof(snap_p0_vec), "%s/vectors.nbv", snap_p0);
+  snprintf(stale_vec, sizeof(stale_vec), "%s/stale_vectors.nbv", snap_dir);
+  FILE *src = fopen(snap_p0_vec, "rb");
+  FILE *dst = fopen(stale_vec, "wb");
+  ASSERT_TRUE(src != NULL && dst != NULL);
+  int ch = 0;
+  while ((ch = fgetc(src)) != EOF) {
+    ASSERT_TRUE(fputc(ch, dst) != EOF);
+  }
+  fclose(src);
+  fclose(dst);
+
+  ASSERT_STATUS(nbase_pdb_add(pdb2, 11ULL, v2, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb2, 12ULL, v3, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb2), NBASE_OK);
+
+  /* Replace part_000000/vectors.nbv with the stale 1-vector file (manifest expects 2). */
+  src = fopen(stale_vec, "rb");
+  dst = fopen(snap_p0_vec, "wb");
+  ASSERT_TRUE(src != NULL && dst != NULL);
+  while ((ch = fgetc(src)) != EOF) {
+    ASSERT_TRUE(fputc(ch, dst) != EOF);
+  }
+  fclose(src);
+  fclose(dst);
+
+  ASSERT_STATUS(nbase_pdb_open(snap_dir, &cfg, &pdb2), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_get(pdb2, 10ULL, out_v, 4U), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_pdb_close(pdb2), NBASE_OK);
+
+  test_rm_rf(snap_dir);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1455,4 +1603,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_contains_batch_and_tsan);
   RUN_TEST(test_pdb_find_similar_radius_multi_partition_and_tsan);
   RUN_TEST(test_pdb_find_similar_radius_batch_multi_partition_and_tsan);
+  RUN_TEST(test_pdb_io_errors_corrupt_partition_and_recovery);
 }
