@@ -60,3 +60,22 @@ jobs:
             $(PKG_CONFIG_PATH=/tmp/nbase-stage/lib/pkgconfig pkg-config --define-prefix --cflags --libs libnbase) \
             -Wl,-rpath,/tmp/nbase-stage/lib -o /tmp/cpp_smoke
           /tmp/cpp_smoke
+
+  sdk-tests:
+    name: Node.js & Python SDKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test Node.js SDK
+        run: npm test
+        working-directory: sdk/nodejs
+      - name: Test Python SDK
+        run: python3 -m unittest discover -s tests -v
+        working-directory: sdk/python

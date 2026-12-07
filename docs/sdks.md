@@ -76,3 +76,12 @@ For write failures that occur after some vectors were applied, the payload conta
 ## Compatibility
 
 The SDKs target the current `nbased` REST API. The npm package keeps the name `@n2flowjs/nbase`, but its former embedded TypeScript database API has been replaced by this REST client, which is a breaking change. See the [migration guide](migration.md) for legacy environment variables and code mappings.
+
+## Running SDK Tests
+
+Both SDK test suites use only language-builtin test runners (`node:test` and `unittest`) with no external dependencies:
+
+```bash
+npm --prefix sdk/nodejs test
+python3 -m unittest discover -s sdk/python/tests -t sdk/python -v
+```
