@@ -114,6 +114,31 @@ if(NBASE_BUILD_TESTS)
   target_link_libraries(test_nbase PRIVATE nbase_static m Threads::Threads)
   target_link_options(test_nbase PRIVATE ${NBASE_LINK_OPTIONS})
   add_test(NAME nbase_suite COMMAND test_nbase)
+
+  include(CheckLanguage)
+  check_language(CXX)
+  if(CMAKE_CXX_COMPILER)
+    enable_language(CXX)
+    add_executable(test_nbase_cpp tests/test_cpp.cpp)
+    set_target_properties(test_nbase_cpp PROPERTIES
+      CXX_STANDARD 17
+      CXX_STANDARD_REQUIRED ON
+      CXX_EXTENSIONS OFF
+    )
+    target_compile_definitions(test_nbase_cpp PRIVATE _POSIX_C_SOURCE=200809L)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(test_nbase_cpp PRIVATE -Wall -Wextra -Wpedantic -Werror)
+      if(NBASE_ENABLE_SANITIZERS)
+        target_compile_options(test_nbase_cpp PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1)
+      elseif(NBASE_ENABLE_TSAN)
+        target_compile_options(test_nbase_cpp PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+      endif()
+    endif()
+    target_include_directories(test_nbase_cpp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_nbase_cpp PRIVATE nbase_static m Threads::Threads)
+    target_link_options(test_nbase_cpp PRIVATE ${NBASE_LINK_OPTIONS})
+    add_test(NAME nbase_cpp_suite COMMAND test_nbase_cpp)
+  endif()
 endif()
 
 if(NBASE_BUILD_BENCH)

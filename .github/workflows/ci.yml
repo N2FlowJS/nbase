@@ -51,15 +51,14 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-      - name: C++17 pkg-config Smoke
+      - name: C++17 pkg-config Test
         if: matrix.cpp_smoke
         run: |
           cmake --install build --prefix /tmp/nbase-stage
-          printf '#include "nbase.hpp"\nint main(){auto db=nbase::Database::create(4);return db.stats().dim==4?0:1;}\n' > /tmp/cpp_smoke.cpp
-          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror /tmp/cpp_smoke.cpp \
+          g++ -std=c++17 -Wall -Wextra -Wpedantic -Werror tests/test_cpp.cpp \
             $(PKG_CONFIG_PATH=/tmp/nbase-stage/lib/pkgconfig pkg-config --define-prefix --cflags --libs libnbase) \
-            -Wl,-rpath,/tmp/nbase-stage/lib -o /tmp/cpp_smoke
-          /tmp/cpp_smoke
+            -Wl,-rpath,/tmp/nbase-stage/lib -o /tmp/cpp_test
+          /tmp/cpp_test
 
   sdk-tests:
     name: Node.js & Python SDKs

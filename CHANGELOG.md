@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 RAII Test Suite & `PartitionedDatabase::search_batch` Validation (`tests/test_cpp.cpp`, `include/nbase.hpp`, `CMakeLists.txt`, `.github/workflows/ci.yml`)**:
+  - Added `tests/test_cpp.cpp` (`nbase_cpp_suite` via `ctest`, compiled with `-std=c++17 -Wall -Wextra -Wpedantic -Werror`) covering `nbase::Error`, `nbase::distance_batch`, `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `IvfPq`, `Lsh`, `Sq8`, `Bq`, `Pq`, `Bm25`, and `HttpServer` (move semantics, RAII cleanup, WAL/mmap, metadata prefix/suffix & paginated queries, text/hybrid search, radius/by-ID search, and HTTP `/health`).
+  - Updated `CMakeLists.txt` (`check_language(CXX)`) to automatically build and register `nbase_cpp_suite` when a C++ compiler is available, and updated `.github/workflows/ci.yml` (`C++17 pkg-config Test`) to compile and run `tests/test_cpp.cpp` against the installed `libnbase` package.
+  - Fixed `PartitionedDatabase::search_batch` in `include/nbase.hpp` to return `{}` when `query_count == 0` (avoiding `NBASE_ERR_INVALID_ARG` from `out_counts == nullptr`), validate `dim`/`queries.size()`, and reuse `detail::unpack_batch_results`.
 - **Studio Search Result Details (`studio/app.js`, `studio/style.css`, `docs/studio.md`)**:
   - Search, batch-search, and find-similar result rows now render metadata and searchable text on separate lines when both are present. Previously the text was dropped whenever a record had metadata, even though Studio requested both fields.
   - Result rows can shrink to fit the results column, with long text truncated to one line.

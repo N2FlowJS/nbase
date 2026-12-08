@@ -1,0 +1,836 @@
+#include "nbase.hpp"
+
+#include <arpa/inet.h>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <netinet/in.h>
+#include <sstream>
+#include <string>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+int g_cpp_tests_run = 0;
+int g_cpp_tests_failed = 0;
+
+#define CPP_CHECK(cond)                                                     \
+  do {                                                                      \
+    if (!(cond)) {                                                          \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+      return false;                                                         \
+    }                                                                       \
+  } while (0)
+
+#define CPP_CHECK_THROWS_STATUS(expr, expected_status)                       \
+  do {                                                                       \
+    bool caught = false;                                                   \
+    try {                                                                    \
+      (void)(expr);                                                          \
+    } catch (const nbase::Error &e) {                                        \
+      caught = (e.status() == (expected_status));                            \
+      if (!caught) {                                                         \
+        std::fprintf(stderr,                                                 \
+                     "FAIL %s:%d: expected status %d, got %d (%s)\n",        \
+                     __FILE__,                                               \
+                     __LINE__,                                               \
+                     static_cast<int>(expected_status),                      \
+                     static_cast<int>(e.status()),                           \
+                     e.what());                                              \
+        return false;                                                        \
+      }                                                                      \
+    }                                                                        \
+    if (!caught) {                                                           \
+      std::fprintf(stderr,                                                   \
+                   "FAIL %s:%d: expected nbase::Error(%d), nothing thrown\n",\
+                   __FILE__,                                                 \
+                   __LINE__,                                                 \
+                   static_cast<int>(expected_status));                       \
+      return false;                                                          \
+    }                                                                        \
+  } while (0)
+
+void rm_rf(const std::string &path) {
+  struct stat st {};
+  if (lstat(path.c_str(), &st) != 0) {
+    return;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    unlink(path.c_str());
+    return;
+  }
+  DIR *dir = opendir(path.c_str());
+  if (!dir) {
+    return;
+  }
+  struct dirent *ent = nullptr;
+  while ((ent = readdir(dir)) != nullptr) {
+    if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) {
+      continue;
+    }
+    rm_rf(path + "/" + ent->d_name);
+  }
+  closedir(dir);
+  rmdir(path.c_str());
+}
+
+class TempDir {
+ public:
+  TempDir() {
+    char tmpl[] = "/tmp/libnbase-cpp-test-XXXXXX";
+    char *res = mkdtemp(tmpl);
+    if (res != nullptr) {
+      path_ = res;
+    }
+  }
+  TempDir(const TempDir &) = delete;
+  TempDir &operator=(const TempDir &) = delete;
+  ~TempDir() {
+    if (!path_.empty()) {
+      rm_rf(path_);
+    }
+  }
+  const std::string &path() const noexcept { return path_; }
+  bool valid() const noexcept { return !path_.empty(); }
+
+ private:
+  std::string path_;
+};
+
+nbase_meta_field_t make_str_field(const char *key, const char *val) {
+  nbase_meta_field_t f{};
+  f.key = key;
+  f.value.type = NBASE_META_STRING;
+  f.value.as.str = val;
+  return f;
+}
+
+nbase_meta_field_t make_i64_field(const char *key, int64_t val) {
+  nbase_meta_field_t f{};
+  f.key = key;
+  f.value.type = NBASE_META_INT64;
+  f.value.as.i64 = val;
+  return f;
+}
+
+nbase_meta_field_t make_f64_field(const char *key, double val) {
+  nbase_meta_field_t f{};
+  f.key = key;
+  f.value.type = NBASE_META_DOUBLE;
+  f.value.as.f64 = val;
+  return f;
+}
+
+nbase_meta_cond_t make_str_cond(const char *key, nbase_meta_op_t op, const char *val) {
+  nbase_meta_cond_t c{};
+  c.key = key;
+  c.op = op;
+  c.value.type = NBASE_META_STRING;
+  c.value.as.str = val;
+  return c;
+}
+
+bool filter_even_ids(uint64_t id, void * /*ctx*/) {
+  return (id % 2ULL) == 0ULL;
+}
+
+std::vector<float> make_unit_vecs(uint32_t count, uint32_t dim) {
+  std::vector<float> out(static_cast<size_t>(count) * dim, 0.0f);
+  for (uint32_t i = 0U; i < count; ++i) {
+    for (uint32_t d = 0U; d < dim; ++d) {
+      float angle = 0.17f * static_cast<float>(i + 1U) + 0.31f * static_cast<float>(d + 1U);
+      out[static_cast<size_t>(i) * dim + d] = std::sin(angle) + 0.1f * static_cast<float>((i + d) % 5U);
+    }
+  }
+  return out;
+}
+
+bool test_error_and_distance_batch() {
+  nbase::Error err(NBASE_ERR_NOT_FOUND);
+  CPP_CHECK(err.status() == NBASE_ERR_NOT_FOUND);
+  CPP_CHECK(err.what() != nullptr);
+  CPP_CHECK(std::string(err.what()).size() > 0U);
+
+  std::vector<float> q = {1.0f, 0.0f, 0.0f, 0.0f};
+  std::vector<float> vecs = {
+      1.0f, 0.0f, 0.0f, 0.0f,
+      0.0f, 1.0f, 0.0f, 0.0f,
+      1.0f, 1.0f, 0.0f, 0.0f,
+  };
+  std::vector<float> dists = nbase::distance_batch(NBASE_METRIC_SQUARED_EUCLIDEAN, q, vecs);
+  CPP_CHECK(dists.size() == 3U);
+  CPP_CHECK(std::fabs(dists[0] - 0.0f) < 1e-5f);
+  CPP_CHECK(std::fabs(dists[1] - 2.0f) < 1e-5f);
+  CPP_CHECK(std::fabs(dists[2] - 1.0f) < 1e-5f);
+
+  std::vector<float> empty_vecs;
+  std::vector<float> empty_dists = nbase::distance_batch(NBASE_METRIC_COSINE, q, empty_vecs);
+  CPP_CHECK(empty_dists.empty());
+
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_batch(NBASE_METRIC_EUCLIDEAN, std::vector<float>{}, vecs),
+      NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_batch(NBASE_METRIC_EUCLIDEAN, q, std::vector<float>{1.0f, 2.0f}),
+      NBASE_ERR_DIM_MISMATCH);
+  return true;
+}
+
+bool test_database_raii_crud_search_meta_text_and_wal() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.metric = NBASE_METRIC_SQUARED_EUCLIDEAN;
+  cfg.cache_capacity = 32U;
+
+  nbase::Database db = nbase::Database::create(cfg);
+  CPP_CHECK(db.raw() != nullptr);
+
+  /* Move constructor & move assignment */
+  nbase::Database moved_db(std::move(db));
+  CPP_CHECK(db.raw() == nullptr);
+  CPP_CHECK(moved_db.raw() != nullptr);
+
+  nbase::Database assigned_db = nbase::Database::create(4U);
+  assigned_db = std::move(moved_db);
+  CPP_CHECK(moved_db.raw() == nullptr);
+  CPP_CHECK(assigned_db.raw() != nullptr);
+
+  const std::string wal_dir = tmp.path() + "/wal_db";
+  assigned_db.wal_enable(wal_dir);
+
+  /* Single and batch add/upsert with _ex counts */
+  assigned_db.add(1ULL, std::vector<float>{1.0f, 0.0f, 0.0f, 0.0f});
+  const float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  assigned_db.add(2ULL, v2, 4U);
+
+  uint32_t out_added = 0U;
+  assigned_db.add_batch_ex(
+      {3ULL, 4ULL, 5ULL},
+      {
+          0.9f, 0.1f, 0.0f, 0.0f,
+          0.8f, 0.2f, 0.0f, 0.0f,
+          0.0f, 0.0f, 1.0f, 0.0f,
+      },
+      4U,
+      2U,
+      &out_added);
+  CPP_CHECK(out_added == 3U);
+
+  assigned_db.upsert(5ULL, std::vector<float>{0.0f, 0.0f, 0.9f, 0.1f});
+  uint32_t out_applied = 0U;
+  assigned_db.upsert_batch_ex(
+      {5ULL, 6ULL},
+      {
+          0.0f, 0.0f, 1.0f, 0.0f,
+          0.7f, 0.3f, 0.0f, 0.0f,
+      },
+      4U,
+      2U,
+      &out_applied);
+  CPP_CHECK(out_applied == 2U);
+
+  CPP_CHECK(assigned_db.contains(1ULL));
+  CPP_CHECK(!assigned_db.contains(999ULL));
+  uint32_t exist_cnt = 0U;
+  std::vector<bool> found_flags =
+      assigned_db.contains_batch({1ULL, 999ULL, 6ULL, 0ULL}, &exist_cnt);
+  CPP_CHECK(exist_cnt == 2U);
+  CPP_CHECK(found_flags == (std::vector<bool>{true, false, true, false}));
+  CPP_CHECK(assigned_db.contains_batch({}, &exist_cnt).empty());
+  CPP_CHECK(exist_cnt == 0U);
+
+  std::vector<float> got1 = assigned_db.get(1ULL, 4U);
+  CPP_CHECK(got1.size() == 4U && std::fabs(got1[0] - 1.0f) < 1e-6f);
+
+  std::vector<float> batch_vecs;
+  std::vector<bool> batch_found;
+  assigned_db.get_batch({1ULL, 42ULL, 6ULL}, 4U, batch_vecs, batch_found);
+  CPP_CHECK(batch_found == (std::vector<bool>{true, false, true}));
+  CPP_CHECK(batch_vecs.size() == 12U);
+
+  uint64_t total_ids = 0ULL;
+  std::vector<uint64_t> ids = assigned_db.list_ids(0ULL, 10U, &total_ids);
+  CPP_CHECK(total_ids == 6ULL && ids.size() == 6U);
+  CPP_CHECK(assigned_db.count() == 6ULL);
+
+  /* Metadata: set/update/query with prefix/suffix and pagination */
+  nbase_meta_field_t m1[2] = {
+      make_str_field("tag", "alpha-prod"),
+      make_i64_field("score", 90),
+  };
+  assigned_db.set_meta(1ULL, m1, 2U);
+
+  nbase_meta_field_t m3 = make_str_field("tag", "alpha-stage");
+  nbase_meta_field_t m4 = make_str_field("tag", "beta-prod");
+  nbase_meta_field_t m6 = make_str_field("tag", "alpha-dev");
+  nbase_meta_field_t m3_score = make_i64_field("score", 50);
+  nbase_meta_field_t m4_score = make_i64_field("score", 80);
+  nbase_meta_field_t m6_score = make_i64_field("score", 70);
+  assigned_db.set_meta_batch({
+      {3ULL, &m3, 1U},
+      {4ULL, &m4, 1U},
+      {6ULL, &m6, 1U},
+  });
+  assigned_db.update_meta(1ULL, &m1[1], 1U);
+  assigned_db.update_meta_batch({
+      {3ULL, &m3_score, 1U},
+      {4ULL, &m4_score, 1U},
+      {6ULL, &m6_score, 1U},
+  });
+
+  nbase_meta_cond_t prefix_cond = make_str_cond("tag", NBASE_OP_PREFIX, "alpha-");
+  nbase_meta_filter_t prefix_filter = {&prefix_cond, 1U};
+  uint64_t meta_total = 0ULL;
+  std::vector<uint64_t> page1 = assigned_db.query_meta(&prefix_filter, 0ULL, 2U, &meta_total);
+  CPP_CHECK(meta_total == 3ULL && page1.size() == 2U);
+  std::vector<uint64_t> page2 = assigned_db.query_meta(&prefix_filter, 2ULL, 2U, &meta_total);
+  CPP_CHECK(meta_total == 3ULL && page2.size() == 1U);
+  CPP_CHECK(assigned_db.query_meta(&prefix_filter, 10U).size() == 3U);
+
+  nbase_meta_cond_t suffix_cond = make_str_cond("tag", NBASE_OP_SUFFIX, "-prod");
+  nbase_meta_filter_t suffix_filter = {&suffix_cond, 1U};
+  CPP_CHECK(assigned_db.count(&suffix_filter) == 2ULL);
+
+  /* Text + BM25 + Hybrid */
+  assigned_db.set_text(1ULL, "alpha neural search engine");
+  assigned_db.set_text_batch({3ULL, 4ULL, 6ULL}, {
+      "alpha vector database index",
+      "beta graph analytics",
+      "alpha hybrid fulltext search",
+  });
+  CPP_CHECK(assigned_db.get_text(1ULL) == "alpha neural search engine");
+  std::vector<std::string> got_texts;
+  std::vector<bool> got_text_found;
+  assigned_db.get_text_batch({1ULL, 999ULL, 6ULL}, got_texts, got_text_found);
+  CPP_CHECK(got_text_found == (std::vector<bool>{true, false, true}));
+  CPP_CHECK(got_texts[2] == "alpha hybrid fulltext search");
+
+  /* Vector search, radius, batch, find_similar, find_similar_radius[_batch] */
+  std::vector<nbase_result_t> hits = assigned_db.search({1.0f, 0.0f, 0.0f, 0.0f}, 3U);
+  CPP_CHECK(!hits.empty() && hits[0].id == 1ULL);
+
+  std::vector<nbase_result_t> rad_hits =
+      assigned_db.search_radius({1.0f, 0.0f, 0.0f, 0.0f}, 0.2f, 10U);
+  CPP_CHECK(rad_hits.size() >= 3U);
+
+  std::vector<std::vector<nbase_result_t>> rad_batch = assigned_db.search_radius_batch(
+      {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}, 2U, 4U, 0.2f, 5U);
+  CPP_CHECK(rad_batch.size() == 2U && !rad_batch[0].empty() && !rad_batch[1].empty());
+
+  std::vector<std::vector<nbase_result_t>> s_batch = assigned_db.search_batch(
+      {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}, 2U, 4U, 2U);
+  CPP_CHECK(s_batch.size() == 2U && s_batch[0][0].id == 1ULL && s_batch[1][0].id == 5ULL);
+
+  std::vector<nbase_result_t> sim = assigned_db.find_similar(1ULL, 3U);
+  CPP_CHECK(sim.size() == 3U && sim[0].id != 1ULL);
+
+  std::vector<nbase_result_t> sim_rad = assigned_db.find_similar_radius(1ULL, 0.2f, 10U);
+  CPP_CHECK(!sim_rad.empty());
+  for (const auto &r : sim_rad) {
+    CPP_CHECK(r.id != 1ULL && r.distance <= 0.2001f);
+  }
+
+  std::vector<std::vector<nbase_result_t>> sim_batch =
+      assigned_db.find_similar_batch({1ULL, 5ULL}, 2U);
+  CPP_CHECK(sim_batch.size() == 2U && sim_batch[0].size() == 2U);
+
+  std::vector<std::vector<nbase_result_t>> sim_rad_batch =
+      assigned_db.find_similar_radius_batch({1ULL, 6ULL}, 0.25f, 5U);
+  CPP_CHECK(sim_rad_batch.size() == 2U && !sim_rad_batch[0].empty());
+
+  std::vector<nbase_scored_id_t> thits = assigned_db.search_text("alpha", 5U, &prefix_filter);
+  CPP_CHECK(thits.size() == 3U);
+  std::vector<std::vector<nbase_scored_id_t>> tbatch =
+      assigned_db.search_text_batch({"alpha", "beta"}, 3U, 2U);
+  CPP_CHECK(tbatch.size() == 2U && !tbatch[0].empty() && !tbatch[1].empty());
+
+  std::vector<nbase_scored_id_t> hhits =
+      assigned_db.search_hybrid({1.0f, 0.0f, 0.0f, 0.0f}, "alpha", 3U);
+  CPP_CHECK(!hhits.empty());
+  std::vector<std::vector<nbase_scored_id_t>> hbatch = assigned_db.search_hybrid_batch(
+      {1.0f, 0.0f, 0.0f, 0.0f, 0.7f, 0.3f, 0.0f, 0.0f}, 4U, {"alpha", "search"}, 2U, 3U);
+  CPP_CHECK(hbatch.size() == 2U && !hbatch[0].empty());
+
+  /* Reranking & Graph analytics */
+  std::vector<nbase_result_t> mmr = assigned_db.rerank_mmr(hits, 2U, 0.5f);
+  CPP_CHECK(mmr.size() == 2U);
+  std::vector<nbase_rerank_weight_t> rw = {{"score", 0.01f}};
+  std::vector<nbase_result_t> weighted = assigned_db.rerank_weighted(hits, rw, 2U);
+  CPP_CHECK(weighted.size() == 2U);
+  std::vector<nbase_edge_t> edges = assigned_db.extract_relationships(2U, 10.0f);
+  CPP_CHECK(!edges.empty());
+  uint32_t comm_count = 0U;
+  std::vector<uint32_t> labels =
+      nbase::Database::extract_communities(ids, edges, &comm_count);
+  CPP_CHECK(labels.size() == ids.size() && comm_count >= 1U);
+
+  /* Cache, maintenance, deletions, WAL checkpoint, reopen & mmap */
+  assigned_db.cache_configure(16U);
+  (void)assigned_db.search({1.0f, 0.0f, 0.0f, 0.0f}, 2U);
+  (void)assigned_db.search({1.0f, 0.0f, 0.0f, 0.0f}, 2U);
+  nbase_stats_t st = assigned_db.stats();
+  CPP_CHECK(st.active_vectors == 6ULL && st.cache_hits >= 1ULL);
+  assigned_db.cache_clear();
+
+  assigned_db.delete_text(4ULL);
+  CPP_CHECK(assigned_db.delete_text_batch({3ULL}) == 1U);
+  assigned_db.delete_meta(6ULL);
+  CPP_CHECK(assigned_db.delete_meta_batch({3ULL}) == 1U);
+  assigned_db.remove(2ULL);
+  CPP_CHECK(assigned_db.delete_batch({5ULL}) == 1U);
+  nbase_meta_cond_t beta_cond = make_str_cond("tag", NBASE_OP_EQ, "beta-prod");
+  nbase_meta_filter_t beta_filter = {&beta_cond, 1U};
+  CPP_CHECK(assigned_db.delete_by_filter(beta_filter) == 1U);
+
+  assigned_db.compact();
+  assigned_db.rebuild_hnsw_mt(2U);
+  assigned_db.wal_checkpoint();
+
+  const std::string saved_dir = tmp.path() + "/saved_db";
+  assigned_db.save(saved_dir);
+  assigned_db.reset();
+
+  nbase::Database reopened = nbase::Database::open(saved_dir);
+  CPP_CHECK(reopened.count() == 3ULL);
+  nbase::Database mmap_db = nbase::Database::open_mmap(saved_dir);
+  CPP_CHECK(mmap_db.stats().mmap_backed);
+  nbase::Database wal_reopened = nbase::Database::open_wal(wal_dir);
+  CPP_CHECK(wal_reopened.count() == 3ULL);
+  return true;
+}
+
+bool test_partitioned_database() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(4U);
+  cfg.partition_capacity = 3ULL;
+  cfg.max_active_partitions = 2U;
+
+  nbase::PartitionedDatabase pdb = nbase::PartitionedDatabase::open(tmp.path() + "/pdb", cfg);
+  nbase::PartitionedDatabase pdb2(std::move(pdb));
+  CPP_CHECK(pdb.raw() == nullptr);
+  pdb = std::move(pdb2);
+  CPP_CHECK(pdb.raw() != nullptr);
+
+  pdb.add(1ULL, std::vector<float>{1.0f, 0.0f, 0.0f, 0.0f});
+  uint32_t added = 0U;
+  pdb.add_batch_ex(
+      {2ULL, 3ULL, 4ULL, 5ULL, 6ULL},
+      {
+          0.95f, 0.05f, 0.0f, 0.0f,
+          0.0f, 1.0f, 0.0f, 0.0f,
+          0.0f, 0.9f, 0.1f, 0.0f,
+          0.0f, 0.0f, 1.0f, 0.0f,
+          0.0f, 0.0f, 0.9f, 0.1f,
+      },
+      4U,
+      2U,
+      &added);
+  CPP_CHECK(added == 5U);
+
+  uint32_t applied = 0U;
+  pdb.upsert_batch_ex(
+      {6ULL, 7ULL},
+      {
+          0.0f, 0.0f, 0.95f, 0.05f,
+          0.9f, 0.1f, 0.0f, 0.0f,
+      },
+      4U,
+      2U,
+      &applied);
+  CPP_CHECK(applied == 2U);
+
+  CPP_CHECK(pdb.contains(1ULL));
+  uint32_t exist_cnt = 0U;
+  std::vector<bool> cbatch = pdb.contains_batch({1ULL, 5ULL, 999ULL}, &exist_cnt);
+  CPP_CHECK(exist_cnt == 2U && cbatch == (std::vector<bool>{true, true, false}));
+  CPP_CHECK(pdb.get(1ULL, 4U).size() == 4U);
+
+  std::vector<float> bvecs;
+  std::vector<bool> bfound;
+  pdb.get_batch({1ULL, 4ULL, 999ULL}, 4U, bvecs, bfound);
+  CPP_CHECK(bfound == (std::vector<bool>{true, true, false}));
+
+  uint64_t total = 0ULL;
+  CPP_CHECK(pdb.list_ids(0ULL, 10U, &total).size() == 7U && total == 7ULL);
+  CPP_CHECK(pdb.count() == 7ULL);
+
+  /* Metadata & text across partitions */
+  nbase_meta_field_t f1 = make_str_field("grp", "p1-a");
+  nbase_meta_field_t f4 = make_str_field("grp", "p2-a");
+  nbase_meta_field_t f7 = make_str_field("grp", "p3-a");
+  nbase_meta_field_t w1 = make_f64_field("w", 1.5);
+  pdb.set_meta(1ULL, &f1, 1U);
+  pdb.set_meta_batch({{4ULL, &f4, 1U}, {7ULL, &f7, 1U}});
+  pdb.update_meta(1ULL, &w1, 1U);
+  pdb.update_meta_batch({{4ULL, &w1, 1U}});
+
+  nbase_meta_cond_t suffix_cond = make_str_cond("grp", NBASE_OP_SUFFIX, "-a");
+  nbase_meta_filter_t suffix_filter = {&suffix_cond, 1U};
+  uint64_t qtotal = 0ULL;
+  std::vector<uint64_t> qpage = pdb.query_meta(&suffix_filter, 1ULL, 2U, &qtotal);
+  CPP_CHECK(qtotal == 3ULL && qpage.size() == 2U);
+  CPP_CHECK(pdb.query_meta(&suffix_filter, 10U).size() == 3U);
+
+  pdb.set_text(1ULL, "partitioned neural vector");
+  pdb.set_text_batch({4ULL, 7ULL}, {"partitioned graph search", "neural hybrid engine"});
+  CPP_CHECK(pdb.get_text(1ULL) == "partitioned neural vector");
+  std::vector<std::string> texts;
+  std::vector<bool> tfound;
+  pdb.get_text_batch({1ULL, 99ULL, 7ULL}, texts, tfound);
+  CPP_CHECK(tfound == (std::vector<bool>{true, false, true}));
+
+  /* Search variants */
+  std::vector<nbase_result_t> sh = pdb.search({1.0f, 0.0f, 0.0f, 0.0f}, 3U);
+  CPP_CHECK(!sh.empty());
+  CPP_CHECK(pdb.search_radius({1.0f, 0.0f, 0.0f, 0.0f}, 0.1f, 5U).size() >= 2U);
+  CPP_CHECK(pdb.search_radius_batch(
+                {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}, 2U, 4U, 0.1f, 5U)
+                .size() == 2U);
+  CPP_CHECK(pdb.search_batch({}, 0U, 4U, 2U).empty());
+  CPP_CHECK_THROWS_STATUS(
+      pdb.search_batch({1.0f, 2.0f}, 1U, 4U, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK(pdb.search_batch(
+                {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}, 2U, 4U, 2U)
+                .size() == 2U);
+
+  CPP_CHECK(!pdb.find_similar(1ULL, 2U).empty());
+  CPP_CHECK(!pdb.find_similar_radius(1ULL, 0.1f, 5U).empty());
+  CPP_CHECK(pdb.find_similar_batch({1ULL, 5ULL}, 2U).size() == 2U);
+  CPP_CHECK(pdb.find_similar_radius_batch({1ULL, 5ULL}, 0.1f, 5U).size() == 2U);
+
+  CPP_CHECK(pdb.search_text("neural", 5U).size() == 2U);
+  CPP_CHECK(pdb.search_text_batch({"neural", "graph"}, 3U).size() == 2U);
+  CPP_CHECK(!pdb.search_hybrid({1.0f, 0.0f, 0.0f, 0.0f}, "neural", 3U).empty());
+  CPP_CHECK(pdb.search_hybrid_batch(
+                {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}, 4U, {"neural", "graph"}, 2U, 3U)
+                .size() == 2U);
+
+  CPP_CHECK(pdb.rerank_mmr(sh, 2U, 0.5f).size() == 2U);
+  std::vector<nbase_rerank_weight_t> rw = {{"w", 0.1f}};
+  CPP_CHECK(pdb.rerank_weighted(sh, rw, 2U).size() == 2U);
+  CPP_CHECK(!pdb.extract_relationships(2U, 10.0f).empty());
+
+  pdb.delete_text(4ULL);
+  CPP_CHECK(pdb.delete_text_batch({7ULL}) == 1U);
+  pdb.delete_meta(7ULL);
+  CPP_CHECK(pdb.delete_meta_batch({4ULL}) == 1U);
+  pdb.remove(3ULL);
+  CPP_CHECK(pdb.delete_batch({6ULL}) == 1U);
+  nbase_meta_cond_t p1_cond = make_str_cond("grp", NBASE_OP_PREFIX, "p1-");
+  nbase_meta_filter_t p1_filter = {&p1_cond, 1U};
+  CPP_CHECK(pdb.delete_by_filter(p1_filter) == 1U);
+
+  pdb.compact();
+  pdb.rebuild_hnsw_mt(2U);
+  pdb.save();
+  nbase_pdb_stats_t pstats = pdb.stats();
+  CPP_CHECK(pstats.total_vectors == 4ULL && pstats.eviction_count >= 1ULL);
+  pdb.reset();
+
+  nbase::PartitionedDatabase reopened = nbase::PartitionedDatabase::open(tmp.path() + "/pdb", cfg);
+  CPP_CHECK(reopened.count() == 4ULL);
+  return true;
+}
+
+bool test_clustered_database() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+  const uint32_t dim = 8U;
+  const uint32_t n = 40U;
+  std::vector<float> vecs = make_unit_vecs(n, dim);
+  std::vector<uint64_t> ids(n);
+  for (uint32_t i = 0U; i < n; ++i) {
+    ids[i] = static_cast<uint64_t>(i + 1U);
+  }
+
+  nbase::ClusteredDatabase cl = nbase::ClusteredDatabase::create(dim);
+  cl.add(100ULL, std::vector<float>(dim, 0.25f));
+  cl.add_batch(ids, vecs, dim);
+  cl.upsert(100ULL, std::vector<float>(dim, 0.5f));
+  cl.upsert_batch({100ULL, 101ULL}, std::vector<float>(2U * dim, 0.4f), dim);
+
+  CPP_CHECK(cl.contains(1ULL) && cl.contains(101ULL));
+  uint32_t ex = 0U;
+  std::vector<bool> cb = cl.contains_batch({1ULL, 9999ULL, 101ULL}, &ex);
+  CPP_CHECK(ex == 2U && cb == (std::vector<bool>{true, false, true}));
+  CPP_CHECK(cl.get(100ULL, dim).size() == dim);
+
+  std::vector<bool> gf;
+  std::vector<float> gv = cl.get_batch({1ULL, 9999ULL}, dim, &gf);
+  CPP_CHECK(gf == (std::vector<bool>{true, false}) && gv.size() == 2U * dim);
+
+  cl.recluster(4U);
+  uint64_t total = 0ULL;
+  CPP_CHECK(cl.list_ids(0ULL, 100U, &total).size() == 42U && total == 42ULL);
+
+  std::vector<float> q(vecs.begin(), vecs.begin() + dim);
+  std::vector<float> q2(vecs.begin(), vecs.begin() + 2U * dim);
+  CPP_CHECK(!cl.search(q, 5U, 4U).empty());
+  CPP_CHECK(!cl.search_filtered(q, 5U, 4U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(!cl.search_radius(q, 10.0f, 10U, 4U).empty());
+  CPP_CHECK(cl.search_radius_batch(q2, 2U, dim, 10.0f, 5U, 4U).size() == 2U);
+  CPP_CHECK(!cl.find_similar(1ULL, 3U, 4U).empty());
+  CPP_CHECK(cl.find_similar_batch({1ULL, 2ULL}, 3U, 4U, 2U).size() == 2U);
+  CPP_CHECK(!cl.find_similar_radius(1ULL, 10.0f, 5U, 4U).empty());
+  CPP_CHECK(cl.find_similar_radius_batch({1ULL, 2ULL}, 10.0f, 5U, 4U, 2U).size() == 2U);
+  CPP_CHECK(cl.search_batch(q2, 2U, dim, 3U, 4U, 2U).size() == 2U);
+  CPP_CHECK(cl.search_batch_filtered(q2, 2U, dim, 3U, 4U, filter_even_ids, nullptr, 2U).size() == 2U);
+
+  cl.remove(101ULL);
+  CPP_CHECK(cl.delete_batch({100ULL}) == 1U);
+  cl.compact();
+  CPP_CHECK(cl.stats().active_vectors == 40ULL);
+
+  const std::string path = tmp.path() + "/clustered.nbcl";
+  cl.save(path);
+  nbase::ClusteredDatabase loaded = nbase::ClusteredDatabase::load(path);
+  CPP_CHECK(loaded.stats().active_vectors == 40ULL);
+  return true;
+}
+
+bool test_ivfpq_and_lsh() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+  const uint32_t dim = 8U;
+  const uint32_t n = 64U;
+  std::vector<float> vecs = make_unit_vecs(n, dim);
+  std::vector<uint64_t> ids(n);
+  for (uint32_t i = 0U; i < n; ++i) {
+    ids[i] = static_cast<uint64_t>(i + 1U);
+  }
+
+  /* IVF-PQ */
+  nbase_ivfpq_config_t icfg = nbase_ivfpq_config_default(dim, 4U, 2U);
+  icfg.num_centroids = 8U;
+  icfg.max_iters = 5U;
+
+  nbase::IvfPq ivf = nbase::IvfPq::train(icfg, vecs.data(), n);
+  ivf.add(ids, vecs);
+  ivf.upsert(100ULL, std::vector<float>(dim, 0.3f));
+  ivf.upsert_batch({100ULL, 101ULL}, std::vector<float>(2U * dim, 0.25f));
+  CPP_CHECK(ivf.contains(100ULL));
+  uint32_t ex = 0U;
+  CPP_CHECK(ivf.contains_batch({1ULL, 9999ULL, 101ULL}, &ex) ==
+            (std::vector<bool>{true, false, true}));
+  CPP_CHECK(ex == 2U);
+  CPP_CHECK(ivf.reconstruct(1ULL).size() == dim);
+  std::vector<float> rvecs;
+  std::vector<bool> rfound;
+  ivf.reconstruct_batch({1ULL, 9999ULL}, rvecs, rfound);
+  CPP_CHECK(rfound == (std::vector<bool>{true, false}));
+
+  std::vector<float> q(vecs.begin(), vecs.begin() + dim);
+  std::vector<float> q2(vecs.begin(), vecs.begin() + 2U * dim);
+  CPP_CHECK(!ivf.search(q, 5U, 4U).empty());
+  CPP_CHECK(!ivf.search_filtered(q, 5U, 4U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(!ivf.search_radius(q, 50.0f, 10U, 4U).empty());
+  CPP_CHECK(ivf.search_radius_batch(q2, 2U, 50.0f, 5U, 4U).size() == 2U);
+  CPP_CHECK(!ivf.find_similar(1ULL, 3U, 4U).empty());
+  CPP_CHECK(ivf.find_similar_batch({1ULL, 2ULL}, 3U, 4U, 2U).size() == 2U);
+  CPP_CHECK(!ivf.find_similar_radius(1ULL, 50.0f, 5U, 4U).empty());
+  CPP_CHECK(ivf.find_similar_radius_batch({1ULL, 2ULL}, 50.0f, 5U, 4U, 2U).size() == 2U);
+  CPP_CHECK(ivf.search_batch(q2, 2U, 3U, 4U, 2U).size() == 2U);
+  CPP_CHECK(ivf.search_batch_filtered(q2, 2U, 3U, 4U, filter_even_ids, nullptr, 2U).size() == 2U);
+
+  ivf.remove(101ULL);
+  CPP_CHECK(ivf.delete_batch({100ULL}) == 1U);
+  ivf.compact();
+  CPP_CHECK(ivf.list_ids(0ULL, 100U).size() == n);
+  const std::string ivf_path = tmp.path() + "/idx.nbiv";
+  ivf.save(ivf_path);
+  nbase::IvfPq ivf_loaded = nbase::IvfPq::load(ivf_path);
+  CPP_CHECK(ivf_loaded.stats().count == n);
+
+  /* LSH */
+  nbase_lsh_config_t lcfg = nbase_lsh_config_default(dim);
+  lcfg.num_tables = 4U;
+  lcfg.num_bits = 6U;
+  nbase::Lsh lsh = nbase::Lsh::create(lcfg);
+  lsh.add(200ULL, std::vector<float>(dim, 0.5f));
+  lsh.add_batch(ids, vecs, dim);
+  lsh.upsert(200ULL, std::vector<float>(dim, 0.25f));
+  lsh.upsert_batch({200ULL, 201ULL}, std::vector<float>(2U * dim, 0.1f), dim);
+  CPP_CHECK(lsh.get(200ULL, dim).size() == dim);
+  std::vector<float> lvecs;
+  std::vector<bool> lfound;
+  lsh.get_batch({1ULL, 9999ULL}, dim, lvecs, lfound);
+  CPP_CHECK(lfound == (std::vector<bool>{true, false}));
+  CPP_CHECK(lsh.contains(1ULL));
+  CPP_CHECK(lsh.contains_batch({1ULL, 9999ULL}, &ex) == (std::vector<bool>{true, false}));
+  CPP_CHECK(ex == 1U);
+
+  CPP_CHECK(!lsh.search(q, 5U, 2U).empty());
+  CPP_CHECK(!lsh.search_filtered(q, 5U, 2U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(!lsh.search_radius(q, 2.0f, 10U, 2U).empty());
+  CPP_CHECK(lsh.search_radius_batch(q2, 2U, dim, 2.0f, 5U, 2U).size() == 2U);
+  CPP_CHECK(!lsh.find_similar(1ULL, 3U, 2U).empty());
+  CPP_CHECK(lsh.find_similar_batch({1ULL, 2ULL}, 3U, 2U, 2U).size() == 2U);
+  CPP_CHECK(!lsh.find_similar_radius(1ULL, 2.0f, 5U, 2U).empty());
+  CPP_CHECK(lsh.find_similar_radius_batch({1ULL, 2ULL}, 2.0f, 5U, 2U, 2U).size() == 2U);
+  CPP_CHECK(lsh.search_batch(q2, 2U, dim, 3U, 2U, 2U).size() == 2U);
+  CPP_CHECK(lsh.search_batch_filtered(q2, 2U, dim, 3U, 2U, filter_even_ids, nullptr, 2U).size() == 2U);
+
+  lsh.remove(201ULL);
+  CPP_CHECK(lsh.delete_batch({200ULL}) == 1U);
+  lsh.compact();
+  CPP_CHECK(lsh.list_ids(0ULL, 100U).size() == n);
+  const std::string lsh_path = tmp.path() + "/idx.nblh";
+  lsh.save(lsh_path);
+  nbase::Lsh lsh_loaded = nbase::Lsh::load(lsh_path);
+  CPP_CHECK(lsh_loaded.stats().active_vectors == n);
+  return true;
+}
+
+bool test_quantizers_bm25_and_http_server() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+  const uint32_t dim = 8U;
+  const uint32_t n = 32U;
+  std::vector<float> vecs = make_unit_vecs(n, dim);
+  std::vector<float> q(vecs.begin(), vecs.begin() + dim);
+
+  /* SQ8 */
+  nbase::Sq8 sq8 = nbase::Sq8::train(vecs.data(), n, dim);
+  CPP_CHECK(sq8.dim() == dim);
+  std::vector<uint8_t> sq_codes = sq8.encode(vecs.data(), n);
+  std::vector<float> sq_dec = sq8.decode(sq_codes.data(), 2U);
+  CPP_CHECK(sq_dec.size() == 2U * dim);
+  CPP_CHECK(sq8.l2_sq_asymmetric(q.data(), sq_codes.data()) >= 0.0f);
+  CPP_CHECK(sq8.l2_sq_symmetric(sq_codes.data(), sq_codes.data() + dim) >= 0.0f);
+  CPP_CHECK(sq8.l2_sq_asymmetric_batch(q, sq_codes).size() == n);
+  std::vector<uint8_t> q_sq_code(sq_codes.begin(), sq_codes.begin() + dim);
+  CPP_CHECK(sq8.l2_sq_symmetric_batch(q_sq_code, sq_codes).size() == n);
+  const std::string sq_path = tmp.path() + "/q.nbsq";
+  sq8.save(sq_path);
+  CPP_CHECK(nbase::Sq8::load(sq_path).dim() == dim);
+
+  /* BQ */
+  nbase::Bq bq = nbase::Bq::train(vecs.data(), n, dim);
+  CPP_CHECK(bq.dim() == dim && bq.words_per_vec() >= 1U);
+  std::vector<uint64_t> bq_codes = bq.encode(vecs.data(), n);
+  CPP_CHECK(bq.hamming(bq_codes.data(), bq_codes.data()) == 0U);
+  std::vector<uint64_t> q_bq(bq_codes.begin(), bq_codes.begin() + bq.words_per_vec());
+  std::vector<uint32_t> hbatch = bq.hamming_batch(q_bq, bq_codes);
+  CPP_CHECK(hbatch.size() == n && hbatch[0] == 0U);
+  const std::string bq_path = tmp.path() + "/q.nbbq";
+  bq.save(bq_path);
+  CPP_CHECK(nbase::Bq::load(bq_path).dim() == dim);
+
+  /* PQ */
+  nbase::Pq pq = nbase::Pq::train(vecs.data(), n, dim, 2U, 8U, 5U, 42ULL);
+  CPP_CHECK(pq.dim() == dim && pq.num_subvectors() == 2U && pq.num_centroids() == 8U);
+  std::vector<uint8_t> pq_codes = pq.encode(vecs.data(), n);
+  CPP_CHECK(pq.decode(pq_codes.data(), 2U).size() == 2U * dim);
+  std::vector<float> lut = pq.build_lut(q);
+  CPP_CHECK(pq.adc_distance(lut, pq_codes.data()) >= 0.0f);
+  CPP_CHECK(pq.adc_distance_batch(lut, pq_codes).size() == n);
+  const std::string pq_path = tmp.path() + "/q.nbq";
+  pq.save(pq_path);
+  CPP_CHECK(nbase::Pq::load(pq_path).dim() == dim);
+
+  /* BM25 */
+  nbase::Bm25 bm25 = nbase::Bm25::create(1.5f, 0.75f);
+  bm25.index(1ULL, "fast vector database in C");
+  bm25.index_batch({2ULL, 3ULL, 4ULL}, {
+      "hybrid full text bm25 search",
+      "hnsw approximate nearest neighbor",
+      "fast vector quantization",
+  });
+  CPP_CHECK(bm25.doc_count() == 4ULL);
+  CPP_CHECK(bm25.get(1ULL) == "fast vector database in C");
+  std::vector<std::string> btexts;
+  std::vector<bool> bfound;
+  bm25.get_batch({1ULL, 99ULL, 4ULL}, btexts, bfound);
+  CPP_CHECK(bfound == (std::vector<bool>{true, false, true}));
+  CPP_CHECK(bm25.contains(2ULL));
+  uint32_t ex = 0U;
+  CPP_CHECK(bm25.contains_batch({1ULL, 99ULL, 4ULL}, &ex) ==
+            (std::vector<bool>{true, false, true}));
+  CPP_CHECK(ex == 2U);
+  CPP_CHECK(bm25.search("fast vector", 3U).size() == 2U);
+  CPP_CHECK(bm25.search_filtered("fast vector", 3U, filter_even_ids, nullptr).size() == 1U);
+  CPP_CHECK(bm25.search_batch({"fast", "hybrid"}, 2U, 2U).size() == 2U);
+  CPP_CHECK(bm25.search_batch_filtered({"fast", "hybrid"}, 2U, filter_even_ids, nullptr, 2U).size() == 2U);
+  bm25.remove(3ULL);
+  CPP_CHECK(bm25.delete_batch({1ULL}) == 1U);
+  bm25.compact();
+  CPP_CHECK(bm25.list_ids(0ULL, 10U).size() == 2U);
+  const std::string bm_path = tmp.path() + "/idx.nbbm";
+  bm25.save(bm_path);
+  nbase::Bm25 bm_loaded = nbase::Bm25::load(bm_path);
+  CPP_CHECK(bm_loaded.stats().doc_count == 2ULL);
+
+  /* HttpServer lifecycle + /health check */
+  nbase::Database srv_db = nbase::Database::create(4U);
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = 0U;
+  hcfg.num_workers = 1U;
+  nbase::HttpServer srv = nbase::HttpServer::start(srv_db, hcfg);
+  uint16_t port = srv.port();
+  CPP_CHECK(port > 0U);
+  nbase::HttpServer moved_srv(std::move(srv));
+  CPP_CHECK(srv.raw() == nullptr && moved_srv.port() == port);
+
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  CPP_CHECK(fd >= 0);
+  struct sockaddr_in addr {};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+  CPP_CHECK(connect(fd, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) == 0);
+  const char req[] = "GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+  CPP_CHECK(send(fd, req, sizeof(req) - 1U, 0) == static_cast<ssize_t>(sizeof(req) - 1U));
+  char resp[1024];
+  std::string body;
+  ssize_t nr = 0;
+  while ((nr = recv(fd, resp, sizeof(resp), 0)) > 0) {
+    body.append(resp, static_cast<size_t>(nr));
+  }
+  close(fd);
+  CPP_CHECK(body.find("200 OK") != std::string::npos);
+  moved_srv.stop();
+  CPP_CHECK(moved_srv.raw() == nullptr);
+  return true;
+}
+
+void run_test(const char *name, bool (*fn)()) {
+  ++g_cpp_tests_run;
+  bool ok = false;
+  try {
+    ok = fn();
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "FAIL %s: uncaught exception: %s\n", name, e.what());
+    ok = false;
+  }
+  if (ok) {
+    std::printf("  [PASS] %s\n", name);
+  } else {
+    ++g_cpp_tests_failed;
+    std::printf("  [FAIL] %s\n", name);
+  }
+}
+
+}  // namespace
+
+int main() {
+  std::printf("libnbase %s C++17 RAII tests\n", nbase_version());
+  run_test("test_error_and_distance_batch", test_error_and_distance_batch);
+  run_test("test_database_raii_crud_search_meta_text_and_wal",
+           test_database_raii_crud_search_meta_text_and_wal);
+  run_test("test_partitioned_database", test_partitioned_database);
+  run_test("test_clustered_database", test_clustered_database);
+  run_test("test_ivfpq_and_lsh", test_ivfpq_and_lsh);
+  run_test("test_quantizers_bm25_and_http_server", test_quantizers_bm25_and_http_server);
+  std::printf("C++17 tests: %d run, %d failed\n", g_cpp_tests_run, g_cpp_tests_failed);
+  return g_cpp_tests_failed == 0 ? 0 : 1;
+}

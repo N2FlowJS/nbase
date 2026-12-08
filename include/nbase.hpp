@@ -2352,24 +2352,26 @@ class PartitionedDatabase {
       uint32_t dim,
       uint32_t k,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
-    std::vector<nbase_result_t> flat(static_cast<size_t>(query_count) * k);
+    if (query_count == 0U) {
+      return {};
+    }
+    if (dim == 0U ||
+        queries.size() != static_cast<size_t>(query_count) * static_cast<size_t>(dim)) {
+      throw Error(NBASE_ERR_DIM_MISMATCH);
+    }
+    std::vector<nbase_result_t> flat(
+        static_cast<size_t>(query_count) * static_cast<size_t>(k));
     std::vector<uint32_t> counts(query_count, 0U);
     detail::check(nbase_pdb_search_batch(
         pdb_,
-        queries.empty() ? nullptr : queries.data(),
+        queries.data(),
         query_count,
         dim,
         k,
         opts,
-        flat.empty() ? nullptr : flat.data(),
-        counts.empty() ? nullptr : counts.data()));
-    std::vector<std::vector<nbase_result_t>> out(query_count);
-    for (uint32_t i = 0U; i < query_count; ++i) {
-      size_t off = static_cast<size_t>(i) * k;
-      out[i].assign(flat.begin() + static_cast<std::ptrdiff_t>(off),
-                    flat.begin() + static_cast<std::ptrdiff_t>(off + counts[i]));
-    }
-    return out;
+        k > 0U ? flat.data() : nullptr,
+        counts.data()));
+    return detail::unpack_batch_results(flat, counts, query_count, k);
   }
 
   std::vector<nbase_edge_t> extract_relationships(
