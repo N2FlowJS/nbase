@@ -9,7 +9,7 @@ NBase is a standalone, zero-dependency, embedded vector, metadata, graph, and fu
 - **Search, Filtering, Caching & Graph**: Typed binary metadata (`int64`, `double`, `bool`, `string`), Okapi BM25 full-text + Hybrid Reciprocal Rank Fusion, MMR & metadata-weighted reranking, thread-safe LRU query result cache, k-NN relationship graphs & Union-Find community extraction.
 - **Durability & Server**: CRC32-framed binary formats + Write-Ahead Log (`wal.nbw`), `nbased` HTTP/1.1 Keep-Alive server with Prometheus `/metrics` (P50/P95/P99 latency, `nbase_memory_bytes`, `nbase_cache_*`), CORS, Bearer auth, and rate limiting. Corrupt HNSW indexes are rebuilt from the vector store on open, and HTTP writes report partial results with `partial` and `vectors_written`.
 - **Studio, Docker & Backups**: A bundled browser UI served by the Docker image, configurable request/response limits, and Python backup, verify, and restore tooling with SHA-256 manifests.
-- **SDKs**: Node.js (`@n2flowjs/nbase`) and Python clients for the REST API, including vector/metadata/text CRUD, batch search, administration, and NDJSON import/export.
+- **SDKs**: Node.js (`@n2flowjs/nbase`), Python, Rust, and .NET clients for the REST API, including vector/metadata/text CRUD, batch search, administration, and NDJSON import/export.
 
 ## Quick Build & Test
 
@@ -24,7 +24,7 @@ ctest --test-dir /tmp/nbase-release --output-on-failure
 - [Installation Guide](installation.md) — Native CMake build, `pkg-config`, Docker, and environment variables
 - [Getting Started](getting-started.md) — C11, C++17, `nbase-cli`, REST API, and Studio quickstarts
 - [nbase Studio, Docker & Backups](studio.md) — Studio features, Compose/CLI deployment, configuration, and backup/restore tooling
-- [Node.js & Python SDKs](sdks.md) — Install, connect, shared capabilities, ID handling, and errors
+- [Node.js, Python, Rust & .NET SDKs](sdks.md) — Install, connect, shared capabilities, ID handling, and errors
 - [Database Lifecycle & Durability](database.md) — Open modes (`mmap`, `wal`), HNSW recovery, compaction, and LRU cache
 - [Vector Index Types](vector-databases.md) — Single DB, Partitioned DB, Clustered DB, IVF-PQ, LSH
 - [Search, Metadata & Reranking](search-techniques.md) — HNSW/exact search, metadata filters, BM25, Hybrid RRF, MMR/weighted rerank, graph analytics

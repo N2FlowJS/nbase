@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>NBase</RootNamespace>
+    <AssemblyName>NBase</AssemblyName>
+    <PackageId>NBase</PackageId>
+    <Description>Async client for the nbase REST API.</Description>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/N2FlowJS/nbase</RepositoryUrl>
+  </PropertyGroup>
+
+</Project>

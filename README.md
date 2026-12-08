@@ -83,9 +83,9 @@ docker compose up -d --build
 
 The Docker image serves **nbase Studio** and proxies the REST API through the same origin. Open `http://localhost:1307` after startup; the database API is available under `/api/*`, with `/health`, `/stats`, and `/metrics` proxied as well. Set `STUDIO_PORT` in `.env` to change the host port and `STUDIO_BIND` to change the host interface. Data persists in the `nbase_studio_data` volume. Studio supports multiple saved connection profiles per browser; vector create, edit, delete, lookup and bulk deletion; server-side metadata filtering and paging of the vector table with selectable page sizes and select-all over the filtered result; bulk metadata and searchable-text updates; bulk add or upsert of vectors from a JSON array with bounded batching and progress; a distance calculator (`POST /api/distance`) and a rerank playground (`POST /api/rerank`) for standard, diversity and weighted reranking; export of selected vectors, of vectors matching the current metadata filter, or of the full database as NDJSON (streamed to disk in browsers with File System Access support) and validated NDJSON imports; vector, BM25 text, hybrid, metadata and radius search with filters, advanced search options (search mode, `efSearch`, `skipCache`, hybrid `rrfK`, reranking and optional vectors in results), paginated metadata results, find-similar for a single vector or for up to 1,000 selected IDs with the same filters, radius, engine options and optional vectors, and deletion by metadata filter; vector, radius, text and hybrid batch search with metadata filters, search mode, `efSearch`, `skipCache`, distance metric, maximum distance, hybrid `rrfK` and optional vectors; k-NN relationships and community analytics; rolling latency and query-cache telemetry with a live `/metrics` panel; an interactive API playground covering the endpoint surface; and database maintenance actions for save, WAL checkpoint, compaction, HNSW rebuild and query cache. Import validates duplicate IDs before writing, then checks target conflicts in add mode; use Upsert to replace existing IDs. Export and batch search split requests when server or Studio response limits require it. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.
 
-## Node.js & Python SDKs
+## Node.js, Python, Rust & .NET SDKs
 
-The `sdk/` directory contains Node.js and Python HTTP clients for the `nbased` REST API. The npm package keeps the name `@n2flowjs/nbase` and replaces its previous embedded TypeScript API with this SDK.
+The `sdk/` directory contains Node.js, Python, Rust, and .NET HTTP clients for the `nbased` REST API. The npm package keeps the name `@n2flowjs/nbase` and replaces its previous embedded TypeScript API with this SDK.
 
 ```js
 import { NBaseClient } from "@n2flowjs/nbase";
@@ -101,7 +101,7 @@ db.add(1, [0.1, 0.2, 0.3], metadata={"category": "demo"})
 hits = db.search([0.1, 0.2, 0.3], k=5)
 ```
 
-See [`sdk/README.md`](sdk/README.md) for package details, [`sdk/python/README.md`](sdk/python/README.md) for the Python client, and [`docs/sdks.md`](docs/sdks.md) for shared behavior, ID handling, and validation.
+See [`sdk/README.md`](sdk/README.md) for package details, the language READMEs ([Node.js](sdk/nodejs/README.md), [Python](sdk/python/README.md), [Rust](sdk/rust/README.md), [.NET](sdk/dotnet/README.md)) for each client, and [`docs/sdks.md`](docs/sdks.md) for shared behavior, ID handling, and validation.
 
 ## Example Usage (Metadata Filter & Parallel Batch Search)
 
@@ -152,6 +152,6 @@ int main(void) {
 - [`docs/installation.md`](docs/installation.md) — Build, install, `pkg-config`, Docker, and environment variables
 - [`docs/getting-started.md`](docs/getting-started.md) — C11, C++17, `nbase-cli`, REST, and Studio quickstarts
 - [`docs/studio.md`](docs/studio.md) — nbase Studio, Docker deployment, and backup/restore tooling
-- [`docs/sdks.md`](docs/sdks.md) — Node.js and Python SDK overview
+- [`docs/sdks.md`](docs/sdks.md) — Node.js, Python, Rust, and .NET SDK overview
 - [`docs/server.md`](docs/server.md) — `nbased` daemon, HTTP endpoints, and `nbase-cli` commands
 - [`docs/api-reference.md`](docs/api-reference.md) — C11 (`nbase.h`) and C++17 (`nbase.hpp`) symbol reference

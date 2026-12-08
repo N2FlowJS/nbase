@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Rust & .NET SDKs (`sdk/rust/`, `sdk/dotnet/`, `.github/workflows/ci.yml`, `docs/sdks.md`, `sdk/README.md`, `README.md`)**:
+  - Added a blocking Rust client (`nbase`) backed by `ureq` and `serde_json`, exposing the same REST surface as the Node.js and Python clients: vector CRUD and batch helpers, partial patches, metadata/text helpers, every search variant, distance/rerank, administration/cache actions, and NDJSON export/import. IDs use `u64`, and `NBaseClient::parse_id` converts decimal strings.
+  - Added an async .NET 8 client (`NBase`) built on `HttpClient` and `System.Text.Json.Nodes`, with `ulong` IDs, `NBaseException` status/payload reporting, and the same endpoint surface. Both clients validate vectors, metadata, filters, batch limits, and option ranges locally, and reject HTTP redirects so API keys are not forwarded.
+  - Added dependency-free test suites: Rust integration tests start mock TCP servers (`cargo test`), and the .NET console runner uses a fake `HttpMessageHandler` (`dotnet run --project sdk/dotnet/NBase.Tests`). Added `rust-sdk-tests` and `dotnet-sdk-tests` CI jobs, plus SDK docs and examples.
 - **C++17 RAII Test Suite & `PartitionedDatabase::search_batch` Validation (`tests/test_cpp.cpp`, `include/nbase.hpp`, `CMakeLists.txt`, `.github/workflows/ci.yml`)**:
   - Added `tests/test_cpp.cpp` (`nbase_cpp_suite` via `ctest`, compiled with `-std=c++17 -Wall -Wextra -Wpedantic -Werror`) covering `nbase::Error`, `nbase::distance_batch`, `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `IvfPq`, `Lsh`, `Sq8`, `Bq`, `Pq`, `Bm25`, and `HttpServer` (move semantics, RAII cleanup, WAL/mmap, metadata prefix/suffix & paginated queries, text/hybrid search, radius/by-ID search, and HTTP `/health`).
   - Updated `CMakeLists.txt` (`check_language(CXX)`) to automatically build and register `nbase_cpp_suite` when a C++ compiler is available, and updated `.github/workflows/ci.yml` (`C++17 pkg-config Test`) to compile and run `tests/test_cpp.cpp` against the installed `libnbase` package.

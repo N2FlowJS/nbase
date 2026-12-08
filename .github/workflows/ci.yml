@@ -78,3 +78,24 @@ jobs:
       - name: Test Python SDK
         run: python3 -m unittest discover -s tests -v
         working-directory: sdk/python
+
+  rust-sdk-tests:
+    name: Rust SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Rust SDK
+        run: cargo test --manifest-path sdk/rust/Cargo.toml --locked
+
+  dotnet-sdk-tests:
+    name: .NET SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Test .NET SDK
+        run: dotnet run --project sdk/dotnet/NBase.Tests
