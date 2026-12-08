@@ -65,7 +65,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods.
 - NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks and add/upsert modes.
-- Vector, BM25 text, hybrid, metadata, and radius search with filters.
+- Vector, BM25 text, hybrid, metadata, and radius search with filters, with metadata and searchable text shown together in each result row.
 - Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`), and optional vectors in results (`includeVectors`), rendered as compact previews.
 - Paginated metadata search with offset/page-size controls and a result pager.
 - Find-similar for a single row through `POST /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, maximum distance, search mode, `efSearch`, `skipCache`, and optional vectors in results.

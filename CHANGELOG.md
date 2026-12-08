@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Search Result Details (`studio/app.js`, `studio/style.css`, `docs/studio.md`)**:
+  - Search, batch-search, and find-similar result rows now render metadata and searchable text on separate lines when both are present. Previously the text was dropped whenever a record had metadata, even though Studio requested both fields.
+  - Result rows can shrink to fit the results column, with long text truncated to one line.
 - **Partitioned DB Fault-Injection & Missing/Corrupt Partition Hardening (`src/partitioned.c`, `tests/test_partitioned.c`)**:
   - Updated `pdb_load_partition` to return `NBASE_ERR_CORRUPT` when a partition directory is missing (`NBASE_ERR_NOT_FOUND`) while `manifest.nbp` records `active_vectors > 0`, or when the reopened partition's `nbase_count` disagrees with `part->active_vectors`, preventing silent empty-partition creation out of sync with `id_map`.
   - Added `test_pdb_io_errors_corrupt_partition_and_recovery` covering `NBASE_ERR_IO` during LRU eviction in `nbase_pdb_add_batch_ex`, `nbase_pdb_upsert_batch_ex`, and `nbase_pdb_save` (verifying `out_added`, `out_applied`, `id_map`, and stats consistency plus clean recovery), corrupt `vectors.nbv`, missing evicted/active partition directories, and manifest-vs-partition vector count mismatches.

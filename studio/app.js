@@ -193,7 +193,7 @@
   const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const icon = (name, className = 'icon') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   const vectorLink = (id) => `<button class="id-chip id-link" data-edit="${escapeHtml(id)}" title="Open vector ${escapeHtml(id)}">${escapeHtml(id)}</button>`;
-  const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}${resultVectorHtml(row)}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
+  const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${resultDetailHtml(row)}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
   const validId = (value) => /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
   const rawIdBody = (id, fields = {}) => JSON.stringify({ id: String(id), ...fields });
   function preserveIdPrecision(json, { preserveMetadata = true } = {}) {
@@ -454,6 +454,11 @@
   function metadataLabel(meta) { if (!meta || typeof meta !== 'object') return '—'; if (containsUnsafeInteger(meta)) return 'Large integer — inspect raw JSON'; const entries = Object.entries(meta); if (!entries.length) return '—'; const [key, value] = entries[0]; return `${key}: ${typeof value === 'object' ? JSON.stringify(value) : value}${entries.length > 1 ? ` +${entries.length - 1}` : ''}`; }
   function vectorPreview(vector) { if (!Array.isArray(vector)) return '<span class="preview-more">—</span>'; const vals = vector.slice(0, 4); return `<span class="vector-preview">${vals.map((v, i) => `<i style="--h:${Math.max(2, Math.min(12, Math.abs(Number(v) || 0) * 10))}px" title="${escapeHtml(v)}"></i>`).join('')}<span class="preview-more">${vector.length}d</span></span>`; }
   function resultVectorHtml(row) { return Array.isArray(row.vector) ? `<div class="result-vector">${vectorPreview(row.vector)}</div>` : ''; }
+  function resultDetailHtml(row) {
+    const metadata = row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : '';
+    const text = row.text ? `<div class="result-text">${escapeHtml(row.text)}</div>` : '';
+    return `${metadata}${text}${resultVectorHtml(row)}`;
+  }
   function vectorRowHtml(row, { forceShow = false } = {}) {
     const showMetadata = forceShow || state.includeMetadata;
     const showText = forceShow || state.includeText;
@@ -790,7 +795,7 @@
       const batches = await runQueries(queries);
       if (request !== state.batchRequest) return;
       const queryLabel = (query, index) => mode === 'text' ? query : mode === 'hybrid' ? (query.text || (query.query ? `Vector query (${query.query.length}d)` : `Query ${index + 1}`)) : `Vector query (${query.length}d)`;
-      $('#batch-results').innerHTML = batches.map((hits, index) => `<article class="batch-result"><div class="batch-result-heading"><strong>${String(index + 1).padStart(2, '0')} · ${escapeHtml(queryLabel(queries[index], index))}</strong><span>${formatNumber(hits.length)} matches</span></div>${hits.length ? hits.map((hit) => `<div class="result-row"><div><div class="result-id">${vectorLink(hit.id)}</div>${hit.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(hit.metadata))}</div>` : hit.text ? `<div class="result-meta">${escapeHtml(hit.text)}</div>` : ''}${resultVectorHtml(hit)}</div><span class="result-distance">${hit.distance == null ? Number(hit.score || 0).toFixed(5) : Number(hit.distance).toFixed(5)}</span></div>`).join('') : '<div class="batch-no-hits">No matches</div>'}</article>`).join('') || '<div class="results-placeholder"><strong>No results</strong></div>';
+      $('#batch-results').innerHTML = batches.map((hits, index) => `<article class="batch-result"><div class="batch-result-heading"><strong>${String(index + 1).padStart(2, '0')} · ${escapeHtml(queryLabel(queries[index], index))}</strong><span>${formatNumber(hits.length)} matches</span></div>${hits.length ? hits.map((hit) => `<div class="result-row"><div><div class="result-id">${vectorLink(hit.id)}</div>${resultDetailHtml(hit)}</div><span class="result-distance">${hit.distance == null ? Number(hit.score || 0).toFixed(5) : Number(hit.distance).toFixed(5)}</span></div>`).join('') : '<div class="batch-no-hits">No matches</div>'}</article>`).join('') || '<div class="results-placeholder"><strong>No results</strong></div>';
       toast(`Batch complete · ${queries.length} queries`);
     } catch (error) { if (request === state.batchRequest) $('#batch-results').innerHTML = `<div class="results-placeholder"><strong>Batch search failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
     finally { if (request === state.batchRequest) { button.disabled = false; button.innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`; state.batchController = null; } }
