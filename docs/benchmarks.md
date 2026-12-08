@@ -10,6 +10,8 @@ cmake --build /tmp/nbase-release --target bench_nbase -j
 
 The tables below are the measured reference baseline from `libnbase v1.0.0` on `x86_64` with the `avx2+fma` SIMD backend. The current version is `v1.23.0`; absolute numbers depend on the host CPU and are intended as a relative baseline rather than a live measurement.
 
+In addition to the `v1.0.0` reference rows below, the current [`bench/bench_nbase.c`](../bench/bench_nbase.c) suite also exercises 1-to-N batch distance kernels (`nbase_distance_batch` across Squared L2, Cosine, Inner Product, Manhattan, Chebyshev, and Hamming), parallel HNSW batch insert/rebuild (`nbase_add_batch`, `nbase_rebuild_hnsw_mt`), SQ8/BQ/PQ batch kernels, IVF-PQ/LSH/BM25/Clustered parallel `search_batch`, `nbase_search_radius`, `nbase_set_meta_batch`, `nbase_set_text_batch`/`nbase_get_text_batch`, `nbase_search_text_batch`, `nbase_search_hybrid_batch`, `nbase_clustered_get_batch`, and `nbase_extract_relationships`.
+
 ## Measured Reference Results (`libnbase 1.0.0`, `x86_64`, SIMD backend: `avx2+fma`)
 
 ### Distance Kernels

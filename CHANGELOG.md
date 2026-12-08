@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Documentation Sync (`docs/api-reference.md`, `docs/search-techniques.md`, `docs/benchmarks.md`)**:
+  - Added `NBASE_OP_PREFIX` and `NBASE_OP_SUFFIX` to `docs/api-reference.md` and `docs/search-techniques.md`, and documented radius search and by-ID `find_similar` / `find_similar_radius` capabilities.
+  - Synchronized the `include/nbase.hpp` C++17 RAII wrapper reference in `docs/api-reference.md` across `distance_batch`, `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Pq`, `IvfPq`, `Sq8`, `Bq`, `Lsh`, `Bm25`, and `HttpServer`.
+  - Updated `docs/benchmarks.md` to document the additional subsystems and batch paths exercised by `bench/bench_nbase.c` beyond the `v1.0.0` reference baseline.
 - **Rust & .NET SDKs (`sdk/rust/`, `sdk/dotnet/`, `.github/workflows/ci.yml`, `docs/sdks.md`, `sdk/README.md`, `README.md`)**:
   - Added a blocking Rust client (`nbase`) backed by `ureq` and `serde_json`, exposing the same REST surface as the Node.js and Python clients: vector CRUD and batch helpers, partial patches, metadata/text helpers, every search variant, distance/rerank, administration/cache actions, and NDJSON export/import. IDs use `u64`, and `NBaseClient::parse_id` converts decimal strings.
   - Added an async .NET 8 client (`NBase`) built on `HttpClient` and `System.Text.Json.Nodes`, with `ulong` IDs, `NBaseException` status/payload reporting, and the same endpoint surface. Both clients validate vectors, metadata, filters, batch limits, and option ranges locally, and reject HTTP redirects so API keys are not forwarded.
