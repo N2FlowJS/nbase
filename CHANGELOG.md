@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 Wrapper API Parity (`include/nbase.hpp`, `tests/test_cpp.cpp`, `docs/api-reference.md`)**:
+  - Added the remaining C11 utility and metadata wrappers in `namespace nbase`: `version`, `simd_backend`, `distance`, `distance_scalar`, `hybrid_rrf`, `kmeans_train` (`KMeansResult`), `MetaValue`, `MetaEntry`, and `get_meta` / `foreach_meta` / `get_all_meta` on both `Database` and `PartitionedDatabase` (with automatic string buffer growth in `get_meta`).
+  - Expanded `tests/test_cpp.cpp` (`nbase_cpp_suite`) to exercise all newly wrapped C++17 functions and error paths, and updated `docs/api-reference.md`.
 - **Studio Rerank Result Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - Added an **Include vectors** option to the rerank tool. The panel now forwards `includeVectors` to `POST /api/rerank` and renders vector previews alongside results.
   - Rerank results now use the shared result-detail renderer, so metadata and searchable text appear together instead of hiding the text whenever a record also has metadata, matching vector, batch, and find-similar results.

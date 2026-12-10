@@ -126,6 +126,31 @@ nbase_meta_field_t make_f64_field(const char *key, double val) {
   return f;
 }
 
+nbase_meta_field_t make_bool_field(const char *key, bool val) {
+  nbase_meta_field_t f{};
+  f.key = key;
+  f.value.type = NBASE_META_BOOL;
+  f.value.as.b = val;
+  return f;
+}
+
+bool count_meta_cb(const char *key, const nbase_meta_value_t *val, void *ctx) {
+  if (key == nullptr || val == nullptr || ctx == nullptr) {
+    return false;
+  }
+  auto *cnt = static_cast<uint32_t *>(ctx);
+  ++(*cnt);
+  return true;
+}
+
+bool stop_after_one_cb(const char *key, const nbase_meta_value_t *val, void *ctx) {
+  (void)key;
+  (void)val;
+  auto *cnt = static_cast<uint32_t *>(ctx);
+  ++(*cnt);
+  return false;
+}
+
 nbase_meta_cond_t make_str_cond(const char *key, nbase_meta_op_t op, const char *val) {
   nbase_meta_cond_t c{};
   c.key = key;
@@ -151,12 +176,35 @@ std::vector<float> make_unit_vecs(uint32_t count, uint32_t dim) {
 }
 
 bool test_error_and_distance_batch() {
+  CPP_CHECK(nbase::version() != nullptr && std::strcmp(nbase::version(), nbase_version()) == 0);
+  CPP_CHECK(nbase::simd_backend() != nullptr &&
+            std::strcmp(nbase::simd_backend(), nbase_simd_backend()) == 0);
+
   nbase::Error err(NBASE_ERR_NOT_FOUND);
   CPP_CHECK(err.status() == NBASE_ERR_NOT_FOUND);
   CPP_CHECK(err.what() != nullptr);
   CPP_CHECK(std::string(err.what()).size() > 0U);
 
   std::vector<float> q = {1.0f, 0.0f, 0.0f, 0.0f};
+  std::vector<float> b = {0.0f, 1.0f, 0.0f, 0.0f};
+  CPP_CHECK(std::fabs(nbase::distance(NBASE_METRIC_SQUARED_EUCLIDEAN, q, b) - 2.0f) < 1e-5f);
+  CPP_CHECK(std::fabs(nbase::distance(NBASE_METRIC_EUCLIDEAN, q.data(), b.data(), 4U) -
+                      std::sqrt(2.0f)) < 1e-5f);
+  CPP_CHECK(std::fabs(nbase::distance_scalar(NBASE_METRIC_MANHATTAN, q, b) - 2.0f) < 1e-5f);
+  CPP_CHECK(std::fabs(nbase::distance_scalar(NBASE_METRIC_MANHATTAN, q.data(), b.data(), 4U) -
+                      2.0f) < 1e-5f);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance(NBASE_METRIC_EUCLIDEAN, std::vector<float>{}, b), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance(NBASE_METRIC_EUCLIDEAN, q, std::vector<float>{1.0f, 2.0f}),
+      NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_scalar(NBASE_METRIC_EUCLIDEAN, std::vector<float>{}, b),
+      NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_scalar(NBASE_METRIC_EUCLIDEAN, q, std::vector<float>{1.0f}),
+      NBASE_ERR_DIM_MISMATCH);
+
   std::vector<float> vecs = {
       1.0f, 0.0f, 0.0f, 0.0f,
       0.0f, 1.0f, 0.0f, 0.0f,
@@ -178,6 +226,31 @@ bool test_error_and_distance_batch() {
   CPP_CHECK_THROWS_STATUS(
       nbase::distance_batch(NBASE_METRIC_EUCLIDEAN, q, std::vector<float>{1.0f, 2.0f}),
       NBASE_ERR_DIM_MISMATCH);
+
+  /* hybrid_rrf */
+  std::vector<nbase_result_t> vec_res = {{10ULL, 0.1f}, {20ULL, 0.5f}};
+  std::vector<nbase_scored_id_t> txt_res = {{20ULL, 3.5f}, {30ULL, 2.0f}};
+  std::vector<nbase_scored_id_t> fused = nbase::hybrid_rrf(vec_res, txt_res, 3U, 0.5f, 60.0f);
+  CPP_CHECK(fused.size() == 3U && fused[0].id == 20ULL);
+  CPP_CHECK(nbase::hybrid_rrf({}, {}, 5U).empty());
+  CPP_CHECK_THROWS_STATUS(nbase::hybrid_rrf(vec_res, txt_res, 3U, -0.1f, 60.0f),
+                          NBASE_ERR_INVALID_ARG);
+
+  /* kmeans_train */
+  std::vector<float> km_vecs = {
+      0.0f, 0.0f,
+      0.1f, 0.0f,
+      10.0f, 10.0f,
+      10.1f, 10.0f,
+  };
+  nbase::KMeansResult km = nbase::kmeans_train(km_vecs, 2U, 2U, 15U, 42ULL);
+  CPP_CHECK(km.centroids.size() == 4U && km.assignments.size() == 4U);
+  CPP_CHECK(km.assignments[0] == km.assignments[1]);
+  CPP_CHECK(km.assignments[2] == km.assignments[3]);
+  CPP_CHECK(km.assignments[0] != km.assignments[2]);
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train({}, 2U, 1U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train(km_vecs, 3U, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train(km_vecs, 2U, 10U), NBASE_ERR_INVALID_ARG);
   return true;
 }
 
@@ -297,6 +370,39 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   nbase_meta_cond_t suffix_cond = make_str_cond("tag", NBASE_OP_SUFFIX, "-prod");
   nbase_meta_filter_t suffix_filter = {&suffix_cond, 1U};
   CPP_CHECK(assigned_db.count(&suffix_filter) == 2ULL);
+
+  /* get_meta, foreach_meta, get_all_meta (including long string > 256 bytes) */
+  std::string long_note(400U, 'x');
+  nbase_meta_field_t extra_meta[3] = {
+      make_f64_field("weight", 2.25),
+      make_bool_field("active", true),
+      make_str_field("note", long_note.c_str()),
+  };
+  assigned_db.update_meta(1ULL, extra_meta, 3U);
+  nbase::MetaValue mv_str = assigned_db.get_meta(1ULL, "tag");
+  CPP_CHECK(mv_str.type == NBASE_META_STRING && mv_str.str == "alpha-prod");
+  nbase::MetaValue mv_long = assigned_db.get_meta(1ULL, "note");
+  CPP_CHECK(mv_long.type == NBASE_META_STRING && mv_long.str == long_note);
+  nbase::MetaValue mv_i64 = assigned_db.get_meta(1ULL, "score");
+  CPP_CHECK(mv_i64.type == NBASE_META_INT64 && mv_i64.i64 == 90);
+  nbase::MetaValue mv_f64 = assigned_db.get_meta(1ULL, "weight");
+  CPP_CHECK(mv_f64.type == NBASE_META_DOUBLE && std::fabs(mv_f64.f64 - 2.25) < 1e-9);
+  nbase::MetaValue mv_bool = assigned_db.get_meta(1ULL, "active");
+  CPP_CHECK(mv_bool.type == NBASE_META_BOOL && mv_bool.b);
+  CPP_CHECK_THROWS_STATUS(assigned_db.get_meta(1ULL, "missing_key"), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.get_meta(1ULL, ""), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.get_meta(999ULL, "tag"), NBASE_ERR_NOT_FOUND);
+
+  uint32_t meta_iter_cnt = 0U;
+  assigned_db.foreach_meta(1ULL, count_meta_cb, &meta_iter_cnt);
+  CPP_CHECK(meta_iter_cnt == 5U);
+  uint32_t early_cnt = 0U;
+  assigned_db.foreach_meta(1ULL, stop_after_one_cb, &early_cnt);
+  CPP_CHECK(early_cnt == 1U);
+  std::vector<nbase::MetaEntry> all_meta = assigned_db.get_all_meta(1ULL);
+  CPP_CHECK(all_meta.size() == 5U);
+  CPP_CHECK(assigned_db.get_all_meta(2ULL).empty());
+  CPP_CHECK_THROWS_STATUS(assigned_db.get_all_meta(999ULL), NBASE_ERR_NOT_FOUND);
 
   /* Text + BM25 + Hybrid */
   assigned_db.set_text(1ULL, "alpha neural search engine");
@@ -479,6 +585,17 @@ bool test_partitioned_database() {
   std::vector<uint64_t> qpage = pdb.query_meta(&suffix_filter, 1ULL, 2U, &qtotal);
   CPP_CHECK(qtotal == 3ULL && qpage.size() == 2U);
   CPP_CHECK(pdb.query_meta(&suffix_filter, 10U).size() == 3U);
+
+  nbase::MetaValue pmv = pdb.get_meta(1ULL, "grp");
+  CPP_CHECK(pmv.type == NBASE_META_STRING && pmv.str == "p1-a");
+  nbase::MetaValue pmv_w = pdb.get_meta(1ULL, "w");
+  CPP_CHECK(pmv_w.type == NBASE_META_DOUBLE && std::fabs(pmv_w.f64 - 1.5) < 1e-9);
+  CPP_CHECK_THROWS_STATUS(pdb.get_meta(999ULL, "grp"), NBASE_ERR_NOT_FOUND);
+  uint32_t pmeta_cnt = 0U;
+  pdb.foreach_meta(4ULL, count_meta_cb, &pmeta_cnt);
+  CPP_CHECK(pmeta_cnt == 2U);
+  CPP_CHECK(pdb.get_all_meta(1ULL).size() == 2U);
+  CPP_CHECK(pdb.get_all_meta(7ULL).size() == 1U);
 
   pdb.set_text(1ULL, "partitioned neural vector");
   pdb.set_text_batch({4ULL, 7ULL}, {"partitioned graph search", "neural hybrid engine"});

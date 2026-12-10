@@ -23,11 +23,114 @@ class Error : public std::runtime_error {
   nbase_status_t status_;
 };
 
+struct MetaValue {
+  nbase_meta_type_t type = NBASE_META_INT64;
+  int64_t i64 = 0;
+  double f64 = 0.0;
+  bool b = false;
+  std::string str;
+};
+
+struct MetaEntry {
+  std::string key;
+  MetaValue value;
+};
+
+struct KMeansResult {
+  std::vector<float> centroids;
+  std::vector<uint32_t> assignments;
+};
+
 namespace detail {
 inline void check(nbase_status_t st) {
   if (st != NBASE_OK) {
     throw Error(st);
   }
+}
+
+inline MetaValue from_c_meta_value(const nbase_meta_value_t &v) {
+  MetaValue out;
+  out.type = v.type;
+  switch (v.type) {
+    case NBASE_META_INT64:
+      out.i64 = v.as.i64;
+      break;
+    case NBASE_META_DOUBLE:
+      out.f64 = v.as.f64;
+      break;
+    case NBASE_META_BOOL:
+      out.b = v.as.b;
+      break;
+    case NBASE_META_STRING:
+      if (v.as.str != nullptr) {
+        out.str = v.as.str;
+      }
+      break;
+    default:
+      throw Error(NBASE_ERR_CORRUPT);
+  }
+  return out;
+}
+
+template <typename Fn>
+inline MetaValue get_meta_impl(Fn &&fn) {
+  size_t buf_len = 256U;
+  constexpr size_t kMaxMetaStrBuf = 16U * 1024U * 1024U;
+  for (;;) {
+    std::string buf(buf_len, '\0');
+    nbase_meta_value_t val{};
+    val.type = NBASE_META_INT64;
+    nbase_status_t st = fn(&val, &buf[0], buf.size());
+    if (st == NBASE_OK) {
+      return from_c_meta_value(val);
+    }
+    if (st == NBASE_ERR_INVALID_ARG &&
+        val.type == NBASE_META_STRING &&
+        buf_len < kMaxMetaStrBuf) {
+      buf_len *= 2U;
+      continue;
+    }
+    throw Error(st);
+  }
+}
+
+struct MetaCollectCtx {
+  std::vector<MetaEntry> entries;
+  bool failed = false;
+  nbase_status_t err = NBASE_OK;
+};
+
+inline bool collect_meta_cb(
+    const char *key, const nbase_meta_value_t *val, void *user_ctx) noexcept {
+  if (key == nullptr || val == nullptr || user_ctx == nullptr) {
+    return false;
+  }
+  auto *ctx = static_cast<MetaCollectCtx *>(user_ctx);
+  try {
+    MetaEntry entry;
+    entry.key = key;
+    entry.value = from_c_meta_value(*val);
+    ctx->entries.push_back(std::move(entry));
+    return true;
+  } catch (const Error &e) {
+    ctx->failed = true;
+    ctx->err = e.status();
+    return false;
+  } catch (...) {
+    ctx->failed = true;
+    ctx->err = NBASE_ERR_NOMEM;
+    return false;
+  }
+}
+
+template <typename Fn>
+inline std::vector<MetaEntry> get_all_meta_impl(Fn &&fn) {
+  MetaCollectCtx ctx;
+  check(fn(&collect_meta_cb, &ctx));
+  if (ctx.failed) {
+    throw Error(ctx.err);
+  }
+  return ctx.entries;
 }
 
 template <typename T>
@@ -77,6 +180,53 @@ inline void unpack_texts_batch(
 }
 }  // namespace detail
 
+inline const char *version() noexcept { return nbase_version(); }
+
+inline const char *simd_backend() noexcept { return nbase_simd_backend(); }
+
+inline float distance(
+    nbase_metric_t metric,
+    const float *a,
+    const float *b,
+    uint32_t dim) noexcept {
+  return nbase_distance(metric, a, b, dim);
+}
+
+inline float distance(
+    nbase_metric_t metric,
+    const std::vector<float> &a,
+    const std::vector<float> &b) {
+  if (a.empty() || b.empty()) {
+    throw Error(NBASE_ERR_INVALID_ARG);
+  }
+  if (a.size() != b.size()) {
+    throw Error(NBASE_ERR_DIM_MISMATCH);
+  }
+  return nbase_distance(metric, a.data(), b.data(), static_cast<uint32_t>(a.size()));
+}
+
+inline float distance_scalar(
+    nbase_metric_t metric,
+    const float *a,
+    const float *b,
+    uint32_t dim) noexcept {
+  return nbase_distance_scalar(metric, a, b, dim);
+}
+
+inline float distance_scalar(
+    nbase_metric_t metric,
+    const std::vector<float> &a,
+    const std::vector<float> &b) {
+  if (a.empty() || b.empty()) {
+    throw Error(NBASE_ERR_INVALID_ARG);
+  }
+  if (a.size() != b.size()) {
+    throw Error(NBASE_ERR_DIM_MISMATCH);
+  }
+  return nbase_distance_scalar(
+      metric, a.data(), b.data(), static_cast<uint32_t>(a.size()));
+}
+
 inline std::vector<float> distance_batch(
     nbase_metric_t metric,
     const std::vector<float> &query,
@@ -98,6 +248,62 @@ inline std::vector<float> distance_batch(
       dim,
       out.empty() ? nullptr : out.data()));
   return out;
+}
+
+inline std::vector<nbase_scored_id_t> hybrid_rrf(
+    const std::vector<nbase_result_t> &vec_results,
+    const std::vector<nbase_scored_id_t> &text_results,
+    uint32_t k,
+    float alpha = 0.5f,
+    float rrf_k = 60.0f) {
+  std::vector<nbase_scored_id_t> out(k);
+  uint32_t count = 0U;
+  detail::check(nbase_hybrid_rrf(
+      vec_results.empty() ? nullptr : vec_results.data(),
+      static_cast<uint32_t>(vec_results.size()),
+      text_results.empty() ? nullptr : text_results.data(),
+      static_cast<uint32_t>(text_results.size()),
+      alpha,
+      rrf_k,
+      k,
+      k > 0U ? out.data() : nullptr,
+      &count));
+  out.resize(count);
+  return out;
+}
+
+inline KMeansResult kmeans_train(
+    const std::vector<float> &vectors,
+    uint32_t dim,
+    uint32_t k,
+    uint32_t max_iters = 20U,
+    uint64_t seed = 42ULL) {
+  if (dim == 0U || vectors.empty()) {
+    throw Error(NBASE_ERR_INVALID_ARG);
+  }
+  if (vectors.size() % static_cast<size_t>(dim) != 0U) {
+    throw Error(NBASE_ERR_DIM_MISMATCH);
+  }
+  uint32_t count = static_cast<uint32_t>(vectors.size() / static_cast<size_t>(dim));
+  if (k == 0U || k > count) {
+    throw Error(NBASE_ERR_INVALID_ARG);
+  }
+  if (static_cast<size_t>(k) > SIZE_MAX / static_cast<size_t>(dim)) {
+    throw Error(NBASE_ERR_NOMEM);
+  }
+  KMeansResult res;
+  res.centroids.resize(static_cast<size_t>(k) * static_cast<size_t>(dim));
+  res.assignments.resize(count);
+  detail::check(nbase_kmeans_train(
+      vectors.data(),
+      count,
+      dim,
+      k,
+      max_iters,
+      seed,
+      res.centroids.data(),
+      res.assignments.data()));
+  return res;
 }
 
 class Database {
@@ -503,6 +709,22 @@ class Database {
   void update_meta_batch(const std::vector<nbase_meta_batch_item_t> &items) {
     detail::check(nbase_update_meta_batch(
         db_, items.empty() ? nullptr : items.data(), static_cast<uint32_t>(items.size())));
+  }
+
+  MetaValue get_meta(uint64_t id, const std::string &key) const {
+    return detail::get_meta_impl([&](nbase_meta_value_t *val, char *buf, size_t len) {
+      return nbase_get_meta(db_, id, key.c_str(), val, buf, len);
+    });
+  }
+
+  void foreach_meta(uint64_t id, nbase_meta_iter_fn cb, void *user_ctx = nullptr) const {
+    detail::check(nbase_foreach_meta(db_, id, cb, user_ctx));
+  }
+
+  std::vector<MetaEntry> get_all_meta(uint64_t id) const {
+    return detail::get_all_meta_impl([&](nbase_meta_iter_fn cb, void *ctx) {
+      return nbase_foreach_meta(db_, id, cb, ctx);
+    });
   }
 
   void delete_meta(uint64_t id) { detail::check(nbase_delete_meta(db_, id)); }
@@ -2017,6 +2239,22 @@ class PartitionedDatabase {
   void update_meta_batch(const std::vector<nbase_meta_batch_item_t> &items) {
     detail::check(nbase_pdb_update_meta_batch(
         pdb_, items.empty() ? nullptr : items.data(), static_cast<uint32_t>(items.size())));
+  }
+
+  MetaValue get_meta(uint64_t id, const std::string &key) const {
+    return detail::get_meta_impl([&](nbase_meta_value_t *val, char *buf, size_t len) {
+      return nbase_pdb_get_meta(pdb_, id, key.c_str(), val, buf, len);
+    });
+  }
+
+  void foreach_meta(uint64_t id, nbase_meta_iter_fn cb, void *user_ctx = nullptr) const {
+    detail::check(nbase_pdb_foreach_meta(pdb_, id, cb, user_ctx));
+  }
+
+  std::vector<MetaEntry> get_all_meta(uint64_t id) const {
+    return detail::get_all_meta_impl([&](nbase_meta_iter_fn cb, void *ctx) {
+      return nbase_pdb_foreach_meta(pdb_, id, cb, ctx);
+    });
   }
 
   void delete_meta(uint64_t id) { detail::check(nbase_pdb_delete_meta(pdb_, id)); }
