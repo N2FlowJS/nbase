@@ -62,7 +62,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Server-side metadata filtering of the vector table (JSON object or condition array), page sizes of 6/20/50/100 rows, and paging across matches.
 - Bulk metadata and searchable-text updates.
 - Bulk add or upsert of many vectors from a JSON array, split into bounded batches with live progress, per-record validation (ID, dimension, metadata, text), and add-mode duplicate-ID rejection.
-- A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods.
+- A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods. Rerank results can include metadata, searchable text, and optional vector previews through `includeVectors`, rendered consistently with search and batch results.
 - NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks and add/upsert modes.
 - Vector, BM25 text, hybrid, metadata, and radius search with filters, with metadata and searchable text shown together in each result row.

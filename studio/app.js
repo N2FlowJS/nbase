@@ -1700,7 +1700,7 @@
       const method = $('#rerank-tool-method').value; const k = Number($('#rerank-tool-k').value);
       if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
       const include = $('#rerank-tool-include').checked;
-      payload = { candidates, method, k, includeMetadata: include, includeText: include };
+      payload = { candidates, method, k, includeMetadata: include, includeText: include, includeVectors: $('#rerank-tool-include-vectors').checked };
       if (method === 'diversity') {
         const lambda = Number($('#rerank-tool-lambda').value);
         if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) throw new Error('Diversity balance must be between 0 and 1.');
@@ -1724,7 +1724,7 @@
       if (request !== state.toolRequest) return;
       const results = data?.results;
       if (data?.success !== true || !Array.isArray(results) || results.some((row) => !row || typeof row !== 'object' || !validId(String(row.id ?? '')) || typeof row.distance !== 'number' || !Number.isFinite(row.distance))) throw new Error('Server returned an invalid rerank response.');
-      $('#rerank-results').innerHTML = `<div class="graph-result-heading"><strong>${formatNumber(results.length)} ranked candidate${results.length === 1 ? '' : 's'}</strong><span>${escapeHtml(String(data.method || payload.method))}${payload.k < payload.candidates.length ? ` · top ${formatNumber(payload.k)}` : ''}</span></div>${results.map((row, index) => `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${row.metadata ? `<div class="result-meta">${escapeHtml(metadataLabel(row.metadata))}</div>` : row.text ? `<div class="result-meta">${escapeHtml(row.text)}</div>` : ''}</div><span class="result-distance">${Number(row.distance).toFixed(5)}</span></div>`).join('')}`;
+      $('#rerank-results').innerHTML = `<div class="graph-result-heading"><strong>${formatNumber(results.length)} ranked candidate${results.length === 1 ? '' : 's'}</strong><span>${escapeHtml(String(data.method || payload.method))}${payload.k < payload.candidates.length ? ` · top ${formatNumber(payload.k)}` : ''}</span></div>${results.map((row, index) => `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${resultDetailHtml(row)}</div><span class="result-distance">${Number(row.distance).toFixed(5)}</span></div>`).join('')}`;
       toast(`Reranked ${formatNumber(results.length)} candidate${results.length === 1 ? '' : 's'}`);
     } catch (error) {
       if (request === state.toolRequest && error.name !== 'AbortError') $('#rerank-results').innerHTML = `<div class="results-placeholder"><strong>Rerank failed</strong><span>${escapeHtml(error.message)}</span></div>`;

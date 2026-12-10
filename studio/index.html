@@ -129,6 +129,7 @@
               <label id="rerank-tool-lambda-field" hidden><span class="field-label">DIVERSITY BALANCE <small>λ</small></span><input id="rerank-tool-lambda" type="number" min="0" max="1" step="0.05" value="0.5" /></label>
               <label id="rerank-tool-weights-field" hidden><span class="field-label">WEIGHTS <small>JSON</small></span><input id="rerank-tool-weights" type="text" spellcheck="false" placeholder='{"category": 0.5}' /></label>
               <label class="advanced-check"><input id="rerank-tool-include" type="checkbox" checked /> Include metadata &amp; text</label>
+              <label class="advanced-check"><input id="rerank-tool-include-vectors" type="checkbox" /> Include vectors</label>
             </div>
             <label class="field-label" for="rerank-candidates">CANDIDATES <span>JSON ARRAY OF {id, distance}</span></label>
             <textarea id="rerank-candidates" spellcheck="false" placeholder='[{"id":"1","distance":0.12},{"id":"2","distance":0.35}]'></textarea>

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Rerank Result Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
+  - Added an **Include vectors** option to the rerank tool. The panel now forwards `includeVectors` to `POST /api/rerank` and renders vector previews alongside results.
+  - Rerank results now use the shared result-detail renderer, so metadata and searchable text appear together instead of hiding the text whenever a record also has metadata, matching vector, batch, and find-similar results.
 - **Documentation Sync (`docs/api-reference.md`, `docs/search-techniques.md`, `docs/benchmarks.md`)**:
   - Added `NBASE_OP_PREFIX` and `NBASE_OP_SUFFIX` to `docs/api-reference.md` and `docs/search-techniques.md`, and documented radius search and by-ID `find_similar` / `find_similar_radius` capabilities.
   - Synchronized the `include/nbase.hpp` C++17 RAII wrapper reference in `docs/api-reference.md` across `distance_batch`, `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Pq`, `IvfPq`, `Sq8`, `Bq`, `Lsh`, `Bm25`, and `HttpServer`.
