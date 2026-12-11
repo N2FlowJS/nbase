@@ -262,12 +262,83 @@ static void bench_batch_threads_and_pq(void) {
   for (size_t ti = 0; ti < sizeof(thread_counts) / sizeof(thread_counts[0]); ti++) {
     nbase_search_opts_t opts = nbase_search_opts_default();
     opts.num_threads = thread_counts[ti];
+    opts.skip_cache = true;
     uint64_t t0 = now_ns();
     (void)nbase_search_batch(db, queries, nqueries, dim, k, &opts, res, counts);
     uint64_t t1 = now_ns();
     double ms = (double)(t1 - t0) / 1e6;
     double qps = (ms > 0.0) ? ((double)nqueries * 1000.0 / ms) : 0.0;
-    printf("  threads=%u  total=%6.2f ms  QPS=%7.0f\n", thread_counts[ti], ms, qps);
+    printf("  hnsw_batch    threads=%u  total=%6.2f ms  QPS=%7.0f\n", thread_counts[ti], ms, qps);
+  }
+  for (size_t ti = 0; ti < sizeof(thread_counts) / sizeof(thread_counts[0]); ti++) {
+    nbase_search_opts_t opts = nbase_search_opts_default();
+    opts.mode = NBASE_SEARCH_EXACT;
+    opts.num_threads = thread_counts[ti];
+    opts.skip_cache = true;
+    uint64_t t0 = now_ns();
+    (void)nbase_search_batch(db, queries, nqueries, dim, k, &opts, res, counts);
+    uint64_t t1 = now_ns();
+    double ms = (double)(t1 - t0) / 1e6;
+    double qps = (ms > 0.0) ? ((double)nqueries * 1000.0 / ms) : 0.0;
+    printf("  exact_batch   threads=%u  total=%6.2f ms  QPS=%7.0f\n", thread_counts[ti], ms, qps);
+  }
+  for (size_t ti = 0; ti < sizeof(thread_counts) / sizeof(thread_counts[0]); ti++) {
+    nbase_search_opts_t opts = nbase_search_opts_default();
+    opts.num_threads = thread_counts[ti];
+    opts.skip_cache = true;
+    uint64_t t0 = now_ns();
+    (void)nbase_search_radius_batch(db, queries, nqueries, dim, 2.8f, k, &opts, res, counts);
+    uint64_t t1 = now_ns();
+    double ms = (double)(t1 - t0) / 1e6;
+    double qps = (ms > 0.0) ? ((double)nqueries * 1000.0 / ms) : 0.0;
+    printf("  radius_batch  threads=%u  total=%6.2f ms  QPS=%7.0f\n", thread_counts[ti], ms, qps);
+  }
+  {
+    uint64_t *sim_ids0 = malloc((size_t)nqueries * sizeof(uint64_t));
+    uint64_t *probe_ids0 = malloc((size_t)count * sizeof(uint64_t));
+    bool *probe_found0 = malloc((size_t)count * sizeof(bool));
+    if (sim_ids0 && probe_ids0 && probe_found0) {
+      for (uint32_t q = 0U; q < nqueries; q++) {
+        sim_ids0[q] = (uint64_t)(q * 37U);
+      }
+      for (uint32_t i = 0U; i < count; i++) {
+        probe_ids0[i] = (i % 2U == 0U) ? (uint64_t)i : (1000000ULL + (uint64_t)i);
+      }
+      nbase_search_opts_t s_opts = nbase_search_opts_default();
+      s_opts.num_threads = 4U;
+      s_opts.skip_cache = true;
+      uint64_t fs0 = now_ns();
+      (void)nbase_find_similar_batch(db, sim_ids0, nqueries, k, &s_opts, res, counts);
+      uint64_t fs1 = now_ns();
+      uint64_t fsr0 = now_ns();
+      (void)nbase_find_similar_radius_batch(db, sim_ids0, nqueries, 2.8f, k, &s_opts, res, counts);
+      uint64_t fsr1 = now_ns();
+      double fs_ms = (double)(fs1 - fs0) / 1e6;
+      double fsr_ms = (double)(fsr1 - fsr0) / 1e6;
+      double fs_qps = (fs_ms > 0.0) ? ((double)nqueries * 1000.0 / fs_ms) : 0.0;
+      double fsr_qps = (fsr_ms > 0.0) ? ((double)nqueries * 1000.0 / fsr_ms) : 0.0;
+
+      uint32_t existing_cnt = 0U;
+      const uint32_t cb_rounds = 100U;
+      uint64_t cb0 = now_ns();
+      for (uint32_t r = 0U; r < cb_rounds; r++) {
+        (void)nbase_contains_batch(db, probe_ids0, count, probe_found0, &existing_cnt);
+      }
+      uint64_t cb1 = now_ns();
+      double cb_us = (double)(cb1 - cb0) / (double)cb_rounds / 1e3;
+      double cb_mids = (cb_us > 0.0) ? ((double)count / cb_us) : 0.0;
+      printf("  find_similar_batch(4t)=%5.2f ms (%6.0f QPS)  find_similar_radius_batch(4t)=%5.2f ms (%6.0f QPS)  contains_batch(%u)=%6.2f us (%.1f M IDs/s)\n",
+             fs_ms,
+             fs_qps,
+             fsr_ms,
+             fsr_qps,
+             count,
+             cb_us,
+             cb_mids);
+    }
+    free(sim_ids0);
+    free(probe_ids0);
+    free(probe_found0);
   }
   nbase_close(db);
 
@@ -381,12 +452,49 @@ static void bench_batch_threads_and_pq(void) {
       uint64_t ib1 = now_ns();
       double ivf_batch_ms = (double)(ib1 - ib0) / 1e6;
       double ivf_batch_qps = (ivf_batch_ms > 0.0) ? ((double)nqueries * 1000.0 / ivf_batch_ms) : 0.0;
-      printf("  ivfpq(nlist=32,M=8)  train=%6.2f ms  add=%6.2f ms  search(nprobe=4)=%6.2f us/query  search_batch(4t)=%.2f ms (%.0f QPS)\n",
+
+      uint64_t irb0 = now_ns();
+      (void)nbase_ivfpq_search_radius_batch(
+          ivf, queries, nqueries, 2.8f, k, 4U, 4U, NULL, NULL, res, counts);
+      uint64_t irb1 = now_ns();
+      double ivf_rad_ms = (double)(irb1 - irb0) / 1e6;
+      double ivf_rad_qps = (ivf_rad_ms > 0.0) ? ((double)nqueries * 1000.0 / ivf_rad_ms) : 0.0;
+
+      double ivf_sim_rad_qps = 0.0;
+      double ivf_cb_us = 0.0;
+      uint64_t *ivf_sim_ids = malloc((size_t)nqueries * sizeof(uint64_t));
+      bool *ivf_found = malloc((size_t)count * sizeof(bool));
+      if (ivf_sim_ids && ivf_found) {
+        for (uint32_t q = 0U; q < nqueries; q++) {
+          ivf_sim_ids[q] = (uint64_t)(q * 37U) + 1ULL;
+        }
+        uint64_t isr0 = now_ns();
+        (void)nbase_ivfpq_find_similar_radius_batch(
+            ivf, ivf_sim_ids, nqueries, 2.8f, k, 4U, 4U, NULL, NULL, res, counts);
+        uint64_t isr1 = now_ns();
+        double isr_ms = (double)(isr1 - isr0) / 1e6;
+        ivf_sim_rad_qps = (isr_ms > 0.0) ? ((double)nqueries * 1000.0 / isr_ms) : 0.0;
+
+        uint32_t ivf_existing = 0U;
+        uint64_t icb0 = now_ns();
+        for (uint32_t r = 0U; r < 100U; r++) {
+          (void)nbase_ivfpq_contains_batch(ivf, batch_ids, count, ivf_found, &ivf_existing);
+        }
+        uint64_t icb1 = now_ns();
+        ivf_cb_us = (double)(icb1 - icb0) / 100.0 / 1e3;
+      }
+      free(ivf_sim_ids);
+      free(ivf_found);
+
+      printf("  ivfpq(nlist=32,M=8)  train=%6.2f ms  add=%6.2f ms  search(nprobe=4)=%6.2f us/query  search_batch(4t)=%.2f ms (%.0f QPS)  radius_batch(4t)=%.0f QPS  sim_radius_batch(4t)=%.0f QPS  contains_batch(8000)=%.2f us\n",
              (double)(it1 - it0) / 1e6,
              (double)(ia1 - ia0) / 1e6,
              ivf_q_us,
              ivf_batch_ms,
-             ivf_batch_qps);
+             ivf_batch_qps,
+             ivf_rad_qps,
+             ivf_sim_rad_qps,
+             ivf_cb_us);
       nbase_ivfpq_destroy(ivf);
     }
     free(batch_ids);
@@ -465,7 +573,9 @@ static void bench_batch_threads_and_pq(void) {
   nbase_lsh_t *lsh = NULL;
   if (nbase_lsh_create(&lsh_cfg, &lsh) == NBASE_OK) {
     uint64_t *lids = malloc((size_t)count * sizeof(uint64_t));
+    bool *lfound = malloc((size_t)count * sizeof(bool));
     double add_batch_ms = 0.0;
+    double lsh_cb_us = 0.0;
     if (lids) {
       for (uint32_t i = 0U; i < count; i++) {
         lids[i] = (uint64_t)i + 1ULL;
@@ -480,7 +590,15 @@ static void bench_batch_threads_and_pq(void) {
       }
       add_batch_ms = (double)(now_ns() - l0) / 1e6;
     }
-    free(lids);
+    if (lids && lfound) {
+      uint32_t lexist = 0U;
+      uint64_t lcb0 = now_ns();
+      for (uint32_t r = 0U; r < 100U; r++) {
+        (void)nbase_lsh_contains_batch(lsh, lids, count, lfound, &lexist);
+      }
+      uint64_t lcb1 = now_ns();
+      lsh_cb_us = (double)(lcb1 - lcb0) / 100.0 / 1e3;
+    }
     nbase_result_t lhits[10];
     uint32_t lgot = 0U;
     uint64_t lq0 = now_ns();
@@ -491,19 +609,42 @@ static void bench_batch_threads_and_pq(void) {
     nbase_result_t *lb_res = malloc((size_t)nqueries * k * sizeof(nbase_result_t));
     uint32_t *lb_cnts = malloc((size_t)nqueries * sizeof(uint32_t));
     double lb_qps = 0.0;
+    double lrb_qps = 0.0;
+    double lsr_qps = 0.0;
     if (lb_res && lb_cnts) {
       uint64_t lb0 = now_ns();
       (void)nbase_lsh_search_batch(lsh, queries, nqueries, dim, k, 2U, 4U, lb_res, lb_cnts);
       uint64_t lb1 = now_ns();
       double lb_sec = (double)(lb1 - lb0) / 1e9;
       lb_qps = (lb_sec > 0.0) ? ((double)nqueries / lb_sec) : 0.0;
+
+      uint64_t lrb0 = now_ns();
+      (void)nbase_lsh_search_radius_batch(
+          lsh, queries, nqueries, dim, 0.30f, k, 2U, 4U, NULL, NULL, lb_res, lb_cnts);
+      uint64_t lrb1 = now_ns();
+      double lrb_sec = (double)(lrb1 - lrb0) / 1e9;
+      lrb_qps = (lrb_sec > 0.0) ? ((double)nqueries / lrb_sec) : 0.0;
+
+      if (lids) {
+        uint64_t lsr0 = now_ns();
+        (void)nbase_lsh_find_similar_radius_batch(
+            lsh, lids, nqueries, 0.30f, k, 2U, 4U, NULL, NULL, lb_res, lb_cnts);
+        uint64_t lsr1 = now_ns();
+        double lsr_sec = (double)(lsr1 - lsr0) / 1e9;
+        lsr_qps = (lsr_sec > 0.0) ? ((double)nqueries / lsr_sec) : 0.0;
+      }
     }
+    free(lids);
+    free(lfound);
     free(lb_res);
     free(lb_cnts);
-    printf("  lsh(8x10b)  build_batch=%5.2f ms  search(multiprobe=2)=%6.2f us/query  search_batch(4t)=%7.0f QPS\n",
+    printf("  lsh(8x10b)  build_batch=%5.2f ms  search(multiprobe=2)=%6.2f us/query  search_batch(4t)=%7.0f QPS  radius_batch(4t)=%7.0f QPS  sim_radius_batch(4t)=%7.0f QPS  contains_batch(8000)=%.2f us\n",
            add_batch_ms,
            (double)(lq1 - lq0) / (double)nqueries / 1e3,
-           lb_qps);
+           lb_qps,
+           lrb_qps,
+           lsr_qps,
+           lsh_cb_us);
     nbase_lsh_destroy(lsh);
   }
 
@@ -576,6 +717,7 @@ static void bench_batch_threads_and_pq(void) {
     nbase_scored_id_t *bmb_res = malloc(50U * 10U * sizeof(nbase_scored_id_t));
     uint32_t bmb_cnts[50];
     double bm_batch_qps = 0.0;
+    double bm_cb_us = 0.0;
     if (bmb_res) {
       uint64_t bmb0 = now_ns();
       (void)nbase_bm25_search_batch(bm25, bm_qs, 50U, 10U, 4U, bmb_res, bmb_cnts);
@@ -583,10 +725,27 @@ static void bench_batch_threads_and_pq(void) {
       bm_batch_qps = 50.0 / ((double)(bmb1 - bmb0) / 1e9);
       free(bmb_res);
     }
-    printf("  bm25(2000 docs)  index=%5.2f ms  search=%6.2f us/query  search_batch(4t)=%7.0f QPS\n",
+    uint64_t *bm_ids = malloc(2000U * sizeof(uint64_t));
+    bool *bm_found = malloc(2000U * sizeof(bool));
+    if (bm_ids && bm_found) {
+      for (uint32_t i = 0U; i < 2000U; i++) {
+        bm_ids[i] = (i % 2U == 0U) ? ((uint64_t)i + 1ULL) : (100000ULL + (uint64_t)i);
+      }
+      uint32_t bm_exist = 0U;
+      uint64_t bmcb0 = now_ns();
+      for (uint32_t r = 0U; r < 200U; r++) {
+        (void)nbase_bm25_contains_batch(bm25, bm_ids, 2000U, bm_found, &bm_exist);
+      }
+      uint64_t bmcb1 = now_ns();
+      bm_cb_us = (double)(bmcb1 - bmcb0) / 200.0 / 1e3;
+    }
+    free(bm_ids);
+    free(bm_found);
+    printf("  bm25(2000 docs)  index=%5.2f ms  search=%6.2f us/query  search_batch(4t)=%7.0f QPS  contains_batch(2000)=%.2f us\n",
            (double)(bm_i1 - bm_i0) / 1e6,
            (double)(bm_s1 - bm_s0) / 50.0 / 1e3,
-           bm_batch_qps);
+           bm_batch_qps,
+           bm_cb_us);
     nbase_bm25_destroy(bm25);
   }
 
@@ -662,6 +821,9 @@ static void bench_batch_threads_and_pq(void) {
       free(gbuf);
     }
     double cb_qps = 0.0;
+    double crb_qps = 0.0;
+    double csr_qps = 0.0;
+    double cl_cb_us = 0.0;
     nbase_result_t *cb_res = malloc((size_t)nqueries * k * sizeof(nbase_result_t));
     uint32_t *cb_cnts = malloc((size_t)nqueries * sizeof(uint32_t));
     if (cb_res && cb_cnts) {
@@ -670,15 +832,49 @@ static void bench_batch_threads_and_pq(void) {
       uint64_t cb1 = now_ns();
       double cb_sec = (double)(cb1 - cb0) / 1e9;
       cb_qps = (cb_sec > 0.0) ? ((double)nqueries / cb_sec) : 0.0;
+
+      uint64_t crb0 = now_ns();
+      (void)nbase_clustered_search_radius_batch(
+          cl, queries, nqueries, dim, 2.5f, k, 4U, 4U, NULL, NULL, cb_res, cb_cnts);
+      uint64_t crb1 = now_ns();
+      double crb_sec = (double)(crb1 - crb0) / 1e9;
+      crb_qps = (crb_sec > 0.0) ? ((double)nqueries / crb_sec) : 0.0;
     }
+    uint64_t *cl_probe_ids = malloc((size_t)cl_n * sizeof(uint64_t));
+    bool *cl_found = malloc((size_t)cl_n * sizeof(bool));
+    if (cl_probe_ids && cl_found) {
+      for (uint32_t i = 0U; i < cl_n; i++) {
+        cl_probe_ids[i] = (uint64_t)i + 1ULL;
+      }
+      if (cb_res && cb_cnts) {
+        uint64_t csr0 = now_ns();
+        (void)nbase_clustered_find_similar_radius_batch(
+            cl, cl_probe_ids, nqueries, 2.5f, k, 4U, 4U, NULL, NULL, cb_res, cb_cnts);
+        uint64_t csr1 = now_ns();
+        double csr_sec = (double)(csr1 - csr0) / 1e9;
+        csr_qps = (csr_sec > 0.0) ? ((double)nqueries / csr_sec) : 0.0;
+      }
+      uint32_t cl_exist = 0U;
+      uint64_t clcb0 = now_ns();
+      for (uint32_t r = 0U; r < 100U; r++) {
+        (void)nbase_clustered_contains_batch(cl, cl_probe_ids, cl_n, cl_found, &cl_exist);
+      }
+      uint64_t clcb1 = now_ns();
+      cl_cb_us = (double)(clcb1 - clcb0) / 100.0 / 1e3;
+    }
+    free(cl_probe_ids);
+    free(cl_found);
     free(cb_res);
     free(cb_cnts);
-    printf("  clustered(N=4000,k=32)  add=%6.2f ms  recluster=%6.2f ms  search(nprobe=4)=%6.2f us/query  search_batch(4t)=%7.0f QPS  radius=%6.2f us/query  get_batch(128)=%5.2f us\n",
+    printf("  clustered(N=4000,k=32)  add=%6.2f ms  recluster=%6.2f ms  search(nprobe=4)=%6.2f us/query  search_batch(4t)=%7.0f QPS  radius=%6.2f us/query  radius_batch(4t)=%7.0f QPS  sim_radius_batch(4t)=%7.0f QPS  contains_batch(4000)=%.2f us  get_batch(128)=%5.2f us\n",
            (double)(ca1 - ca0) / 1e6,
            (double)(cr1 - cr0) / 1e6,
            (double)(cs1 - cs0) / (double)nqueries / 1e3,
            cb_qps,
            (double)(crd1 - crd0) / (double)nqueries / 1e3,
+           crb_qps,
+           csr_qps,
+           cl_cb_us,
            gbatch_us);
     nbase_clustered_destroy(cl);
   }

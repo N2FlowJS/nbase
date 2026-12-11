@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Batch ID Lookup (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
+  - The Vectors table filter now accepts comma- or space-separated IDs and resolves them in one `POST /api/vectors/get` request (up to 10,000 unique IDs), with metadata and text toggles honoured.
+  - Batch lookup results show found records and mark missing IDs as **Not found**, with a found/total summary and the pager disabled while the lookup list is displayed.
+- **Batch, Radius & Existence Benchmarks (`bench/bench_nbase.c`, `docs/benchmarks.md`)**:
+  - Extended `bench/bench_nbase.c` to measure multi-threaded `NBASE_SEARCH_EXACT` `nbase_search_batch`, `nbase_search_radius_batch` (1/4/8 threads), `nbase_find_similar_batch`, `nbase_find_similar_radius_batch`, and `nbase_contains_batch`, as well as `contains_batch`, `search_radius_batch`, and `find_similar_radius_batch` on IVF-PQ, LSH, and Clustered indexes and `nbase_bm25_contains_batch`.
+  - Updated `docs/benchmarks.md` to reflect the expanded benchmark coverage.
 - **C++17 Wrapper API Parity (`include/nbase.hpp`, `tests/test_cpp.cpp`, `docs/api-reference.md`)**:
   - Added the remaining C11 utility and metadata wrappers in `namespace nbase`: `version`, `simd_backend`, `distance`, `distance_scalar`, `hybrid_rrf`, `kmeans_train` (`KMeansResult`), `MetaValue`, `MetaEntry`, and `get_meta` / `foreach_meta` / `get_all_meta` on both `Database` and `PartitionedDatabase` (with automatic string buffer growth in `get_meta`).
   - Expanded `tests/test_cpp.cpp` (`nbase_cpp_suite`) to exercise all newly wrapped C++17 functions and error paths, and updated `docs/api-reference.md`.
