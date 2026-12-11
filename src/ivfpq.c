@@ -18,6 +18,20 @@ typedef struct ivf_list {
   uint32_t cap;
 } ivf_list_t;
 
+#define IVF_MAP_EMPTY 0U
+#define IVF_MAP_OCCUPIED 1U
+#define IVF_MAP_DELETED 2U
+
+typedef struct ivf_id_map {
+  uint64_t *keys;
+  uint32_t *list_ids;
+  uint32_t *item_idxs;
+  uint8_t *states;
+  size_t cap;
+  size_t used;
+  size_t tombstones;
+} ivf_id_map_t;
+
 struct nbase_ivfpq {
   uint32_t dim;
   nbase_metric_t metric;
@@ -28,9 +42,278 @@ struct nbase_ivfpq {
   float *coarse_centroids;
   nbase_pq_t *pq;
   ivf_list_t *lists;
+  ivf_id_map_t id_map;
+  bool map_disabled;
   pthread_rwlock_t rwlock;
   bool rwlock_init;
 };
+
+static inline uint64_t ivfpq_hash_u64(uint64_t x) {
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
+}
+
+static size_t ivfpq_map_limit(size_t cap, size_t num, size_t den) {
+  return (cap <= SIZE_MAX / num) ? ((cap * num) / den) : ((cap / den) * num);
+}
+
+static void ivfpq_id_map_free(ivf_id_map_t *map) {
+  free(map->keys);
+  free(map->list_ids);
+  free(map->item_idxs);
+  free(map->states);
+  memset(map, 0, sizeof(*map));
+}
+
+static void ivfpq_id_map_disable(nbase_ivfpq_t *index) {
+  ivfpq_id_map_free(&index->id_map);
+  index->map_disabled = true;
+}
+
+static bool ivfpq_id_map_init(ivf_id_map_t *map, size_t cap) {
+  if (cap < 16U) {
+    cap = 16U;
+  }
+  if (cap > SIZE_MAX / sizeof(uint64_t)) {
+    return false;
+  }
+  map->keys = calloc(cap, sizeof(uint64_t));
+  map->list_ids = calloc(cap, sizeof(uint32_t));
+  map->item_idxs = calloc(cap, sizeof(uint32_t));
+  map->states = calloc(cap, sizeof(uint8_t));
+  if (!map->keys || !map->list_ids || !map->item_idxs || !map->states) {
+    ivfpq_id_map_free(map);
+    return false;
+  }
+  map->cap = cap;
+  map->used = 0U;
+  map->tombstones = 0U;
+  return true;
+}
+
+static bool ivfpq_id_map_rehash(ivf_id_map_t *map, size_t new_cap) {
+  ivf_id_map_t next;
+  memset(&next, 0, sizeof(next));
+  if (!ivfpq_id_map_init(&next, new_cap)) {
+    return false;
+  }
+  size_t mask = next.cap - 1U;
+  for (size_t i = 0U; i < map->cap; i++) {
+    if (map->states[i] == IVF_MAP_OCCUPIED) {
+      size_t idx = (size_t)ivfpq_hash_u64(map->keys[i]) & mask;
+      while (next.states[idx] == IVF_MAP_OCCUPIED) {
+        idx = (idx + 1U) & mask;
+      }
+      next.keys[idx] = map->keys[i];
+      next.list_ids[idx] = map->list_ids[i];
+      next.item_idxs[idx] = map->item_idxs[i];
+      next.states[idx] = IVF_MAP_OCCUPIED;
+      next.used++;
+    }
+  }
+  ivfpq_id_map_free(map);
+  *map = next;
+  return true;
+}
+
+static nbase_status_t ivfpq_id_map_ensure(nbase_ivfpq_t *index, size_t extra) {
+  if (index->map_disabled) {
+    return NBASE_OK;
+  }
+  ivf_id_map_t *map = &index->id_map;
+  if (extra > SIZE_MAX - map->used) {
+    return NBASE_ERR_NOMEM;
+  }
+  size_t needed_used = map->used + extra;
+  if (needed_used == 0U && map->cap == 0U) {
+    return NBASE_OK;
+  }
+  if (map->cap == 0U) {
+    size_t target_cap = 16U;
+    while (needed_used >= ivfpq_map_limit(target_cap, 7U, 10U)) {
+      if (target_cap > SIZE_MAX / 2U) {
+        return NBASE_ERR_NOMEM;
+      }
+      target_cap *= 2U;
+    }
+    return ivfpq_id_map_init(map, target_cap) ? NBASE_OK : NBASE_ERR_NOMEM;
+  }
+
+  if (extra > SIZE_MAX - (map->used + map->tombstones)) {
+    return NBASE_ERR_NOMEM;
+  }
+  size_t total_slots = map->used + map->tombstones + extra;
+  if (total_slots < ivfpq_map_limit(map->cap, 7U, 10U)) {
+    return NBASE_OK;
+  }
+
+  size_t target_cap = map->cap;
+  if (needed_used >= ivfpq_map_limit(target_cap, 5U, 10U)) {
+    while (needed_used >= ivfpq_map_limit(target_cap, 7U, 10U)) {
+      if (target_cap > SIZE_MAX / 2U) {
+        return NBASE_ERR_NOMEM;
+      }
+      target_cap *= 2U;
+    }
+  }
+  return ivfpq_id_map_rehash(map, target_cap) ? NBASE_OK : NBASE_ERR_NOMEM;
+}
+
+static bool ivfpq_id_map_find(
+    const ivf_id_map_t *map,
+    uint64_t id,
+    uint32_t *out_list_id,
+    uint32_t *out_item_idx) {
+  if (map->cap == 0U || map->used == 0U) {
+    return false;
+  }
+  size_t mask = map->cap - 1U;
+  size_t idx = (size_t)ivfpq_hash_u64(id) & mask;
+  for (size_t probe = 0U; probe < map->cap; probe++) {
+    uint8_t st = map->states[idx];
+    if (st == IVF_MAP_EMPTY) {
+      return false;
+    }
+    if (st == IVF_MAP_OCCUPIED && map->keys[idx] == id) {
+      if (out_list_id) {
+        *out_list_id = map->list_ids[idx];
+      }
+      if (out_item_idx) {
+        *out_item_idx = map->item_idxs[idx];
+      }
+      return true;
+    }
+    idx = (idx + 1U) & mask;
+  }
+  return false;
+}
+
+static void ivfpq_id_map_insert_or_disable(
+    nbase_ivfpq_t *index,
+    uint64_t id,
+    uint32_t list_id,
+    uint32_t item_idx) {
+  if (index->map_disabled || index->id_map.cap == 0U) {
+    return;
+  }
+  ivf_id_map_t *map = &index->id_map;
+  size_t mask = map->cap - 1U;
+  size_t idx = (size_t)ivfpq_hash_u64(id) & mask;
+  size_t first_deleted = SIZE_MAX;
+  for (size_t probe = 0U; probe < map->cap; probe++) {
+    uint8_t st = map->states[idx];
+    if (st == IVF_MAP_EMPTY) {
+      size_t dst = (first_deleted != SIZE_MAX) ? first_deleted : idx;
+      if (first_deleted != SIZE_MAX) {
+        map->tombstones--;
+      }
+      map->keys[dst] = id;
+      map->list_ids[dst] = list_id;
+      map->item_idxs[dst] = item_idx;
+      map->states[dst] = IVF_MAP_OCCUPIED;
+      map->used++;
+      return;
+    }
+    if (st == IVF_MAP_DELETED) {
+      if (first_deleted == SIZE_MAX) {
+        first_deleted = idx;
+      }
+    } else if (map->keys[idx] == id) {
+      ivfpq_id_map_disable(index);
+      return;
+    }
+    idx = (idx + 1U) & mask;
+  }
+  if (first_deleted != SIZE_MAX) {
+    map->tombstones--;
+    map->keys[first_deleted] = id;
+    map->list_ids[first_deleted] = list_id;
+    map->item_idxs[first_deleted] = item_idx;
+    map->states[first_deleted] = IVF_MAP_OCCUPIED;
+    map->used++;
+    return;
+  }
+  ivfpq_id_map_disable(index);
+}
+
+static void ivfpq_id_map_update_loc(
+    ivf_id_map_t *map,
+    uint64_t id,
+    uint32_t list_id,
+    uint32_t item_idx) {
+  if (map->cap == 0U) {
+    return;
+  }
+  size_t mask = map->cap - 1U;
+  size_t idx = (size_t)ivfpq_hash_u64(id) & mask;
+  for (size_t probe = 0U; probe < map->cap; probe++) {
+    uint8_t st = map->states[idx];
+    if (st == IVF_MAP_EMPTY) {
+      return;
+    }
+    if (st == IVF_MAP_OCCUPIED && map->keys[idx] == id) {
+      map->list_ids[idx] = list_id;
+      map->item_idxs[idx] = item_idx;
+      return;
+    }
+    idx = (idx + 1U) & mask;
+  }
+}
+
+static bool ivfpq_id_map_remove(
+    ivf_id_map_t *map,
+    uint64_t id,
+    uint32_t *out_list_id,
+    uint32_t *out_item_idx) {
+  if (map->cap == 0U || map->used == 0U) {
+    return false;
+  }
+  size_t mask = map->cap - 1U;
+  size_t idx = (size_t)ivfpq_hash_u64(id) & mask;
+  for (size_t probe = 0U; probe < map->cap; probe++) {
+    uint8_t st = map->states[idx];
+    if (st == IVF_MAP_EMPTY) {
+      return false;
+    }
+    if (st == IVF_MAP_OCCUPIED && map->keys[idx] == id) {
+      if (out_list_id) {
+        *out_list_id = map->list_ids[idx];
+      }
+      if (out_item_idx) {
+        *out_item_idx = map->item_idxs[idx];
+      }
+      map->states[idx] = IVF_MAP_DELETED;
+      map->used--;
+      map->tombstones++;
+      return true;
+    }
+    idx = (idx + 1U) & mask;
+  }
+  return false;
+}
+
+static nbase_status_t ivfpq_id_map_rebuild(nbase_ivfpq_t *index) {
+  ivfpq_id_map_free(&index->id_map);
+  index->map_disabled = false;
+  if (index->count == 0ULL) {
+    return NBASE_OK;
+  }
+  if (index->count > (uint64_t)SIZE_MAX) {
+    return NBASE_ERR_NOMEM;
+  }
+  nbase_status_t st = ivfpq_id_map_ensure(index, (size_t)index->count);
+  if (st != NBASE_OK) {
+    return st;
+  }
+  for (uint32_t c = 0U; c < index->nlist && !index->map_disabled; c++) {
+    const ivf_list_t *list = &index->lists[c];
+    for (uint32_t j = 0U; j < list->len && !index->map_disabled; j++) {
+      ivfpq_id_map_insert_or_disable(index, list->ids[j], c, j);
+    }
+  }
+  return NBASE_OK;
+}
 
 typedef struct probe_cand {
   uint32_t list_id;
@@ -335,6 +618,28 @@ static nbase_status_t ivfpq_encode_and_reserve(
 }
 
 static uint64_t ivfpq_delete_unlocked(nbase_ivfpq_t *index, uint64_t id) {
+  if (!index->map_disabled) {
+    uint32_t c = 0U;
+    uint32_t j = 0U;
+    if (!ivfpq_id_map_remove(&index->id_map, id, &c, &j)) {
+      return 0ULL;
+    }
+    ivf_list_t *list = &index->lists[c];
+    uint32_t last = list->len - 1U;
+    if (j != last) {
+      uint64_t moved_id = list->ids[last];
+      list->ids[j] = moved_id;
+      memcpy(
+          list->codes + (size_t)j * (size_t)index->num_subvectors,
+          list->codes + (size_t)last * (size_t)index->num_subvectors,
+          index->num_subvectors);
+      ivfpq_id_map_update_loc(&index->id_map, moved_id, c, j);
+    }
+    list->len--;
+    index->count--;
+    return 1ULL;
+  }
+
   uint64_t removed = 0ULL;
   for (uint32_t c = 0U; c < index->nlist; c++) {
     ivf_list_t *list = &index->lists[c];
@@ -469,6 +774,30 @@ static uint64_t ivfpq_delete_sorted_unlocked(
   if (uniq == 0U) {
     return 0ULL;
   }
+  if (!index->map_disabled) {
+    for (size_t i = 0U; i < uniq; i++) {
+      uint32_t c = 0U;
+      uint32_t j = 0U;
+      if (ivfpq_id_map_remove(&index->id_map, sorted[i], &c, &j)) {
+        ivf_list_t *list = &index->lists[c];
+        uint32_t last = list->len - 1U;
+        if (j != last) {
+          uint64_t moved_id = list->ids[last];
+          list->ids[j] = moved_id;
+          memcpy(
+              list->codes + (size_t)j * (size_t)index->num_subvectors,
+              list->codes + (size_t)last * (size_t)index->num_subvectors,
+              index->num_subvectors);
+          ivfpq_id_map_update_loc(&index->id_map, moved_id, c, j);
+        }
+        list->len--;
+        index->count--;
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   for (uint32_t c = 0U; c < index->nlist; c++) {
     ivf_list_t *list = &index->lists[c];
     for (uint32_t j = 0U; j < list->len;) {
@@ -592,17 +921,23 @@ static nbase_status_t ivfpq_write_batch_unlocked(
       }
     }
     if (st == NBASE_OK) {
+      st = ivfpq_id_map_ensure(index, (size_t)count);
+    }
+    if (st == NBASE_OK) {
       if (sorted_del_ids != NULL && sorted_del_cnt > 0U) {
         (void)ivfpq_delete_sorted_unlocked(index, sorted_del_ids, sorted_del_cnt);
       }
       for (uint32_t i = 0U; i < count; i++) {
-        ivf_list_t *list = &index->lists[list_ids[i]];
-        list->ids[list->len] = ids[i];
+        uint32_t lid = list_ids[i];
+        ivf_list_t *list = &index->lists[lid];
+        uint32_t pos = list->len;
+        list->ids[pos] = ids[i];
         memcpy(
-            list->codes + (size_t)list->len * (size_t)index->num_subvectors,
+            list->codes + (size_t)pos * (size_t)index->num_subvectors,
             all_codes + (size_t)i * (size_t)index->num_subvectors,
             index->num_subvectors);
         list->len++;
+        ivfpq_id_map_insert_or_disable(index, ids[i], lid, pos);
       }
       index->count += (uint64_t)count;
     }
@@ -610,6 +945,11 @@ static nbase_status_t ivfpq_write_batch_unlocked(
     free(list_ids);
     free(all_codes);
     free(add_counts);
+    return st;
+  }
+
+  nbase_status_t st = ivfpq_id_map_ensure(index, (size_t)count);
+  if (st != NBASE_OK) {
     return st;
   }
 
@@ -625,7 +965,6 @@ static nbase_status_t ivfpq_write_batch_unlocked(
     return NBASE_ERR_NOMEM;
   }
 
-  nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < count; i++) {
     const float *src = vectors + (size_t)i * (size_t)index->dim;
     uint32_t list_id = 0U;
@@ -636,10 +975,12 @@ static nbase_status_t ivfpq_write_batch_unlocked(
     }
 
     ivf_list_t *list = &index->lists[list_id];
-    list->ids[list->len] = ids[i];
-    memcpy(list->codes + (size_t)list->len * (size_t)index->num_subvectors, code_buf, index->num_subvectors);
+    uint32_t pos = list->len;
+    list->ids[pos] = ids[i];
+    memcpy(list->codes + (size_t)pos * (size_t)index->num_subvectors, code_buf, index->num_subvectors);
     list->len++;
     index->count++;
+    ivfpq_id_map_insert_or_disable(index, ids[i], list_id, pos);
   }
 
   free(vec_buf);
@@ -738,15 +1079,20 @@ nbase_status_t nbase_ivfpq_upsert(
 
   pthread_rwlock_wrlock(&index->rwlock);
   uint32_t list_id = 0U;
-  nbase_status_t st = ivfpq_encode_and_reserve(
-      index, vec, vec_buf, res_buf, coarse_dists, code_buf, &list_id);
+  nbase_status_t st = ivfpq_id_map_ensure(index, 1U);
+  if (st == NBASE_OK) {
+    st = ivfpq_encode_and_reserve(
+        index, vec, vec_buf, res_buf, coarse_dists, code_buf, &list_id);
+  }
   if (st == NBASE_OK) {
     (void)ivfpq_delete_unlocked(index, id);
     ivf_list_t *list = &index->lists[list_id];
-    list->ids[list->len] = id;
-    memcpy(list->codes + (size_t)list->len * (size_t)index->num_subvectors, code_buf, index->num_subvectors);
+    uint32_t pos = list->len;
+    list->ids[pos] = id;
+    memcpy(list->codes + (size_t)pos * (size_t)index->num_subvectors, code_buf, index->num_subvectors);
     list->len++;
     index->count++;
+    ivfpq_id_map_insert_or_disable(index, id, list_id, pos);
   }
   pthread_rwlock_unlock(&index->rwlock);
 
@@ -763,6 +1109,10 @@ nbase_status_t nbase_ivfpq_delete(nbase_ivfpq_t *index, uint64_t id) {
   }
   pthread_rwlock_wrlock(&index->rwlock);
   uint64_t removed = ivfpq_delete_unlocked(index, id);
+  if (index->count == 0ULL) {
+    ivfpq_id_map_free(&index->id_map);
+    index->map_disabled = false;
+  }
   pthread_rwlock_unlock(&index->rwlock);
   return removed > 0ULL ? NBASE_OK : NBASE_ERR_NOT_FOUND;
 }
@@ -799,6 +1149,10 @@ nbase_status_t nbase_ivfpq_delete_batch(
 
   pthread_rwlock_wrlock(&index->rwlock);
   uint64_t removed = ivfpq_delete_sorted_unlocked(index, sorted, uniq);
+  if (index->count == 0ULL) {
+    ivfpq_id_map_free(&index->id_map);
+    index->map_disabled = false;
+  }
   pthread_rwlock_unlock(&index->rwlock);
   free(sorted);
   if (out_deleted != NULL) {
@@ -814,12 +1168,16 @@ bool nbase_ivfpq_contains(const nbase_ivfpq_t *index, uint64_t id) {
   nbase_ivfpq_t *mutable_idx = (nbase_ivfpq_t *)(uintptr_t)index;
   pthread_rwlock_rdlock(&mutable_idx->rwlock);
   bool found = false;
-  for (uint32_t c = 0U; c < index->nlist && !found; c++) {
-    const ivf_list_t *list = &index->lists[c];
-    for (uint32_t j = 0U; j < list->len; j++) {
-      if (list->ids[j] == id) {
-        found = true;
-        break;
+  if (!index->map_disabled) {
+    found = ivfpq_id_map_find(&index->id_map, id, NULL, NULL);
+  } else {
+    for (uint32_t c = 0U; c < index->nlist && !found; c++) {
+      const ivf_list_t *list = &index->lists[c];
+      for (uint32_t j = 0U; j < list->len; j++) {
+        if (list->ids[j] == id) {
+          found = true;
+          break;
+        }
       }
     }
   }
@@ -852,13 +1210,23 @@ nbase_status_t nbase_ivfpq_contains_batch(
   nbase_ivfpq_t *mutable_idx = (nbase_ivfpq_t *)(uintptr_t)index;
   pthread_rwlock_rdlock(&mutable_idx->rwlock);
   uint32_t existing = 0U;
-  for (uint32_t i = 0U; i < count; i++) {
-    uint32_t lid = 0U;
-    const uint8_t *code = NULL;
-    bool found = ivfpq_find_code_unlocked(index, ids[i], &lid, &code);
-    out_found[i] = found;
-    if (found) {
-      existing++;
+  if (!index->map_disabled) {
+    for (uint32_t i = 0U; i < count; i++) {
+      bool found = ivfpq_id_map_find(&index->id_map, ids[i], NULL, NULL);
+      out_found[i] = found;
+      if (found) {
+        existing++;
+      }
+    }
+  } else {
+    for (uint32_t i = 0U; i < count; i++) {
+      uint32_t lid = 0U;
+      const uint8_t *code = NULL;
+      bool found = ivfpq_find_code_unlocked(index, ids[i], &lid, &code);
+      out_found[i] = found;
+      if (found) {
+        existing++;
+      }
     }
   }
   pthread_rwlock_unlock(&mutable_idx->rwlock);
@@ -952,6 +1320,26 @@ nbase_status_t nbase_ivfpq_compact(nbase_ivfpq_t *index) {
       if (!new_ids || !new_codes) {
         st = NBASE_ERR_NOMEM;
         break;
+      }
+    }
+  }
+  if (st == NBASE_OK) {
+    if (index->map_disabled) {
+      st = ivfpq_id_map_rebuild(index);
+    } else if (index->count == 0ULL) {
+      ivfpq_id_map_free(&index->id_map);
+    } else if (index->id_map.cap > 0U &&
+               (index->id_map.tombstones > index->id_map.used ||
+                (index->id_map.cap > 64U && index->id_map.used * 4U < index->id_map.cap))) {
+      size_t target_cap = 16U;
+      while (index->id_map.used >= ivfpq_map_limit(target_cap, 7U, 10U)) {
+        if (target_cap > SIZE_MAX / 2U) {
+          break;
+        }
+        target_cap *= 2U;
+      }
+      if (!ivfpq_id_map_rehash(&index->id_map, target_cap)) {
+        st = NBASE_ERR_NOMEM;
       }
     }
   }
@@ -1369,6 +1757,16 @@ static bool ivfpq_find_code_unlocked(
     uint64_t id,
     uint32_t *out_list_id,
     const uint8_t **out_code) {
+  if (!idx->map_disabled) {
+    uint32_t lid = 0U;
+    uint32_t item_idx = 0U;
+    if (!ivfpq_id_map_find(&idx->id_map, id, &lid, &item_idx)) {
+      return false;
+    }
+    *out_list_id = lid;
+    *out_code = idx->lists[lid].codes + (size_t)item_idx * (size_t)idx->num_subvectors;
+    return true;
+  }
   for (uint32_t lid = 0U; lid < idx->nlist; lid++) {
     const ivf_list_t *list = &idx->lists[lid];
     for (uint32_t i = 0U; i < list->len; i++) {
@@ -2154,6 +2552,11 @@ nbase_status_t nbase_ivfpq_load(const char *file_path, nbase_ivfpq_t **out_index
 
   free(list_lens);
   free(payload);
+  st = ivfpq_id_map_rebuild(index);
+  if (st != NBASE_OK) {
+    nbase_ivfpq_destroy(index);
+    return st;
+  }
   *out_index = index;
   return NBASE_OK;
 }
@@ -2188,6 +2591,7 @@ void nbase_ivfpq_destroy(nbase_ivfpq_t *index) {
     }
     free(index->lists);
   }
+  ivfpq_id_map_free(&index->id_map);
   nbase_pq_destroy(index->pq);
   free(index->coarse_centroids);
   free(index);

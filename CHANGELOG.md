@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **IVF-PQ Internal ID Hash Map (`src/ivfpq.c`, `tests/test_ivfpq.c`)**:
+  - Added an open-addressing `id -> (list_id, item_idx)` hash map inside `nbase_ivfpq_t` (maintaining `.nbiv` binary format and public API compatibility, with automatic fallback if duplicate IDs are inserted via `nbase_ivfpq_add` and rebuild on `compact` / `load`).
+  - Eliminated `O(N)` inverted-list scans in `nbase_ivfpq_contains`, `nbase_ivfpq_contains_batch`, `nbase_ivfpq_delete`, `nbase_ivfpq_delete_batch`, `nbase_ivfpq_reconstruct[_batch]`, and `nbase_ivfpq_find_similar[_radius][_batch]`, cutting `contains_batch(8000)` in `bench_nbase` from `11.02 ms` to `~54 us` (~204x faster).
+  - Added `test_ivfpq_id_map_swap_delete_reload_and_duplicates` covering swap-with-last deletions, `0ULL`/`UINT64_MAX` IDs, `upsert_batch`, `compact`, `.nbiv` reload, and duplicate-ID fallback/recovery.
 - **Studio Batch ID Lookup (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - The Vectors table filter now accepts comma- or space-separated IDs and resolves them in one `POST /api/vectors/get` request (up to 10,000 unique IDs), with metadata and text toggles honoured.
   - Batch lookup results show found records and mark missing IDs as **Not found**, with a found/total summary and the pager disabled while the lookup list is displayed.

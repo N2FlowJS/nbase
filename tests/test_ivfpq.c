@@ -1331,6 +1331,142 @@ static void test_ivfpq_contains_batch_and_find_similar_radius_tsan(void) {
   nbase_ivfpq_destroy(idx);
 }
 
+static void test_ivfpq_id_map_swap_delete_reload_and_duplicates(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[256];
+  snprintf(path, sizeof(path), "%s/idmap.nbiv", dir);
+
+  const uint32_t dim = 8U;
+  const uint32_t train_n = 64U;
+  float train_vecs[64U * 8U];
+  for (uint32_t i = 0U; i < train_n; i++) {
+    for (uint32_t d = 0U; d < dim; d++) {
+      train_vecs[(size_t)i * dim + d] = (float)(i + 1U) * 0.25f + (float)d * 0.03f;
+    }
+  }
+
+  /* Single coarse list (nlist=1) forces all items into list 0 to stress swap-with-last. */
+  nbase_ivfpq_config_t cfg = nbase_ivfpq_config_default(dim, 1U, 2U);
+  cfg.num_centroids = 16U;
+  cfg.max_iters = 8U;
+  nbase_ivfpq_t *idx = NULL;
+  ASSERT_STATUS(nbase_ivfpq_train(&cfg, train_vecs, train_n, &idx), NBASE_OK);
+
+  const uint32_t n = 40U;
+  uint64_t ids[40];
+  float vecs[40U * 8U];
+  for (uint32_t i = 0U; i < n; i++) {
+    if (i == 0U) {
+      ids[i] = 0ULL;
+    } else if (i == n - 1U) {
+      ids[i] = UINT64_MAX;
+    } else {
+      ids[i] = 1000ULL + (uint64_t)i;
+    }
+    for (uint32_t d = 0U; d < dim; d++) {
+      vecs[(size_t)i * dim + d] = (float)(i + 1U) * 0.2f + (float)d * 0.05f;
+    }
+  }
+  ASSERT_STATUS(nbase_ivfpq_add(idx, ids, vecs, n), NBASE_OK);
+
+  /* Record reference reconstructed vectors before deletions. */
+  float ref_vecs[40U * 8U];
+  bool ref_found[40];
+  ASSERT_STATUS(nbase_ivfpq_reconstruct_batch(idx, ids, n, dim, ref_vecs, ref_found), NBASE_OK);
+  for (uint32_t i = 0U; i < n; i++) {
+    ASSERT_TRUE(ref_found[i]);
+  }
+
+  /* Delete first, middle, and last (UINT64_MAX) in a single batch so swap-delete moves
+   * elements that may also appear later in the delete list. */
+  uint64_t del_batch[5] = {0ULL, 1005ULL, 1038ULL, UINT64_MAX, 999999ULL};
+  uint32_t del_cnt = 0U;
+  ASSERT_STATUS(nbase_ivfpq_delete_batch(idx, del_batch, 5U, &del_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_cnt, 4ULL);
+  ASSERT_STATUS(nbase_ivfpq_delete(idx, 1010ULL), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_delete(idx, 1010ULL), NBASE_ERR_NOT_FOUND);
+
+  nbase_ivfpq_stats_t st;
+  ASSERT_STATUS(nbase_ivfpq_stats(idx, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.count, 35ULL);
+
+  bool cfound[40] = {false};
+  uint32_t cex = 0U;
+  ASSERT_STATUS(nbase_ivfpq_contains_batch(idx, ids, n, cfound, &cex), NBASE_OK);
+  ASSERT_EQ_U64(cex, 35ULL);
+
+  float got_vecs[40U * 8U];
+  bool rfound[40] = {false};
+  ASSERT_STATUS(nbase_ivfpq_reconstruct_batch(idx, ids, n, dim, got_vecs, rfound), NBASE_OK);
+  for (uint32_t i = 0U; i < n; i++) {
+    bool expect = !(ids[i] == 0ULL || ids[i] == 1005ULL || ids[i] == 1010ULL ||
+                    ids[i] == 1038ULL || ids[i] == UINT64_MAX);
+    ASSERT_TRUE(cfound[i] == expect);
+    ASSERT_TRUE(rfound[i] == expect);
+    ASSERT_TRUE(nbase_ivfpq_contains(idx, ids[i]) == expect);
+    if (expect) {
+      for (uint32_t d = 0U; d < dim; d++) {
+        ASSERT_NEAR(got_vecs[(size_t)i * dim + d], ref_vecs[(size_t)i * dim + d], 1e-6, 1e-6);
+      }
+    }
+  }
+
+  /* Upsert both existing and new IDs, compact, save, and reload. */
+  uint64_t up_ids[3] = {1001ULL, 0ULL, UINT64_MAX};
+  float up_vecs[3U * 8U];
+  for (uint32_t i = 0U; i < 3U; i++) {
+    for (uint32_t d = 0U; d < dim; d++) {
+      up_vecs[(size_t)i * dim + d] = (float)(i + 50U) * 0.1f + (float)d * 0.02f;
+    }
+  }
+  ASSERT_STATUS(nbase_ivfpq_upsert_batch(idx, up_ids, up_vecs, 3U), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_upsert(idx, 1002ULL, up_vecs, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_save(idx, path), NBASE_OK);
+  nbase_ivfpq_destroy(idx);
+
+  nbase_ivfpq_t *reloaded = NULL;
+  ASSERT_STATUS(nbase_ivfpq_load(path, &reloaded), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, 0ULL));
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, UINT64_MAX));
+  ASSERT_TRUE(!nbase_ivfpq_contains(reloaded, 1005ULL));
+  float rec_u[8];
+  ASSERT_STATUS(nbase_ivfpq_reconstruct(reloaded, UINT64_MAX, rec_u, dim), NBASE_OK);
+
+  /* Duplicate ID added via nbase_ivfpq_add disables id_map safely and falls back to linear scan. */
+  uint64_t dup_ids[2] = {0ULL, 7777ULL};
+  ASSERT_STATUS(nbase_ivfpq_add(reloaded, dup_ids, up_vecs, 2U), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, 0ULL));
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, 7777ULL));
+  bool dup_found[3] = {false};
+  uint64_t chk_ids[3] = {0ULL, 7777ULL, 1005ULL};
+  ASSERT_STATUS(nbase_ivfpq_contains_batch(reloaded, chk_ids, 3U, dup_found, &cex), NBASE_OK);
+  ASSERT_TRUE(dup_found[0] && dup_found[1] && !dup_found[2]);
+  ASSERT_EQ_U64(cex, 2ULL);
+
+  /* Deleting 0ULL removes all duplicate occurrences; compact then rebuilds id_map. */
+  ASSERT_STATUS(nbase_ivfpq_delete(reloaded, 0ULL), NBASE_OK);
+  ASSERT_TRUE(!nbase_ivfpq_contains(reloaded, 0ULL));
+  ASSERT_STATUS(nbase_ivfpq_compact(reloaded), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, 7777ULL));
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, UINT64_MAX));
+
+  /* Deleting all entries resets id_map cleanly for subsequent adds. */
+  uint64_t all_ids[64];
+  uint32_t listed = 0U;
+  uint64_t total_listed = 0ULL;
+  ASSERT_STATUS(nbase_ivfpq_list_ids(reloaded, 0ULL, 64U, all_ids, &listed, &total_listed), NBASE_OK);
+  ASSERT_EQ_U64(listed, total_listed);
+  ASSERT_STATUS(nbase_ivfpq_delete_batch(reloaded, all_ids, listed, &del_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_cnt, total_listed);
+  ASSERT_STATUS(nbase_ivfpq_upsert(reloaded, 42ULL, up_vecs, dim), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(reloaded, 42ULL));
+
+  nbase_ivfpq_destroy(reloaded);
+  test_rm_rf(dir);
+}
+
 void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_train_add_search_euclidean_and_save_load);
   RUN_TEST(test_ivfpq_cosine_and_inner_product);
@@ -1344,4 +1480,5 @@ void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_search_radius_batch_and_tsan);
   RUN_TEST(test_ivfpq_reconstruct_and_find_similar_batch_tsan);
   RUN_TEST(test_ivfpq_contains_batch_and_find_similar_radius_tsan);
+  RUN_TEST(test_ivfpq_id_map_swap_delete_reload_and_duplicates);
 }
