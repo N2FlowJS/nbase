@@ -195,6 +195,11 @@
   const vectorLink = (id) => `<button class="id-chip id-link" data-edit="${escapeHtml(id)}" title="Open vector ${escapeHtml(id)}">${escapeHtml(id)}</button>`;
   const renderResultRows = (results, startIndex = 0) => results.map((row, index) => { const score = row.distance ?? row.score; return `<div class="result-row"><div><div class="result-id"><span style="color:#aaa">${String(startIndex + index + 1).padStart(2, '0')}</span> &nbsp;${vectorLink(row.id)}</div>${resultDetailHtml(row)}</div><span class="result-distance">${score == null ? 'MATCH' : Number(score).toFixed(5)}</span></div>`; }).join('');
   const validId = (value) => /^\d{1,20}$/.test(value) && BigInt(value) <= 18446744073709551615n;
+  const parseBatchIdList = (value) => {
+    if (!/^\s*\d{1,20}(?:[\s,]+\d{1,20})+\s*$/.test(value)) return null;
+    const ids = [...new Set(value.trim().split(/[\s,]+/))];
+    return ids.every(validId) ? ids : null;
+  };
   const rawIdBody = (id, fields = {}) => JSON.stringify({ id: String(id), ...fields });
   function preserveIdPrecision(json, { preserveMetadata = true } = {}) {
     const maxSafeId = BigInt(Number.MAX_SAFE_INTEGER);
@@ -464,6 +469,9 @@
     const showText = forceShow || state.includeText;
     return `<tr><td><input class="row-select" type="checkbox" data-select-id="${escapeHtml(row.id)}" aria-label="Select vector ${escapeHtml(row.id)}" /></td><td><button class="id-chip id-link" data-edit="${escapeHtml(row.id)}">${escapeHtml(row.id)}</button></td><td>${vectorPreview(row.vector)}</td><td>${showMetadata ? `<span class="metadata-chip">${escapeHtml(metadataLabel(row.metadata))}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td>${showText ? `<span class="metadata-chip">${escapeHtml(row.text || '—')}</span>` : '<span class="metadata-chip">Hidden</span>'}</td><td><div class="row-actions"><button class="row-action" title="Find similar" data-similar="${escapeHtml(row.id)}">${icon('search', 'icon icon-sm')}</button><button class="row-action danger" title="Delete vector" data-delete="${escapeHtml(row.id)}">${icon('trash', 'icon icon-sm')}</button></div></td></tr>`;
   }
+  function missingVectorRowHtml(id) {
+    return `<tr><td></td><td><span class="id-chip">${escapeHtml(id)}</span></td><td colspan="4"><span class="metadata-chip">Not found</span></td></tr>`;
+  }
   function metadataFilterInput() {
     const raw = $('#vector-filter').value.trim();
     if (!raw || validId(raw)) return null;
@@ -491,6 +499,23 @@
           $('#vector-rows').innerHTML = vectorRowHtml(row, { forceShow: true });
           $('#table-summary').textContent = 'Exact ID match'; $('#page-indicator').textContent = '1'; $('#prev-page').disabled = true; $('#next-page').disabled = true; syncSelectionUi(); return;
         } catch (error) { if (request !== state.vectorRequest) return; if (!/404|not found/i.test(error.message)) throw error; }
+      }
+      const batchIds = filter ? parseBatchIdList(filter) : null;
+      if (batchIds) {
+        if (batchIds.length > 10000) {
+          state.total = 0;
+          $('#vector-rows').innerHTML = '<tr class="empty-row"><td colspan="6">Batch lookup supports up to 10,000 unique IDs.</td></tr>';
+          $('#table-summary').textContent = 'Batch ID lookup limit exceeded'; $('#page-indicator').textContent = '1'; $('#prev-page').disabled = true; $('#next-page').disabled = true; syncSelectionUi(); return;
+        }
+        const body = JSON.stringify({ ids: batchIds, includeVectors: true, includeMetadata: state.includeMetadata, includeText: state.includeText });
+        const data = await api('/api/vectors/get', { method: 'POST', body });
+        if (request !== state.vectorRequest) return;
+        const rows = Array.isArray(data.results) ? data.results : [];
+        const found = rows.filter((row) => row.found === true);
+        state.total = found.length;
+        $('#vector-rows').innerHTML = rows.map((row) => row.found === true ? vectorRowHtml(row) : missingVectorRowHtml(row.id)).join('');
+        $('#table-summary').textContent = `${formatNumber(found.length)} of ${formatNumber(rows.length)} lookup IDs found${rows.length > found.length ? ` · ${formatNumber(rows.length - found.length)} not found` : ''}`;
+        $('#page-indicator').textContent = '1'; $('#prev-page').disabled = true; $('#next-page').disabled = true; syncSelectionUi(); return;
       }
       const metaFilter = metadataFilterInput();
       if (metaFilter) {

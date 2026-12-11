@@ -58,8 +58,9 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 ## Studio Features
 
 - Multiple saved connection profiles per browser.
-- Vector create, edit, delete, lookup, and bulk deletion.
+- Vector create, edit, delete, single-ID lookup, and bulk deletion.
 - Server-side metadata filtering of the vector table (JSON object or condition array), page sizes of 6/20/50/100 rows, and paging across matches.
+- Single-ID lookup, plus batch lookup of up to 10,000 unique IDs through `POST /api/vectors/get` by entering comma- or space-separated IDs in the table filter. Missing IDs are shown as not found and the pager is disabled while lookup results are displayed.
 - Bulk metadata and searchable-text updates.
 - Bulk add or upsert of many vectors from a JSON array, split into bounded batches with live progress, per-record validation (ID, dimension, metadata, text), and add-mode duplicate-ID rejection.
 - A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods. Rerank results can include metadata, searchable text, and optional vector previews through `includeVectors`, rendered consistently with search and batch results.
