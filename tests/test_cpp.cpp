@@ -920,6 +920,232 @@ bool test_quantizers_bm25_and_http_server() {
   return true;
 }
 
+bool test_edge_cases_empty_dim_zero_and_moved_from() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+  const uint32_t dim = 4U;
+  std::vector<float> vecs = make_unit_vecs(16U, dim);
+  std::vector<float> q(dim, 0.5f);
+
+  /* Free functions: empty / dim == 0 / mismatch */
+  CPP_CHECK_THROWS_STATUS(nbase::distance(NBASE_METRIC_EUCLIDEAN, {}, q), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_scalar(NBASE_METRIC_EUCLIDEAN, q, {}), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::distance_batch(NBASE_METRIC_EUCLIDEAN, {}, vecs), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK(nbase::distance_batch(NBASE_METRIC_EUCLIDEAN, q, {}).empty());
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train({}, dim, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train(vecs, 0U, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(nbase::kmeans_train(vecs, dim, 0U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK(nbase::hybrid_rrf({}, {}, 5U).empty());
+
+  /* Database: dim == 0, empty batches, moved-from */
+  CPP_CHECK_THROWS_STATUS(nbase::Database::create(0U), NBASE_ERR_INVALID_ARG);
+  nbase::Database db = nbase::Database::create(dim);
+  db.add_batch({}, {}, dim);
+  db.upsert_batch({}, {}, dim);
+  CPP_CHECK(db.delete_batch({}) == 0U);
+  std::vector<float> out_v;
+  std::vector<bool> out_f;
+  db.get_batch({}, dim, out_v, out_f);
+  CPP_CHECK(out_v.empty() && out_f.empty());
+  uint32_t ex = 99U;
+  CPP_CHECK(db.contains_batch({}, &ex).empty() && ex == 0U);
+  CPP_CHECK(db.search_batch({}, 0U, dim, 3U).empty());
+  CPP_CHECK(db.search_radius_batch({}, 0U, dim, 1.0f, 3U).empty());
+  CPP_CHECK(db.find_similar_batch({}, 3U).empty());
+  CPP_CHECK(db.find_similar_radius_batch({}, 1.0f, 3U).empty());
+  db.set_meta_batch({});
+  CPP_CHECK(db.delete_meta_batch({}) == 0U);
+  db.set_text_batch({}, {});
+  std::vector<std::string> out_t;
+  db.get_text_batch({}, out_t, out_f);
+  CPP_CHECK(out_t.empty() && out_f.empty());
+  CPP_CHECK(db.delete_text_batch({}) == 0U);
+  CPP_CHECK(db.search_text_batch({}, 3U).empty());
+  CPP_CHECK(db.search_hybrid_batch({}, dim, {}, 0U, 3U).empty());
+  CPP_CHECK_THROWS_STATUS(db.search(std::vector<float>{}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search_radius(std::vector<float>{}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+
+  nbase::Database db_moved(std::move(db));
+  CPP_CHECK(db.raw() == nullptr && !db.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(db.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.count(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search(q, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  db.reset();
+
+  /* PartitionedDatabase: dim == 0, empty batches, moved-from */
+  nbase_pdb_config_t pcfg = nbase_pdb_config_default(0U);
+  CPP_CHECK_THROWS_STATUS(
+      nbase::PartitionedDatabase::open(tmp.path() + "/pdb0", pcfg), NBASE_ERR_INVALID_ARG);
+  pcfg = nbase_pdb_config_default(dim);
+  nbase::PartitionedDatabase pdb = nbase::PartitionedDatabase::open(tmp.path() + "/pdb", pcfg);
+  pdb.add_batch({}, {}, dim);
+  pdb.upsert_batch({}, {}, dim);
+  CPP_CHECK(pdb.delete_batch({}) == 0U);
+  pdb.get_batch({}, dim, out_v, out_f);
+  CPP_CHECK(out_v.empty() && out_f.empty());
+  CPP_CHECK(pdb.contains_batch({}, &ex).empty() && ex == 0U);
+  CPP_CHECK(pdb.search_batch({}, 0U, dim, 3U).empty());
+  CPP_CHECK(pdb.search_radius_batch({}, 0U, dim, 1.0f, 3U).empty());
+  CPP_CHECK(pdb.find_similar_radius_batch({}, 1.0f, 3U).empty());
+  CPP_CHECK_THROWS_STATUS(pdb.search(std::vector<float>{}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_radius(std::vector<float>{}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  nbase::PartitionedDatabase pdb_moved(std::move(pdb));
+  CPP_CHECK(pdb.raw() == nullptr && !pdb.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(pdb.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  pdb.reset();
+
+  /* ClusteredDatabase: dim == 0, empty batches, moved-from */
+  CPP_CHECK_THROWS_STATUS(nbase::ClusteredDatabase::create(0U), NBASE_ERR_INVALID_ARG);
+  nbase::ClusteredDatabase cl = nbase::ClusteredDatabase::create(dim);
+  cl.add_batch({}, {}, dim);
+  cl.upsert_batch({}, {}, dim);
+  CPP_CHECK(cl.delete_batch({}) == 0U);
+  cl.get_batch({}, dim, out_v, out_f);
+  CPP_CHECK(out_v.empty() && out_f.empty());
+  CPP_CHECK(cl.contains_batch({}, &ex).empty() && ex == 0U);
+  CPP_CHECK(cl.search_batch({}, 0U, dim, 3U).empty());
+  CPP_CHECK(cl.search_radius_batch({}, 0U, dim, 1.0f, 3U).empty());
+  CPP_CHECK_THROWS_STATUS(cl.search(std::vector<float>{}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(cl.search_radius(std::vector<float>{}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  nbase::ClusteredDatabase cl_moved(std::move(cl));
+  CPP_CHECK(cl.raw() == nullptr && !cl.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(cl.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(cl.search(q, 3U), NBASE_ERR_INVALID_ARG);
+  cl.reset();
+
+  /* Lsh: dim == 0, empty batches, moved-from */
+  nbase_lsh_config_t lcfg = nbase_lsh_config_default(0U);
+  CPP_CHECK_THROWS_STATUS(nbase::Lsh::create(lcfg), NBASE_ERR_INVALID_ARG);
+  lcfg = nbase_lsh_config_default(dim);
+  nbase::Lsh lsh = nbase::Lsh::create(lcfg);
+  lsh.add_batch({}, {}, dim);
+  lsh.upsert_batch({}, {}, dim);
+  CPP_CHECK(lsh.delete_batch({}) == 0U);
+  lsh.get_batch({}, dim, out_v, out_f);
+  CPP_CHECK(out_v.empty() && out_f.empty());
+  CPP_CHECK(lsh.contains_batch({}, &ex).empty() && ex == 0U);
+  CPP_CHECK(lsh.search_batch({}, 0U, dim, 3U).empty());
+  CPP_CHECK(lsh.search_radius_batch({}, 0U, dim, 1.0f, 3U).empty());
+  CPP_CHECK(lsh.find_similar_radius_batch({}, 1.0f, 3U).empty());
+  CPP_CHECK_THROWS_STATUS(lsh.search(std::vector<float>{}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      lsh.search_filtered(std::vector<float>{}, 3U, 1U, filter_even_ids), NBASE_ERR_INVALID_ARG);
+  nbase::Lsh lsh_moved(std::move(lsh));
+  CPP_CHECK(lsh.raw() == nullptr && !lsh.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(lsh.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  lsh.reset();
+
+  /* IvfPq: dim == 0, size mismatch guards, empty batches, moved-from */
+  nbase_ivfpq_config_t icfg = nbase_ivfpq_config_default(0U, 2U, 2U);
+  CPP_CHECK_THROWS_STATUS(nbase::IvfPq::train(icfg, vecs.data(), 16U), NBASE_ERR_INVALID_ARG);
+  icfg = nbase_ivfpq_config_default(dim, 2U, 2U);
+  icfg.num_centroids = 4U;
+  icfg.max_iters = 4U;
+  nbase::IvfPq ivf = nbase::IvfPq::train(icfg, vecs.data(), 16U);
+  ivf.add({}, {});
+  ivf.upsert_batch({}, {});
+  CPP_CHECK(ivf.delete_batch({}) == 0U);
+  CPP_CHECK(ivf.contains_batch({}, &ex).empty() && ex == 0U);
+  ivf.reconstruct_batch({}, out_v, out_f);
+  CPP_CHECK(out_v.empty() && out_f.empty());
+  CPP_CHECK(ivf.search_batch({}, 0U, 3U).empty());
+  CPP_CHECK(ivf.search_radius_batch({}, 0U, 1.0f, 3U).empty());
+  CPP_CHECK(ivf.find_similar_batch({}, 3U).empty());
+  CPP_CHECK(ivf.find_similar_radius_batch({}, 1.0f, 3U).empty());
+  CPP_CHECK_THROWS_STATUS(ivf.add({}, {1.0f}), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.add({1ULL, 2ULL}, {1.0f, 2.0f}), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(ivf.search(std::vector<float>{}, 3U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(ivf.search(std::vector<float>{1.0f}, 3U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      ivf.search_filtered(std::vector<float>{}, 3U, 2U, filter_even_ids),
+      NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      ivf.search_filtered(std::vector<float>{1.0f}, 3U, 2U, filter_even_ids),
+      NBASE_ERR_DIM_MISMATCH);
+  nbase::IvfPq ivf_moved(std::move(ivf));
+  CPP_CHECK(ivf.raw() == nullptr && !ivf.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(ivf.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.add({}, {}), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.search(q, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.reconstruct(1ULL), NBASE_ERR_INVALID_ARG);
+  ivf.reset();
+
+  /* Bm25: empty batches, mismatch, moved-from */
+  nbase::Bm25 bm = nbase::Bm25::create();
+  bm.index_batch({}, {});
+  CPP_CHECK_THROWS_STATUS(bm.index_batch({1ULL}, {}), NBASE_ERR_INVALID_ARG);
+  bm.get_batch({}, out_t, out_f);
+  CPP_CHECK(out_t.empty() && out_f.empty());
+  CPP_CHECK(bm.contains_batch({}, &ex).empty() && ex == 0U);
+  CPP_CHECK(bm.delete_batch({}) == 0U);
+  CPP_CHECK(bm.search_batch({}, 3U).empty());
+  CPP_CHECK(bm.search_batch_filtered({}, 3U, filter_even_ids).empty());
+  nbase::Bm25 bm_moved(std::move(bm));
+  CPP_CHECK(bm.raw() == nullptr && bm.doc_count() == 0ULL && !bm.contains(1ULL));
+  CPP_CHECK_THROWS_STATUS(bm.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(bm.index(1ULL, "hi"), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(bm.search("hi", 3U), NBASE_ERR_INVALID_ARG);
+  bm.reset();
+
+  /* Sq8 / Bq / Pq: dim == 0, empty count == 0, moved-from */
+  CPP_CHECK_THROWS_STATUS(nbase::Sq8::train(vecs.data(), 16U, 0U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(nbase::Sq8::train(vecs.data(), 0U, dim), NBASE_ERR_INVALID_ARG);
+  nbase::Sq8 sq = nbase::Sq8::train(vecs.data(), 16U, dim);
+  CPP_CHECK(sq.encode(nullptr, 0U).empty());
+  CPP_CHECK(sq.decode(nullptr, 0U).empty());
+  CPP_CHECK(sq.l2_sq_asymmetric_batch(q, std::vector<uint8_t>{}).empty());
+  CPP_CHECK_THROWS_STATUS(
+      sq.l2_sq_asymmetric_batch(std::vector<float>{}, std::vector<uint8_t>{}),
+      NBASE_ERR_DIM_MISMATCH);
+  std::vector<uint8_t> sq_q(dim, 0U);
+  CPP_CHECK(sq.l2_sq_symmetric_batch(sq_q, std::vector<uint8_t>{}).empty());
+  nbase::Sq8 sq_moved(std::move(sq));
+  CPP_CHECK(sq.raw() == nullptr && sq.dim() == 0U);
+  CPP_CHECK_THROWS_STATUS(sq.encode(nullptr, 0U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      sq.l2_sq_asymmetric_batch(q, std::vector<uint8_t>{}), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(sq.save(tmp.path() + "/moved.nbsq"), NBASE_ERR_INVALID_ARG);
+  sq.reset();
+
+  CPP_CHECK_THROWS_STATUS(nbase::Bq::train(vecs.data(), 16U, 0U), NBASE_ERR_INVALID_ARG);
+  nbase::Bq bq = nbase::Bq::train(vecs.data(), 16U, dim);
+  CPP_CHECK(bq.encode(nullptr, 0U).empty());
+  std::vector<uint64_t> bq_q(bq.words_per_vec(), 0ULL);
+  CPP_CHECK(bq.hamming_batch(bq_q, std::vector<uint64_t>{}).empty());
+  nbase::Bq bq_moved(std::move(bq));
+  CPP_CHECK(bq.raw() == nullptr && bq.dim() == 0U && bq.words_per_vec() == 0U);
+  CPP_CHECK_THROWS_STATUS(bq.encode(nullptr, 0U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(bq.save(tmp.path() + "/moved.nbbq"), NBASE_ERR_INVALID_ARG);
+  bq.reset();
+
+  CPP_CHECK_THROWS_STATUS(
+      nbase::Pq::train(vecs.data(), 16U, 0U, 2U, 4U, 4U, 1ULL), NBASE_ERR_INVALID_ARG);
+  nbase::Pq pq = nbase::Pq::train(vecs.data(), 16U, dim, 2U, 4U, 4U, 1ULL);
+  CPP_CHECK(pq.encode(nullptr, 0U).empty());
+  CPP_CHECK(pq.decode(nullptr, 0U).empty());
+  std::vector<float> lut = pq.build_lut(q);
+  CPP_CHECK(pq.adc_distance_batch(lut, std::vector<uint8_t>{}).empty());
+  nbase::Pq pq_moved(std::move(pq));
+  CPP_CHECK(pq.raw() == nullptr && pq.dim() == 0U && pq.num_subvectors() == 0U);
+  CPP_CHECK_THROWS_STATUS(pq.encode(nullptr, 0U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pq.build_lut(q), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(pq.save(tmp.path() + "/moved.nbq"), NBASE_ERR_INVALID_ARG);
+  pq.reset();
+
+  /* HttpServer: moved-from and invalid Database */
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  CPP_CHECK_THROWS_STATUS(nbase::HttpServer::start(db, hcfg), NBASE_ERR_INVALID_ARG);
+  nbase::HttpServer empty_srv;
+  CPP_CHECK(empty_srv.raw() == nullptr && empty_srv.port() == 0U);
+  empty_srv.stop();
+  return true;
+}
+
 void run_test(const char *name, bool (*fn)()) {
   ++g_cpp_tests_run;
   bool ok = false;
@@ -948,6 +1174,8 @@ int main() {
   run_test("test_clustered_database", test_clustered_database);
   run_test("test_ivfpq_and_lsh", test_ivfpq_and_lsh);
   run_test("test_quantizers_bm25_and_http_server", test_quantizers_bm25_and_http_server);
+  run_test("test_edge_cases_empty_dim_zero_and_moved_from",
+           test_edge_cases_empty_dim_zero_and_moved_from);
   std::printf("C++17 tests: %d run, %d failed\n", g_cpp_tests_run, g_cpp_tests_failed);
   return g_cpp_tests_failed == 0 ? 0 : 1;
 }

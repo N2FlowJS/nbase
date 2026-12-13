@@ -377,7 +377,7 @@ class Database {
   }
 
   void add(uint64_t id, const std::vector<float> &vec) {
-    add(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    add(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void add_batch(
@@ -409,7 +409,7 @@ class Database {
   }
 
   void upsert(uint64_t id, const std::vector<float> &vec) {
-    upsert(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    upsert(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void upsert_batch(
@@ -519,7 +519,7 @@ class Database {
     uint32_t count = 0U;
     detail::check(nbase_search(
         db_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         opts,
@@ -538,7 +538,7 @@ class Database {
     uint32_t count = 0U;
     detail::check(nbase_search_radius(
         db_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         max_distance,
         max_results,
@@ -1055,13 +1055,15 @@ class Sq8 {
 
   std::vector<uint8_t> encode(const float *vectors, uint32_t count) const {
     std::vector<uint8_t> out(static_cast<size_t>(count) * dim());
-    detail::check(nbase_sq8_encode(ptr_, vectors, count, out.data()));
+    detail::check(nbase_sq8_encode(
+        ptr_, vectors, count, out.empty() ? nullptr : out.data()));
     return out;
   }
 
   std::vector<float> decode(const uint8_t *codes, uint32_t count) const {
     std::vector<float> out(static_cast<size_t>(count) * dim());
-    detail::check(nbase_sq8_decode(ptr_, codes, count, out.data()));
+    detail::check(nbase_sq8_decode(
+        ptr_, codes, count, out.empty() ? nullptr : out.data()));
     return out;
   }
 
@@ -1082,7 +1084,11 @@ class Sq8 {
     }
     std::vector<float> out(count);
     detail::check(nbase_sq8_l2_sq_asymmetric_batch(
-        ptr_, query.data(), codes, count, out.empty() ? nullptr : out.data()));
+        ptr_,
+        query.empty() ? nullptr : query.data(),
+        codes,
+        count,
+        out.empty() ? nullptr : out.data()));
     return out;
   }
 
@@ -1094,7 +1100,7 @@ class Sq8 {
       throw Error(NBASE_ERR_INVALID_ARG);
     }
     uint32_t count = static_cast<uint32_t>(codes.size() / d);
-    return l2_sq_asymmetric_batch(query, codes.data(), count);
+    return l2_sq_asymmetric_batch(query, codes.empty() ? nullptr : codes.data(), count);
   }
 
   std::vector<float> l2_sq_symmetric_batch(
@@ -1115,7 +1121,8 @@ class Sq8 {
       throw Error(NBASE_ERR_INVALID_ARG);
     }
     uint32_t count = static_cast<uint32_t>(codes.size() / d);
-    return l2_sq_symmetric_batch(query_code.data(), codes.data(), count);
+    return l2_sq_symmetric_batch(
+        query_code.data(), codes.empty() ? nullptr : codes.data(), count);
   }
 
   void save(const std::string &file_path) const {
@@ -1169,7 +1176,8 @@ class Bq {
 
   std::vector<uint64_t> encode(const float *vectors, uint32_t count) const {
     std::vector<uint64_t> out(static_cast<size_t>(count) * words_per_vec());
-    detail::check(nbase_bq_encode(ptr_, vectors, count, out.data()));
+    detail::check(nbase_bq_encode(
+        ptr_, vectors, count, out.empty() ? nullptr : out.data()));
     return out;
   }
 
@@ -1199,7 +1207,8 @@ class Bq {
       throw Error(NBASE_ERR_INVALID_ARG);
     }
     uint32_t count = static_cast<uint32_t>(codes.size() / wpv);
-    return hamming_batch(query_words.data(), codes.data(), count);
+    return hamming_batch(
+        query_words.data(), codes.empty() ? nullptr : codes.data(), count);
   }
 
   void save(const std::string &file_path) const {
@@ -1262,13 +1271,15 @@ class Pq {
 
   std::vector<uint8_t> encode(const float *vectors, uint32_t count) const {
     std::vector<uint8_t> out(static_cast<size_t>(count) * num_subvectors());
-    detail::check(nbase_pq_encode(ptr_, vectors, count, out.data()));
+    detail::check(nbase_pq_encode(
+        ptr_, vectors, count, out.empty() ? nullptr : out.data()));
     return out;
   }
 
   std::vector<float> decode(const uint8_t *codes, uint32_t count) const {
     std::vector<float> out(static_cast<size_t>(count) * dim());
-    detail::check(nbase_pq_decode(ptr_, codes, count, out.data()));
+    detail::check(nbase_pq_decode(
+        ptr_, codes, count, out.empty() ? nullptr : out.data()));
     return out;
   }
 
@@ -1278,7 +1289,8 @@ class Pq {
     }
     std::vector<float> lut(
         static_cast<size_t>(num_subvectors()) * static_cast<size_t>(num_centroids()));
-    detail::check(nbase_pq_build_lut(ptr_, query.data(), lut.data()));
+    detail::check(nbase_pq_build_lut(
+        ptr_, query.empty() ? nullptr : query.data(), lut.empty() ? nullptr : lut.data()));
     return lut;
   }
 
@@ -1312,7 +1324,8 @@ class Pq {
       throw Error(NBASE_ERR_INVALID_ARG);
     }
     uint32_t count = static_cast<uint32_t>(codes.size() / m);
-    return adc_distance_batch(lut, codes.data(), count);
+    return adc_distance_batch(
+        lut, codes.empty() ? nullptr : codes.data(), count);
   }
 
   void save(const std::string &file_path) const {
@@ -1580,7 +1593,7 @@ class Lsh {
   }
 
   void add(uint64_t id, const std::vector<float> &vec) {
-    add(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    add(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void add_batch(
@@ -1615,7 +1628,7 @@ class Lsh {
   }
 
   void upsert(uint64_t id, const std::vector<float> &vec) {
-    upsert(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    upsert(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void upsert_batch(
@@ -1704,7 +1717,7 @@ class Lsh {
     uint32_t count = 0U;
     detail::check(nbase_lsh_search(
         ptr_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         multi_probe,
@@ -1724,7 +1737,7 @@ class Lsh {
     uint32_t count = 0U;
     detail::check(nbase_lsh_search_filtered(
         ptr_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         multi_probe,
@@ -2039,7 +2052,7 @@ class PartitionedDatabase {
   }
 
   void add(uint64_t id, const std::vector<float> &vec) {
-    add(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    add(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void add_batch(
@@ -2071,7 +2084,7 @@ class PartitionedDatabase {
   }
 
   void upsert(uint64_t id, const std::vector<float> &vec) {
-    upsert(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    upsert(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void upsert_batch(
@@ -2182,7 +2195,7 @@ class PartitionedDatabase {
     uint32_t count = 0U;
     detail::check(nbase_pdb_search_radius(
         pdb_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         max_distance,
         max_results,
@@ -2351,7 +2364,7 @@ class PartitionedDatabase {
     uint32_t count = 0U;
     detail::check(nbase_pdb_search(
         pdb_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         opts,
@@ -2691,8 +2704,16 @@ class IvfPq {
   }
 
   void add(const std::vector<uint64_t> &ids, const std::vector<float> &vectors) {
+    nbase_ivfpq_stats_t s{};
+    detail::check(nbase_ivfpq_stats(ptr_, &s));
+    if (vectors.size() != ids.size() * static_cast<size_t>(s.dim)) {
+      throw Error(ids.empty() ? NBASE_ERR_INVALID_ARG : NBASE_ERR_DIM_MISMATCH);
+    }
     detail::check(nbase_ivfpq_add(
-        ptr_, ids.data(), vectors.data(), static_cast<uint32_t>(ids.size())));
+        ptr_,
+        ids.empty() ? nullptr : ids.data(),
+        vectors.empty() ? nullptr : vectors.data(),
+        static_cast<uint32_t>(ids.size())));
   }
 
   void upsert(uint64_t id, const float *vec, uint32_t dim) {
@@ -2700,7 +2721,7 @@ class IvfPq {
   }
 
   void upsert(uint64_t id, const std::vector<float> &vec) {
-    upsert(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    upsert(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void upsert_batch(const std::vector<uint64_t> &ids, const std::vector<float> &vectors) {
@@ -2884,6 +2905,11 @@ class IvfPq {
 
   std::vector<nbase_result_t> search(
       const std::vector<float> &query, uint32_t k, uint32_t nprobe = 8U) const {
+    nbase_ivfpq_stats_t s{};
+    detail::check(nbase_ivfpq_stats(ptr_, &s));
+    if (query.size() != static_cast<size_t>(s.dim)) {
+      throw Error(NBASE_ERR_DIM_MISMATCH);
+    }
     std::vector<nbase_result_t> out(k);
     uint32_t count = 0U;
     detail::check(nbase_ivfpq_search(
@@ -2903,6 +2929,11 @@ class IvfPq {
       uint32_t nprobe,
       nbase_filter_fn filter,
       void *filter_ctx = nullptr) const {
+    nbase_ivfpq_stats_t s{};
+    detail::check(nbase_ivfpq_stats(ptr_, &s));
+    if (query.size() != static_cast<size_t>(s.dim)) {
+      throw Error(NBASE_ERR_DIM_MISMATCH);
+    }
     std::vector<nbase_result_t> out(k);
     uint32_t count = 0U;
     detail::check(nbase_ivfpq_search_filtered(
@@ -3151,7 +3182,7 @@ class ClusteredDatabase {
   }
 
   void add(uint64_t id, const std::vector<float> &vec) {
-    add(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    add(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void add_batch(
@@ -3171,7 +3202,7 @@ class ClusteredDatabase {
   }
 
   void upsert(uint64_t id, const std::vector<float> &vec) {
-    upsert(id, vec.data(), static_cast<uint32_t>(vec.size()));
+    upsert(id, vec.empty() ? nullptr : vec.data(), static_cast<uint32_t>(vec.size()));
   }
 
   void upsert_batch(
@@ -3277,7 +3308,7 @@ class ClusteredDatabase {
     uint32_t count = 0U;
     detail::check(nbase_clustered_search(
         ptr_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         nprobe,
@@ -3297,7 +3328,7 @@ class ClusteredDatabase {
     uint32_t count = 0U;
     detail::check(nbase_clustered_search_filtered(
         ptr_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         k,
         nprobe,
@@ -3320,7 +3351,7 @@ class ClusteredDatabase {
     uint32_t count = 0U;
     detail::check(nbase_clustered_search_radius(
         ptr_,
-        query.data(),
+        query.empty() ? nullptr : query.data(),
         static_cast<uint32_t>(query.size()),
         max_distance,
         max_results,

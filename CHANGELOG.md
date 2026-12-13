@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 Wrapper Dimension Guards & Edge-Case Tests (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
+  - Added dimension checks against `stats().dim` in `IvfPq::add`, `IvfPq::search`, and `IvfPq::search_filtered` (throwing `Error(NBASE_ERR_DIM_MISMATCH)` / `Error(NBASE_ERR_INVALID_ARG)` consistently with `upsert_batch` and `search_radius`), and normalized empty `std::vector` pointers (`.empty() ? nullptr : .data()`) across C++17 vector/quantizer wrappers.
+  - Added `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` covering empty inputs, `dim == 0`, mismatched dimensions, and moved-from RAII handle behavior across `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Lsh`, `IvfPq`, `Bm25`, `Sq8`, `Bq`, `Pq`, and `HttpServer`.
 - **Idempotent WAL Replay & Persistence Fault-Injection Tests (`src/nbase.c`, `tests/test_wal.c`, `tests/test_db.c`, `tests/test_ivfpq.c`, `tests/test_lsh.c`, `tests/test_clustered.c`, `tests/test_bm25.c`)**:
   - Updated `nbase_db_replay_vec`, `nbase_db_replay_delete`, `nbase_db_replay_meta`, and `nbase_db_replay_text` to replay idempotently over partially or fully checkpointed snapshots (e.g., if `nbase_wal_checkpoint` fails with `NBASE_ERR_IO` after writing `vectors.nbv` but before writing `hnsw.nbi`/`meta.nbm`/`bm25.nbbm` or resetting `wal.nbw`).
   - Added `test_wal_checkpoint_io_fault_preserves_wal_and_recovers` verifying WAL preservation and crash recovery across early and mid-checkpoint I/O failures, plus atomic save fault-injection tests for `nbase_save`, `nbase_ivfpq_save`, `nbase_lsh_save`, `nbase_clustered_save`, and `nbase_bm25_save`.
