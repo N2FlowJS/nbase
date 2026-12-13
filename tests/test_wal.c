@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 static void test_wal_enable_add_upsert_delete_meta_and_crash_recovery(void) {
   char dir[256];
@@ -421,10 +422,111 @@ static void test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery(v
   test_rm_rf(dir);
 }
 
+static void test_wal_checkpoint_io_fault_preserves_wal_and_recovers(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.seed = 9091ULL;
+
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  float v3[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+  float v4[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  nbase_meta_field_t f_init = {"stage", {.type = NBASE_META_STRING, .as = {.str = "base"}}};
+  ASSERT_STATUS(nbase_set_meta(db, 1ULL, &f_init, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_meta(db, 2ULL, &f_init, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 1ULL, "baseline doc one"), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 2ULL, "baseline doc two"), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+
+  /* Mutate vectors, metadata, and text in WAL after baseline checkpoint. */
+  ASSERT_STATUS(nbase_add(db, 3ULL, v3, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 4ULL, v4, dim), NBASE_OK);
+  nbase_meta_field_t f_new = {"stage", {.type = NBASE_META_STRING, .as = {.str = "updated"}}};
+  ASSERT_STATUS(nbase_set_meta(db, 3ULL, &f_new, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_update_meta(db, 1ULL, &f_new, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 3ULL, "updated doc three"), NBASE_OK);
+  ASSERT_STATUS(nbase_delete_text(db, 2ULL), NBASE_OK);
+  ASSERT_STATUS(nbase_delete_meta(db, 2ULL), NBASE_OK);
+  ASSERT_STATUS(nbase_delete(db, 2ULL), NBASE_OK);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  struct stat st_wal_before;
+  ASSERT_TRUE(stat(wal_path, &st_wal_before) == 0);
+  ASSERT_TRUE(st_wal_before.st_size > 64L);
+
+  /* 1. Fail at vectors.nbv.tmp -> checkpoint returns NBASE_ERR_IO and keeps WAL intact. */
+  char vec_tmp[300];
+  snprintf(vec_tmp, sizeof(vec_tmp), "%s/vectors.nbv.tmp", dir);
+  ASSERT_TRUE(mkdir(vec_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(vec_tmp) == 0);
+
+  struct stat st_wal_after_vfail;
+  ASSERT_TRUE(stat(wal_path, &st_wal_after_vfail) == 0);
+  ASSERT_EQ_I64((int64_t)st_wal_after_vfail.st_size, (int64_t)st_wal_before.st_size);
+
+  /* 2. Fail mid-checkpoint at meta.nbm.tmp AFTER vectors.nbv and hnsw.nbi were updated. */
+  char meta_tmp[300];
+  snprintf(meta_tmp, sizeof(meta_tmp), "%s/meta.nbm.tmp", dir);
+  ASSERT_TRUE(mkdir(meta_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(meta_tmp) == 0);
+
+  struct stat st_wal_after_mfail;
+  ASSERT_TRUE(stat(wal_path, &st_wal_after_mfail) == 0);
+  ASSERT_EQ_I64((int64_t)st_wal_after_mfail.st_size, (int64_t)st_wal_before.st_size);
+
+  /* Simulate crash before another checkpoint; idempotent WAL replay must recover cleanly. */
+  nbase_close(db);
+
+  nbase_db_t *rec = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &rec), NBASE_OK);
+  nbase_stats_t stats;
+  ASSERT_STATUS(nbase_stats(rec, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 3ULL);
+  ASSERT_TRUE(nbase_contains(rec, 1ULL));
+  ASSERT_TRUE(!nbase_contains(rec, 2ULL));
+  ASSERT_TRUE(nbase_contains(rec, 3ULL));
+  ASSERT_TRUE(nbase_contains(rec, 4ULL));
+
+  nbase_meta_value_t mv;
+  char sbuf[32];
+  ASSERT_STATUS(nbase_get_meta(rec, 1ULL, "stage", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(strcmp(mv.as.str, "updated") == 0);
+  ASSERT_STATUS(nbase_get_meta(rec, 3ULL, "stage", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(strcmp(mv.as.str, "updated") == 0);
+  ASSERT_STATUS(nbase_get_meta(rec, 2ULL, "stage", &mv, sbuf, sizeof(sbuf)), NBASE_ERR_NOT_FOUND);
+
+  char tbuf[64];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_get_text(rec, 3ULL, tbuf, sizeof(tbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(tbuf, "updated doc three") == 0);
+  ASSERT_STATUS(nbase_get_text(rec, 2ULL, tbuf, sizeof(tbuf), &tlen), NBASE_ERR_NOT_FOUND);
+
+  /* Subsequent checkpoint succeeds and truncates WAL back to 64-byte header. */
+  ASSERT_STATUS(nbase_wal_checkpoint(rec), NBASE_OK);
+  struct stat st_wal_ckpt;
+  ASSERT_TRUE(stat(wal_path, &st_wal_ckpt) == 0);
+  ASSERT_EQ_I64((int64_t)st_wal_ckpt.st_size, 64L);
+
+  nbase_close(rec);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
   RUN_TEST(test_wal_batch_meta_and_text_crash_recovery);
   RUN_TEST(test_wal_fuzz_truncation_and_crc_recovery);
   RUN_TEST(test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery);
+  RUN_TEST(test_wal_checkpoint_io_fault_preserves_wal_and_recovers);
 }

@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static void test_clustered_online_assign_search_and_recluster(void) {
   nbase_clustered_config_t cfg = nbase_clustered_config_default(4U);
@@ -1168,6 +1170,43 @@ static void test_clustered_contains_batch_and_find_similar_radius_tsan(void) {
   nbase_clustered_destroy(cl);
 }
 
+static void test_clustered_save_io_fault_preserves_snapshot(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[256];
+  snprintf(path, sizeof(path), "%s/index.nbcl", dir);
+  char tmp_path[264];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+
+  const uint32_t dim = 4U;
+  nbase_clustered_config_t cfg = nbase_clustered_config_default(dim);
+  nbase_clustered_t *cl = NULL;
+  ASSERT_STATUS(nbase_clustered_create(&cfg, &cl), NBASE_OK);
+
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_clustered_add(cl, 10ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_clustered_save(cl, path), NBASE_OK);
+
+  ASSERT_STATUS(nbase_clustered_add(cl, 20ULL, v2, dim), NBASE_OK);
+  ASSERT_TRUE(mkdir(tmp_path, 0755) == 0);
+  ASSERT_STATUS(nbase_clustered_save(cl, path), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(tmp_path) == 0);
+
+  nbase_clustered_t *disk = NULL;
+  ASSERT_STATUS(nbase_clustered_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_clustered_contains(disk, 10ULL) && !nbase_clustered_contains(disk, 20ULL));
+  nbase_clustered_destroy(disk);
+
+  ASSERT_STATUS(nbase_clustered_save(cl, path), NBASE_OK);
+  nbase_clustered_destroy(cl);
+
+  ASSERT_STATUS(nbase_clustered_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_clustered_contains(disk, 10ULL) && nbase_clustered_contains(disk, 20ULL));
+  nbase_clustered_destroy(disk);
+  test_rm_rf(dir);
+}
+
 void test_clustered_run(void) {
   RUN_TEST(test_clustered_online_assign_search_and_recluster);
   RUN_TEST(test_clustered_batch_filtered_and_concurrent);
@@ -1179,4 +1218,5 @@ void test_clustered_run(void) {
   RUN_TEST(test_clustered_find_similar_batch_and_tsan);
   RUN_TEST(test_clustered_search_radius_batch_and_tsan);
   RUN_TEST(test_clustered_contains_batch_and_find_similar_radius_tsan);
+  RUN_TEST(test_clustered_save_io_fault_preserves_snapshot);
 }

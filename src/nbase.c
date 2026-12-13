@@ -3645,19 +3645,31 @@ bool nbase_db_hnsw_enabled(const nbase_db_t *db) {
 }
 
 nbase_status_t nbase_db_replay_vec(nbase_db_t *db, nbase_wal_op_t op, uint64_t id, const float *vec, uint32_t dim) {
-  if (op == NBASE_WAL_OP_ADD) {
-    return db_add_unlocked(db, id, vec, dim);
-  }
+  /* Use idempotent upsert during WAL replay so recovering over a partially
+   * checkpointed snapshot (e.g., vectors.nbv written before an I/O error)
+   * never fails with NBASE_ERR_ALREADY_EXISTS. */
+  (void)op;
   return db_upsert_unlocked(db, id, vec, dim);
 }
 
 nbase_status_t nbase_db_replay_delete(nbase_db_t *db, uint64_t id) {
-  return db_delete_unlocked(db, id);
+  nbase_status_t st = db_delete_unlocked(db, id);
+  if (st == NBASE_ERR_NOT_FOUND) {
+    (void)nbase_meta_delete(db->meta, id);
+    if (db->bm25 != NULL) {
+      (void)nbase_bm25_delete(db->bm25, id);
+    }
+    return NBASE_OK;
+  }
+  return st;
 }
 
 nbase_status_t nbase_db_replay_meta(nbase_db_t *db, nbase_wal_op_t op, uint64_t id, const nbase_meta_field_t *fields, uint32_t count) {
   if (!nbase_store_find_slot(db->store, id, NULL)) {
-    return NBASE_ERR_NOT_FOUND;
+    if (op == NBASE_WAL_OP_DELETE_META) {
+      (void)nbase_meta_delete(db->meta, id);
+    }
+    return NBASE_OK;
   }
   if (op == NBASE_WAL_OP_SET_META) {
     return nbase_meta_set(db->meta, id, fields, count);
@@ -3665,12 +3677,16 @@ nbase_status_t nbase_db_replay_meta(nbase_db_t *db, nbase_wal_op_t op, uint64_t 
   if (op == NBASE_WAL_OP_UPDATE_META) {
     return nbase_meta_update(db->meta, id, fields, count);
   }
-  return nbase_meta_delete(db->meta, id);
+  nbase_status_t st = nbase_meta_delete(db->meta, id);
+  return (st == NBASE_ERR_NOT_FOUND) ? NBASE_OK : st;
 }
 
 nbase_status_t nbase_db_replay_text(nbase_db_t *db, nbase_wal_op_t op, uint64_t id, const char *text) {
   if (!nbase_store_find_slot(db->store, id, NULL)) {
-    return NBASE_ERR_NOT_FOUND;
+    if (op != NBASE_WAL_OP_SET_TEXT && db->bm25 != NULL) {
+      (void)nbase_bm25_delete(db->bm25, id);
+    }
+    return NBASE_OK;
   }
   if (op == NBASE_WAL_OP_SET_TEXT) {
     nbase_status_t st = db_ensure_bm25_unlocked(db);
@@ -3680,9 +3696,10 @@ nbase_status_t nbase_db_replay_text(nbase_db_t *db, nbase_wal_op_t op, uint64_t 
     return nbase_bm25_index(db->bm25, id, text ? text : "");
   }
   if (db->bm25 == NULL) {
-    return NBASE_ERR_NOT_FOUND;
+    return NBASE_OK;
   }
-  return nbase_bm25_delete(db->bm25, id);
+  nbase_status_t st = nbase_bm25_delete(db->bm25, id);
+  return (st == NBASE_ERR_NOT_FOUND) ? NBASE_OK : st;
 }
 
 nbase_status_t nbase_db_replay_compact(nbase_db_t *db) {

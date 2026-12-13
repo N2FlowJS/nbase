@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static bool lsh_even_filter(uint64_t id, void *ctx) {
   (void)ctx;
@@ -1406,6 +1408,45 @@ static void test_lsh_contains_batch_and_find_similar_radius_tsan(void) {
   nbase_lsh_destroy(lsh);
 }
 
+static void test_lsh_save_io_fault_preserves_snapshot(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[256];
+  snprintf(path, sizeof(path), "%s/index.nblh", dir);
+  char tmp_path[264];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+
+  const uint32_t dim = 4U;
+  nbase_lsh_config_t cfg = nbase_lsh_config_default(dim);
+  cfg.num_tables = 4U;
+  cfg.num_bits = 6U;
+  nbase_lsh_t *lsh = NULL;
+  ASSERT_STATUS(nbase_lsh_create(&cfg, &lsh), NBASE_OK);
+
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_lsh_add(lsh, 10ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_lsh_save(lsh, path), NBASE_OK);
+
+  ASSERT_STATUS(nbase_lsh_add(lsh, 20ULL, v2, dim), NBASE_OK);
+  ASSERT_TRUE(mkdir(tmp_path, 0755) == 0);
+  ASSERT_STATUS(nbase_lsh_save(lsh, path), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(tmp_path) == 0);
+
+  nbase_lsh_t *disk = NULL;
+  ASSERT_STATUS(nbase_lsh_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_lsh_contains(disk, 10ULL) && !nbase_lsh_contains(disk, 20ULL));
+  nbase_lsh_destroy(disk);
+
+  ASSERT_STATUS(nbase_lsh_save(lsh, path), NBASE_OK);
+  nbase_lsh_destroy(lsh);
+
+  ASSERT_STATUS(nbase_lsh_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_lsh_contains(disk, 10ULL) && nbase_lsh_contains(disk, 20ULL));
+  nbase_lsh_destroy(disk);
+  test_rm_rf(dir);
+}
+
 void test_lsh_run(void) {
   RUN_TEST(test_lsh_cosine_and_multiprobe);
   RUN_TEST(test_lsh_euclidean_save_load_and_errors);
@@ -1419,4 +1460,5 @@ void test_lsh_run(void) {
   RUN_TEST(test_lsh_find_similar_batch_and_tsan);
   RUN_TEST(test_lsh_search_radius_batch_and_tsan);
   RUN_TEST(test_lsh_contains_batch_and_find_similar_radius_tsan);
+  RUN_TEST(test_lsh_save_io_fault_preserves_snapshot);
 }

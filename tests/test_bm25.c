@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static bool filter_even_ids(uint64_t id, void *ctx) {
   (void)ctx;
@@ -670,6 +672,38 @@ static void test_bm25_contains_batch_and_tsan(void) {
   nbase_bm25_destroy(bm25);
 }
 
+static void test_bm25_save_io_fault_preserves_snapshot(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[256];
+  snprintf(path, sizeof(path), "%s/index.nbbm", dir);
+  char tmp_path[264];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+
+  nbase_bm25_t *bm25 = NULL;
+  ASSERT_STATUS(nbase_bm25_create(1.5f, 0.75f, &bm25), NBASE_OK);
+  ASSERT_STATUS(nbase_bm25_index(bm25, 10ULL, "alpha baseline"), NBASE_OK);
+  ASSERT_STATUS(nbase_bm25_save(bm25, path), NBASE_OK);
+
+  ASSERT_STATUS(nbase_bm25_index(bm25, 20ULL, "beta updated"), NBASE_OK);
+  ASSERT_TRUE(mkdir(tmp_path, 0755) == 0);
+  ASSERT_STATUS(nbase_bm25_save(bm25, path), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(tmp_path) == 0);
+
+  nbase_bm25_t *disk = NULL;
+  ASSERT_STATUS(nbase_bm25_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_bm25_contains(disk, 10ULL) && !nbase_bm25_contains(disk, 20ULL));
+  nbase_bm25_destroy(disk);
+
+  ASSERT_STATUS(nbase_bm25_save(bm25, path), NBASE_OK);
+  nbase_bm25_destroy(bm25);
+
+  ASSERT_STATUS(nbase_bm25_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_bm25_contains(disk, 10ULL) && nbase_bm25_contains(disk, 20ULL));
+  nbase_bm25_destroy(disk);
+  test_rm_rf(dir);
+}
+
 void test_bm25_run(void) {
   RUN_TEST(test_bm25_index_search_delete_and_persistence);
   RUN_TEST(test_hybrid_rrf_fusion);
@@ -678,4 +712,5 @@ void test_bm25_run(void) {
   RUN_TEST(test_bm25_stats_get_batch_and_search_scratch_tsan);
   RUN_TEST(test_bm25_search_batch_filtered_and_tsan);
   RUN_TEST(test_bm25_contains_batch_and_tsan);
+  RUN_TEST(test_bm25_save_io_fault_preserves_snapshot);
 }

@@ -4,6 +4,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static bool ivfpq_even_filter(uint64_t id, void *ctx) {
   (void)ctx;
@@ -1467,6 +1469,50 @@ static void test_ivfpq_id_map_swap_delete_reload_and_duplicates(void) {
   test_rm_rf(dir);
 }
 
+static void test_ivfpq_save_io_fault_preserves_snapshot(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[256];
+  snprintf(path, sizeof(path), "%s/index.nbiv", dir);
+  char tmp_path[264];
+  snprintf(tmp_path, sizeof(tmp_path), "%s.tmp", path);
+
+  const uint32_t dim = 8U;
+  const uint32_t train_n = 32U;
+  float train_vecs[32U * 8U];
+  test_fill_vectors(train_vecs, train_n, dim, 5151ULL);
+
+  nbase_ivfpq_config_t cfg = nbase_ivfpq_config_default(dim, 4U, 2U);
+  cfg.num_centroids = 8U;
+  cfg.max_iters = 5U;
+  nbase_ivfpq_t *idx = NULL;
+  ASSERT_STATUS(nbase_ivfpq_train(&cfg, train_vecs, train_n, &idx), NBASE_OK);
+
+  uint64_t id1 = 10ULL;
+  ASSERT_STATUS(nbase_ivfpq_add(idx, &id1, train_vecs, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_save(idx, path), NBASE_OK);
+
+  uint64_t id2 = 20ULL;
+  ASSERT_STATUS(nbase_ivfpq_add(idx, &id2, train_vecs + dim, 1U), NBASE_OK);
+
+  ASSERT_TRUE(mkdir(tmp_path, 0755) == 0);
+  ASSERT_STATUS(nbase_ivfpq_save(idx, path), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(tmp_path) == 0);
+
+  nbase_ivfpq_t *disk = NULL;
+  ASSERT_STATUS(nbase_ivfpq_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(disk, 10ULL) && !nbase_ivfpq_contains(disk, 20ULL));
+  nbase_ivfpq_destroy(disk);
+
+  ASSERT_STATUS(nbase_ivfpq_save(idx, path), NBASE_OK);
+  nbase_ivfpq_destroy(idx);
+
+  ASSERT_STATUS(nbase_ivfpq_load(path, &disk), NBASE_OK);
+  ASSERT_TRUE(nbase_ivfpq_contains(disk, 10ULL) && nbase_ivfpq_contains(disk, 20ULL));
+  nbase_ivfpq_destroy(disk);
+  test_rm_rf(dir);
+}
+
 void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_train_add_search_euclidean_and_save_load);
   RUN_TEST(test_ivfpq_cosine_and_inner_product);
@@ -1481,4 +1527,5 @@ void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_reconstruct_and_find_similar_batch_tsan);
   RUN_TEST(test_ivfpq_contains_batch_and_find_similar_radius_tsan);
   RUN_TEST(test_ivfpq_id_map_swap_delete_reload_and_duplicates);
+  RUN_TEST(test_ivfpq_save_io_fault_preserves_snapshot);
 }

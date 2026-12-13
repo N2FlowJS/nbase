@@ -5,6 +5,8 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 static void test_db_upsert_with_and_without_hnsw(void) {
   const uint32_t dim = 8U;
@@ -1576,6 +1578,61 @@ static void test_db_find_similar_radius_batch_and_tsan(void) {
   nbase_close(db);
 }
 
+static void test_db_save_io_fault_preserves_existing_snapshot(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.seed = 1234ULL;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  nbase_meta_field_t mf1 = {"ver", {.type = NBASE_META_INT64, .as = {.i64 = 1}}};
+  ASSERT_STATUS(nbase_set_meta(db, 1ULL, &mf1, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 1ULL, "snapshot v1"), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+
+  /* Mutate in-memory DB, then obstruct vectors.nbv.tmp during save. */
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  nbase_meta_field_t mf2 = {"ver", {.type = NBASE_META_INT64, .as = {.i64 = 2}}};
+  ASSERT_STATUS(nbase_set_meta(db, 2ULL, &mf2, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 2ULL, "snapshot v2"), NBASE_OK);
+
+  char vec_tmp[256];
+  snprintf(vec_tmp, sizeof(vec_tmp), "%s/vectors.nbv.tmp", dir);
+  ASSERT_TRUE(mkdir(vec_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(vec_tmp) == 0);
+
+  /* Existing v1 snapshot on disk must still open intact. */
+  nbase_db_t *disk_db = NULL;
+  ASSERT_STATUS(nbase_open(dir, &disk_db), NBASE_OK);
+  uint64_t cnt = 0ULL;
+  ASSERT_STATUS(nbase_count(disk_db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_TRUE(nbase_contains(disk_db, 1ULL));
+  ASSERT_TRUE(!nbase_contains(disk_db, 2ULL));
+  nbase_close(disk_db);
+
+  /* In-memory DB remains intact and saves cleanly once obstruction is cleared. */
+  ASSERT_STATUS(nbase_count(db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+  nbase_close(db);
+
+  ASSERT_STATUS(nbase_open(dir, &disk_db), NBASE_OK);
+  ASSERT_STATUS(nbase_count(disk_db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+  ASSERT_TRUE(nbase_contains(disk_db, 2ULL));
+  nbase_close(disk_db);
+
+  test_rm_rf(dir);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1594,4 +1651,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_contains_batch_and_tsan);
   RUN_TEST(test_db_find_similar_radius_and_tsan);
   RUN_TEST(test_db_find_similar_radius_batch_and_tsan);
+  RUN_TEST(test_db_save_io_fault_preserves_existing_snapshot);
 }

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Idempotent WAL Replay & Persistence Fault-Injection Tests (`src/nbase.c`, `tests/test_wal.c`, `tests/test_db.c`, `tests/test_ivfpq.c`, `tests/test_lsh.c`, `tests/test_clustered.c`, `tests/test_bm25.c`)**:
+  - Updated `nbase_db_replay_vec`, `nbase_db_replay_delete`, `nbase_db_replay_meta`, and `nbase_db_replay_text` to replay idempotently over partially or fully checkpointed snapshots (e.g., if `nbase_wal_checkpoint` fails with `NBASE_ERR_IO` after writing `vectors.nbv` but before writing `hnsw.nbi`/`meta.nbm`/`bm25.nbbm` or resetting `wal.nbw`).
+  - Added `test_wal_checkpoint_io_fault_preserves_wal_and_recovers` verifying WAL preservation and crash recovery across early and mid-checkpoint I/O failures, plus atomic save fault-injection tests for `nbase_save`, `nbase_ivfpq_save`, `nbase_lsh_save`, `nbase_clustered_save`, and `nbase_bm25_save`.
 - **Studio Batch Search Text Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - Added an **Include text in results** option to batch search. Vector and radius batches now forward `includeText: true` when enabled, and the shared result renderer displays searchable text alongside metadata and vector previews.
   - Text and hybrid batches continue to always request searchable text, matching their result requirements.
