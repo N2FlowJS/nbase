@@ -14,7 +14,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 
 ## Version, Diagnostics & Distance
 
-- `const char *nbase_version(void);` -> `"1.23.0"`
+- `const char *nbase_version(void);` -> `"1.24.0"`
 - `const char *nbase_strerror(nbase_status_t status);`
 - `const char *nbase_simd_backend(void);` -> `"avx2+fma"`, `"neon"`, or `"scalar"`
 - `nbase_config_t nbase_config_default(uint32_t dim);` (`initial_capacity=64`, `enable_hnsw=true`, `hnsw_m=16`, `hnsw_ef_construction=200`, `hnsw_ef_search=50`, `cache_capacity=0`)

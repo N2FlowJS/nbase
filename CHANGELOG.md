@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-14
+
+O(1) IVF-PQ ID lookups, broader batch/radius benchmarks, WAL and persistence fault-injection, expanded C++17 and SDK coverage, Rust and .NET clients, and continued nbase Studio search, batch, rerank and filtered-delete parity.
+
 ### Added & Changed
 - **Studio Filtered Delete Preview (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
   - The **Delete by filter** dialog now previews how many vectors match the current metadata filter through `POST /api/vectors/count`, refreshing as the filter is edited and reporting invalid or empty filters without sending a request.

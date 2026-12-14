@@ -1,6 +1,6 @@
 # Contributing to NBase
 
-Thank you for contributing to **NBase** (`v1.23.0`), written in pure C11 with a header-only C++17 RAII wrapper.
+Thank you for contributing to **NBase** (`v1.24.0`), written in pure C11 with a header-only C++17 RAII wrapper.
 
 ## Repository Layout
 
