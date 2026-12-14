@@ -77,7 +77,7 @@
       return text + decoder.decode();
     } finally { signal?.removeEventListener('abort', abortRead); reader.releaseLock(); }
   }
-  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map(), toolMode: 'distance', toolRequest: 0, toolController: null };
+  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, filterDeleteTimer: null, filterDeleteRequest: 0, filterDeleteController: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map(), toolMode: 'distance', toolRequest: 0, toolController: null };
   const searchButtonLabel = (mode) => mode === 'text' ? 'Search text' : mode === 'hybrid' ? 'Hybrid search' : mode === 'metadata' ? 'Find records' : mode === 'radius' ? 'Radius search' : 'Search vectors';
   const matchingProfiles = state.profiles.filter((profile) => profile.base === state.base);
   state.activeProfileId = matchingProfiles.length === 1 ? matchingProfiles[0].id : '';
@@ -1136,6 +1136,10 @@
       state.apiExplorerRequest++; state.apiExplorerController?.abort(); state.apiExplorerController = null;
       $('#api-send').disabled = false; $('#api-cancel').hidden = true; $('#api-cancel').disabled = false;
     }
+    if (id === 'filter-delete-modal') {
+      clearTimeout(state.filterDeleteTimer); state.filterDeleteTimer = null;
+      state.filterDeleteRequest++; state.filterDeleteController?.abort(); state.filterDeleteController = null;
+    }
     backdrop.classList.remove('open'); backdrop.setAttribute('aria-hidden', 'true');
     const trigger = modalTriggers.get(backdrop); modalTriggers.delete(backdrop);
     if (trigger?.isConnected) trigger.focus();
@@ -1576,12 +1580,43 @@
       syncSelectionUi();
     }
   }
+  function setFilterDeleteCount(text, tone = 'idle') { const element = $('#filter-delete-count'); element.textContent = text; element.dataset.tone = tone; }
+  function filterDeleteInput() {
+    const raw = $('#filter-delete-input').value.trim();
+    if (!raw) return { raw, message: 'Enter a metadata filter to preview matching vectors.' };
+    let filters;
+    try { filters = parseUserJson(raw); } catch { return { raw, message: 'Preview appears when the filter is valid JSON without duplicate object keys.' }; }
+    if (!filters || typeof filters !== 'object' || (Array.isArray(filters) && !filters.length) || (!Array.isArray(filters) && !Object.keys(filters).length)) return { raw, message: 'Preview appears when the filter is a non-empty JSON object or condition array.' };
+    return { raw, message: '' };
+  }
+  async function refreshFilterDeleteCount() {
+    clearTimeout(state.filterDeleteTimer); state.filterDeleteTimer = null;
+    const { raw, message } = filterDeleteInput();
+    const request = ++state.filterDeleteRequest;
+    state.filterDeleteController?.abort(); state.filterDeleteController = null;
+    if (message) { setFilterDeleteCount(message); return null; }
+    const controller = new AbortController(); state.filterDeleteController = controller; setFilterDeleteCount('Counting matching vectors…', 'loading');
+    try {
+      const data = await api('/api/vectors/count', { method: 'POST', body: `{"filters":${raw}}`, signal: controller.signal });
+      if (request !== state.filterDeleteRequest) return null;
+      const count = Number(data.count ?? 0);
+      if (!Number.isInteger(count) || count < 0) throw new Error('The server returned an invalid match count.');
+      setFilterDeleteCount(`${formatNumber(count)} vector${count === 1 ? '' : 's'} match this filter.`, count ? 'danger' : 'idle');
+      return count;
+    } catch (error) {
+      if (request !== state.filterDeleteRequest || error.name === 'AbortError') return null;
+      setFilterDeleteCount(`Match preview unavailable: ${error.message}`, 'error');
+      return null;
+    } finally { if (request === state.filterDeleteRequest) state.filterDeleteController = null; }
+  }
+  function scheduleFilterDeleteCount() { clearTimeout(state.filterDeleteTimer); state.filterDeleteTimer = setTimeout(refreshFilterDeleteCount, 250); }
   function openFilterDelete() {
     const count = state.selectedIds.size;
     const metaFilter = metadataFilterInput();
     $('#filter-delete-summary').textContent = count ? `${formatNumber(count)} vector${count === 1 ? '' : 's'} are selected, but this action ignores the selection and deletes every record matching the filter.` : 'Every vector matching the filter is removed from the database.';
     $('#filter-delete-input').value = metaFilter ? metaFilter.raw : '';
     openModal('filter-delete-modal');
+    refreshFilterDeleteCount();
   }
   function closeFilterDelete() { closeModal('filter-delete-modal'); }
   async function applyFilterDelete(event) {
@@ -1591,8 +1626,10 @@
     let filters;
     try { filters = parseUserJson(raw); } catch { toast('The filter must be valid JSON.'); return; }
     if (!filters || typeof filters !== 'object' || (Array.isArray(filters) && !filters.length) || (!Array.isArray(filters) && !Object.keys(filters).length)) { toast('Metadata filters must be a non-empty JSON object or condition array.'); return; }
-    const matching = Number(state.stats?.active_vectors || 0);
-    if (!window.confirm(`Delete every vector matching this filter${matching ? ` (database currently holds ${formatNumber(matching)} vectors)` : ''}? This cannot be undone.`)) return;
+    const preview = await refreshFilterDeleteCount();
+    const activeVectors = Number(state.stats?.active_vectors || 0);
+    const matchText = Number.isInteger(preview) ? ` (${formatNumber(preview)} matching vector${preview === 1 ? '' : 's'})` : activeVectors ? ` (database currently holds ${formatNumber(activeVectors)} vectors)` : '';
+    if (!window.confirm(`Delete every vector matching this filter${matchText}? This cannot be undone.`)) return;
     const button = $('#confirm-filter-delete'); button.disabled = true;
     try {
       const body = `{"filters":${raw}}`;
@@ -1909,7 +1946,7 @@
   $('#select-all-vectors').addEventListener('click', selectAllVectors);
   $('#bulk-edit').addEventListener('click', openBulkEditor); $('#bulk-operation').addEventListener('change', updateBulkEditor); $('#bulk-edit-form').addEventListener('submit', applyBulkEdit); $('#close-bulk-edit').addEventListener('click', closeBulkEditor); $('#cancel-bulk-edit').addEventListener('click', closeBulkEditor);
   $('#similar-selected').addEventListener('click', findSimilarSelected);
-  $('#delete-by-filter').addEventListener('click', openFilterDelete); $('#close-filter-delete').addEventListener('click', closeFilterDelete); $('#cancel-filter-delete').addEventListener('click', closeFilterDelete); $('#filter-delete-form').addEventListener('submit', applyFilterDelete);
+  $('#delete-by-filter').addEventListener('click', openFilterDelete); $('#close-filter-delete').addEventListener('click', closeFilterDelete); $('#cancel-filter-delete').addEventListener('click', closeFilterDelete); $('#filter-delete-input').addEventListener('input', scheduleFilterDeleteCount); $('#filter-delete-form').addEventListener('submit', applyFilterDelete);
   $('#reranking-method').addEventListener('change', syncAdvancedVisibility);
   $('#search-pager-prev').addEventListener('click', () => pageSearch(-1));
   $('#search-pager-next').addEventListener('click', () => pageSearch(1));

@@ -70,7 +70,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Advanced search options: search mode (`auto`/`exact`/`hnsw`), `efSearch`, `skipCache`, hybrid `rrfK`, reranking (`standard`, `diversity` MMR with `rerankLambda`, `weighted` with `rerankWeights`), and optional vectors in results (`includeVectors`), rendered as compact previews.
 - Paginated metadata search with offset/page-size controls and a result pager.
 - Find-similar for a single row through `POST /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, maximum distance, search mode, `efSearch`, `skipCache`, and optional vectors in results.
-- Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion.
+- Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion. The confirmation dialog previews how many vectors match the current filter through `POST /api/vectors/count` and refreshes the count as the filter is edited.
 - Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, maximum distance for vector/radius batches, hybrid `rrfK`, optional searchable text in vector/radius results, and optional vectors in results). Text and hybrid batches always request searchable text.
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.

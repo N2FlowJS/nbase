@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Filtered Delete Preview (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
+  - The **Delete by filter** dialog now previews how many vectors match the current metadata filter through `POST /api/vectors/count`, refreshing as the filter is edited and reporting invalid or empty filters without sending a request.
+  - The final confirmation uses the counted matches when available, so a broad delete is reviewed against the actual target set rather than the total number of vectors in the database.
 - **C++17 Wrapper Dimension Guards & Edge-Case Tests (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
   - Added dimension checks against `stats().dim` in `IvfPq::add`, `IvfPq::search`, and `IvfPq::search_filtered` (throwing `Error(NBASE_ERR_DIM_MISMATCH)` / `Error(NBASE_ERR_INVALID_ARG)` consistently with `upsert_batch` and `search_radius`), and normalized empty `std::vector` pointers (`.empty() ? nullptr : .data()`) across C++17 vector/quantizer wrappers.
   - Added `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` covering empty inputs, `dim == 0`, mismatched dimensions, and moved-from RAII handle behavior across `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Lsh`, `IvfPq`, `Bm25`, `Sq8`, `Bq`, `Pq`, and `HttpServer`.

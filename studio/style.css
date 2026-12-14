@@ -45,6 +45,10 @@
 .metrics-placeholder{grid-column:1/-1;padding:14px 0;color:#a0a1aa;font-size:10px}
 .danger-note{background:#fdf5f5;color:#a45252}
 .danger-note span:first-child{color:#c05b5b}
+.filter-delete-count{display:block;margin-top:7px;font-size:9px;font-weight:600;color:#7f818c}
+.filter-delete-count[data-tone="loading"]{color:#7157df}
+.filter-delete-count[data-tone="danger"]{color:#b45555}
+.filter-delete-count[data-tone="error"]{color:#b45555;font-weight:500}
 [hidden]{display:none!important}
 .table-footer-right{display:flex;align-items:center;gap:14px}
 .page-size-label{display:flex;align-items:center;gap:5px;font-size:8px;letter-spacing:.04em;color:#a0a1aa}
