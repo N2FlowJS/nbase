@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Partitioned DB Batched Search Traversal & Heavy LRU Eviction Tests (`src/partitioned.c`, `tests/test_partitioned.c`)**:
+  - Generalized `pdb_vec_batch_across_targets_unlocked` and extracted `pdb_load_sorted_query_vecs_unlocked` / `pdb_find_similar_batch_common` so `nbase_pdb_search_batch` and `nbase_pdb_find_similar_batch` traverse target partitions once per query chunk using multi-threaded `nbase_search_batch` instead of evicting and reloading partitions per query.
+  - Added `test_pdb_search_batch_heavy_lru_eviction_and_tsan` verifying 8 partitions with `max_active_partitions = 2`, dirty evicted partitions, `search_all_partitions` true/false, `partition_ids` subsets, duplicate query IDs, `UINT32_MAX` `k`, error edge cases, and concurrent TSan execution.
 - **Partitioned DB Batched Radius Traversal & Heavy LRU Eviction Tests (`src/partitioned.c`, `tests/test_partitioned.c`)**:
   - Updated `nbase_pdb_search_radius_batch` and `nbase_pdb_find_similar_radius_batch` to share `pdb_radius_batch_across_targets_unlocked`, loading each target partition once per query chunk and running multi-threaded `nbase_search_radius_batch` inside each partition instead of evicting and reloading partitions for every query.
   - Updated `nbase_pdb_find_similar_radius_batch` to load source query vectors grouped by partition via `pdb_collect_sorted_refs_locked`, and capped per-partition scratch sizing by `max_target_active` (safe for large `max_results` such as `UINT32_MAX`).

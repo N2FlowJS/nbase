@@ -2525,12 +2525,13 @@ nbase_status_t nbase_pdb_search_radius(
   return st;
 }
 
-static nbase_status_t pdb_radius_batch_across_targets_unlocked(
+static nbase_status_t pdb_vec_batch_across_targets_unlocked(
     nbase_pdb_t *pdb,
     const float *queries,
     const uint64_t *exclude_ids,
     uint32_t query_count,
     uint32_t dim,
+    bool use_radius,
     float max_distance,
     uint32_t max_results,
     const nbase_pdb_search_opts_t *eff,
@@ -2607,16 +2608,26 @@ static nbase_status_t pdb_radius_batch_across_targets_unlocked(
       if (st != NBASE_OK) {
         break;
       }
-      st = nbase_search_radius_batch(
-          p->db,
-          q_chunk,
-          cq,
-          dim,
-          max_distance,
-          effective_k,
-          &eff->search,
-          part_buf,
-          part_cnts);
+      st = use_radius
+               ? nbase_search_radius_batch(
+                     p->db,
+                     q_chunk,
+                     cq,
+                     dim,
+                     max_distance,
+                     effective_k,
+                     &eff->search,
+                     part_buf,
+                     part_cnts)
+               : nbase_search_batch(
+                     p->db,
+                     q_chunk,
+                     cq,
+                     dim,
+                     effective_k,
+                     &eff->search,
+                     part_buf,
+                     part_cnts);
       if (st != NBASE_OK) {
         break;
       }
@@ -2761,8 +2772,8 @@ nbase_status_t nbase_pdb_search_radius_batch(
     return NBASE_OK;
   }
 
-  nbase_status_t st = pdb_radius_batch_across_targets_unlocked(
-      pdb, queries, NULL, query_count, dim, max_distance, max_results, &eff, out_results, out_counts);
+  nbase_status_t st = pdb_vec_batch_across_targets_unlocked(
+      pdb, queries, NULL, query_count, dim, true, max_distance, max_results, &eff, out_results, out_counts);
   pthread_mutex_unlock(&pdb->mu);
   return st;
 }
@@ -2780,6 +2791,11 @@ nbase_status_t nbase_pdb_search_batch(
       (query_count > 0U && k > 0U && !out_results)) {
     return NBASE_ERR_INVALID_ARG;
   }
+  if (query_count > 0U && dim > 0U &&
+      ((size_t)query_count > SIZE_MAX / (size_t)dim ||
+       (k > 0U && (size_t)query_count > SIZE_MAX / (size_t)k))) {
+    return NBASE_ERR_NOMEM;
+  }
 
   nbase_pdb_search_opts_t eff = opts ? *opts : nbase_pdb_search_opts_default();
   if (eff.partition_id_count > 0U && !eff.partition_ids) {
@@ -2795,17 +2811,20 @@ nbase_status_t nbase_pdb_search_batch(
     pthread_mutex_unlock(&pdb->mu);
     return NBASE_OK;
   }
-
-  nbase_status_t st = NBASE_OK;
-  for (uint32_t i = 0U; i < query_count; i++) {
-    const float *q = queries + (size_t)i * (size_t)dim;
-    nbase_result_t *dst = (k > 0U) ? (out_results + (size_t)i * (size_t)k) : NULL;
-    st = pdb_search_unlocked(pdb, q, dim, k, &eff, dst, &out_counts[i]);
-    if (st != NBASE_OK) {
-      break;
+  memset(out_counts, 0, (size_t)query_count * sizeof(uint32_t));
+  for (uint32_t q = 0U; q < query_count; q++) {
+    if (!nbase_vec_is_finite(queries + (size_t)q * (size_t)dim, dim)) {
+      pthread_mutex_unlock(&pdb->mu);
+      return NBASE_ERR_INVALID_VECTOR;
     }
   }
+  if (k == 0U) {
+    pthread_mutex_unlock(&pdb->mu);
+    return NBASE_OK;
+  }
 
+  nbase_status_t st = pdb_vec_batch_across_targets_unlocked(
+      pdb, queries, NULL, query_count, dim, false, 0.0f, k, &eff, out_results, out_counts);
   pthread_mutex_unlock(&pdb->mu);
   return st;
 }
@@ -3436,69 +3455,31 @@ nbase_status_t nbase_pdb_find_similar_radius(
   return st;
 }
 
-nbase_status_t nbase_pdb_find_similar_radius_batch(
+static nbase_status_t pdb_load_sorted_query_vecs_unlocked(
     nbase_pdb_t *pdb,
     const uint64_t *ids,
     uint32_t id_count,
-    float max_distance,
-    uint32_t max_results,
-    const nbase_pdb_search_opts_t *opts,
-    nbase_result_t *out_results,
-    uint32_t *out_counts) {
-  if (!pdb || !isfinite(max_distance) ||
-      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
-    return NBASE_ERR_INVALID_ARG;
-  }
-  if (id_count == 0U) {
-    return NBASE_OK;
-  }
-  if (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results) {
-    return NBASE_ERR_NOMEM;
-  }
-  memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
-
-  nbase_pdb_search_opts_t eff;
-  if (opts != NULL) {
-    eff = *opts;
-  } else {
-    eff = nbase_pdb_search_opts_default();
-    eff.search_all_partitions = true;
-  }
-  if (eff.partition_id_count > 0U && !eff.partition_ids) {
-    return NBASE_ERR_INVALID_ARG;
-  }
-
-  pthread_mutex_lock(&pdb->mu);
+    float **out_qvecs) {
+  *out_qvecs = NULL;
   uint32_t dim = pdb->cfg.dim;
-  if ((size_t)id_count > SIZE_MAX / (size_t)dim) {
-    pthread_mutex_unlock(&pdb->mu);
-    return NBASE_ERR_NOMEM;
+  if (dim == 0U) {
+    return NBASE_ERR_INVALID_ARG;
   }
-
-  if (max_results == 0U || pdb->total_vectors <= 1ULL) {
-    nbase_status_t st = NBASE_OK;
-    for (uint32_t i = 0U; i < id_count; i++) {
-      if (!pdb_id_map_find(&pdb->id_map, ids[i], NULL)) {
-        st = NBASE_ERR_NOT_FOUND;
-        break;
-      }
-    }
-    pthread_mutex_unlock(&pdb->mu);
-    return st;
-  }
-
-  float *qvecs = malloc((size_t)id_count * (size_t)dim * sizeof(float));
-  if (!qvecs) {
-    pthread_mutex_unlock(&pdb->mu);
+  if ((size_t)id_count > SIZE_MAX / (size_t)dim ||
+      ((size_t)id_count * (size_t)dim) > SIZE_MAX / sizeof(float)) {
     return NBASE_ERR_NOMEM;
   }
 
   pdb_part_ref_t *refs = NULL;
   nbase_status_t st = pdb_collect_sorted_refs_locked(pdb, ids, NULL, id_count, &refs);
   if (st != NBASE_OK) {
-    free(qvecs);
-    pthread_mutex_unlock(&pdb->mu);
     return st;
+  }
+
+  float *qvecs = malloc((size_t)id_count * (size_t)dim * sizeof(float));
+  if (!qvecs) {
+    free(refs);
+    return NBASE_ERR_NOMEM;
   }
 
   uint32_t start = 0U;
@@ -3526,31 +3507,32 @@ nbase_status_t nbase_pdb_find_similar_radius_batch(
   }
   free(refs);
 
-  if (st == NBASE_OK) {
-    st = pdb_radius_batch_across_targets_unlocked(
-        pdb, qvecs, ids, id_count, dim, max_distance, max_results, &eff, out_results, out_counts);
+  if (st != NBASE_OK) {
+    free(qvecs);
+    return st;
   }
-
-  pthread_mutex_unlock(&pdb->mu);
-  free(qvecs);
-  return st;
+  *out_qvecs = qvecs;
+  return NBASE_OK;
 }
 
-nbase_status_t nbase_pdb_find_similar_batch(
+static nbase_status_t pdb_find_similar_batch_common(
     nbase_pdb_t *pdb,
     const uint64_t *ids,
     uint32_t id_count,
-    uint32_t k,
+    bool use_radius,
+    float max_distance,
+    uint32_t max_results,
     const nbase_pdb_search_opts_t *opts,
     nbase_result_t *out_results,
     uint32_t *out_counts) {
-  if (!pdb || (id_count > 0U && (!ids || !out_counts || (k > 0U && !out_results)))) {
+  if (!pdb || (use_radius && !isfinite(max_distance)) ||
+      (id_count > 0U && (!ids || !out_counts || (max_results > 0U && !out_results)))) {
     return NBASE_ERR_INVALID_ARG;
   }
   if (id_count == 0U) {
     return NBASE_OK;
   }
-  if (k > 0U && (size_t)id_count > SIZE_MAX / (size_t)k) {
+  if (max_results > 0U && (size_t)id_count > SIZE_MAX / (size_t)max_results) {
     return NBASE_ERR_NOMEM;
   }
   memset(out_counts, 0, (size_t)id_count * sizeof(uint32_t));
@@ -3566,77 +3548,64 @@ nbase_status_t nbase_pdb_find_similar_batch(
     return NBASE_ERR_INVALID_ARG;
   }
 
-  uint32_t dim = pdb->cfg.dim;
-  if ((size_t)id_count > SIZE_MAX / ((size_t)dim * sizeof(float))) {
-    return NBASE_ERR_NOMEM;
-  }
-
   pthread_mutex_lock(&pdb->mu);
-  pdb_part_ref_t *refs = NULL;
-  nbase_status_t st = pdb_collect_sorted_refs_locked(pdb, ids, NULL, id_count, &refs);
-  if (st != NBASE_OK || k == 0U || pdb->total_vectors <= 1ULL) {
-    free(refs);
+  if (max_results == 0U || pdb->total_vectors <= 1ULL) {
+    nbase_status_t st = NBASE_OK;
+    for (uint32_t i = 0U; i < id_count; i++) {
+      if (!pdb_id_map_find(&pdb->id_map, ids[i], NULL)) {
+        st = NBASE_ERR_NOT_FOUND;
+        break;
+      }
+    }
     pthread_mutex_unlock(&pdb->mu);
     return st;
   }
 
-  uint32_t fetch_k = (k < UINT32_MAX) ? (k + 1U) : k;
-  if ((uint64_t)fetch_k > pdb->total_vectors) {
-    fetch_k = (uint32_t)pdb->total_vectors;
-  }
-  float *qvecs = malloc((size_t)id_count * (size_t)dim * sizeof(float));
-  nbase_result_t *tmp = malloc((size_t)fetch_k * sizeof(nbase_result_t));
-  if (!qvecs || !tmp) {
-    free(qvecs);
-    free(tmp);
-    free(refs);
-    pthread_mutex_unlock(&pdb->mu);
-    return NBASE_ERR_NOMEM;
+  float *qvecs = NULL;
+  nbase_status_t st = pdb_load_sorted_query_vecs_unlocked(pdb, ids, id_count, &qvecs);
+  if (st == NBASE_OK) {
+    st = pdb_vec_batch_across_targets_unlocked(
+        pdb,
+        qvecs,
+        ids,
+        id_count,
+        pdb->cfg.dim,
+        use_radius,
+        max_distance,
+        max_results,
+        &eff,
+        out_results,
+        out_counts);
   }
 
-  uint32_t start = 0U;
-  while (st == NBASE_OK && start < id_count) {
-    uint32_t pid = refs[start].part_id;
-    pdb_part_t *part = pdb_find_part(pdb, pid);
-    if (!part) {
-      st = NBASE_ERR_CORRUPT;
-      break;
-    }
-    st = pdb_load_partition(pdb, part);
-    if (st != NBASE_OK) {
-      break;
-    }
-    uint32_t end = start;
-    while (end < id_count && refs[end].part_id == pid && st == NBASE_OK) {
-      uint32_t oi = refs[end].orig_idx;
-      st = nbase_get(part->db, ids[oi], qvecs + (size_t)oi * (size_t)dim, dim);
-      end++;
-    }
-    start = end;
-  }
-  free(refs);
-
-  for (uint32_t i = 0U; i < id_count && st == NBASE_OK; i++) {
-    uint32_t got = 0U;
-    st = pdb_search_unlocked(
-        pdb, qvecs + (size_t)i * (size_t)dim, dim, fetch_k, &eff, tmp, &got);
-    if (st == NBASE_OK) {
-      nbase_result_t *dst = out_results + (size_t)i * (size_t)k;
-      uint32_t out_i = 0U;
-      for (uint32_t j = 0U; j < got && out_i < k; j++) {
-        if (tmp[j].id == ids[i]) {
-          continue;
-        }
-        dst[out_i++] = tmp[j];
-      }
-      out_counts[i] = out_i;
-    }
-  }
   pthread_mutex_unlock(&pdb->mu);
-
   free(qvecs);
-  free(tmp);
   return st;
+}
+
+nbase_status_t nbase_pdb_find_similar_radius_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    uint32_t id_count,
+    float max_distance,
+    uint32_t max_results,
+    const nbase_pdb_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return pdb_find_similar_batch_common(
+      pdb, ids, id_count, true, max_distance, max_results, opts, out_results, out_counts);
+}
+
+nbase_status_t nbase_pdb_find_similar_batch(
+    nbase_pdb_t *pdb,
+    const uint64_t *ids,
+    uint32_t id_count,
+    uint32_t k,
+    const nbase_pdb_search_opts_t *opts,
+    nbase_result_t *out_results,
+    uint32_t *out_counts) {
+  return pdb_find_similar_batch_common(
+      pdb, ids, id_count, false, 0.0f, k, opts, out_results, out_counts);
 }
 
 static int cmp_pdb_edge_canonical(const void *pa, const void *pb) {

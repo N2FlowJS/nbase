@@ -1794,6 +1794,201 @@ static void test_pdb_radius_batch_heavy_lru_eviction_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+static void *pdb_heavy_search_tsan_worker(void *raw) {
+  const pdb_heavy_rad_tsan_ctx_t *ctx = (const pdb_heavy_rad_tsan_ctx_t *)raw;
+  nbase_result_t sres[16U * 8U];
+  uint32_t scnts[16];
+  nbase_result_t fres[8U * 6U];
+  uint32_t fcnts[8];
+
+  nbase_pdb_search_opts_t opts = nbase_pdb_search_opts_default();
+  opts.search_all_partitions = true;
+  opts.search.mode = NBASE_SEARCH_EXACT;
+  opts.search.num_threads = 2U;
+
+  for (int it = 0; it < 4; it++) {
+    if (nbase_pdb_search_batch(ctx->pdb, ctx->queries, ctx->qcnt, ctx->dim, 8U, &opts, sres, scnts) !=
+        NBASE_OK) {
+      return (void *)(uintptr_t)1;
+    }
+    if (nbase_pdb_find_similar_batch(
+            ctx->pdb, ctx->sim_ids, ctx->sim_cnt, 6U, &opts, fres, fcnts) != NBASE_OK) {
+      return (void *)(uintptr_t)2;
+    }
+  }
+  return NULL;
+}
+
+static void test_pdb_search_batch_heavy_lru_eviction_and_tsan(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 8U;
+  const uint32_t nvecs = 32U; /* 8 partitions of capacity 4 */
+  const uint32_t qcnt = 12U;
+  const uint32_t k = 6U;
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.partition_capacity = 4U;
+  cfg.max_active_partitions = 2U;
+  cfg.seed = 8199ULL;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  float vecs[32U * 8U];
+  test_fill_vectors(vecs, nvecs, dim, 7711ULL);
+  for (uint32_t i = 0U; i < nvecs; i++) {
+    uint64_t id = (uint64_t)i * 3ULL + 1ULL;
+    ASSERT_STATUS(nbase_pdb_add(pdb, id, vecs + (size_t)i * (size_t)dim, dim), NBASE_OK);
+    nbase_meta_field_t mf = {"bucket", {.type = NBASE_META_INT64, .as = {.i64 = (int64_t)(i % 3U)}}};
+    ASSERT_STATUS(nbase_pdb_set_meta(pdb, id, &mf, 1U), NBASE_OK);
+  }
+
+  /* Update an evicted partition (id=1 in p_0) and delete another (id=10 in p_2). */
+  float upd_vec[8] = {0.35f, 0.25f, 0.15f, 0.05f, 0.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_pdb_upsert(pdb, 1ULL, upd_vec, dim), NBASE_OK);
+  memcpy(vecs, upd_vec, sizeof(upd_vec));
+  ASSERT_STATUS(nbase_pdb_delete(pdb, 10ULL), NBASE_OK);
+
+  nbase_pdb_stats_t st;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_partitions, 8ULL);
+  ASSERT_EQ_U64(st.total_vectors, 31ULL);
+  ASSERT_TRUE(st.loaded_partitions <= 2ULL);
+
+  float queries[12U * 8U];
+  for (uint32_t q = 0U; q < qcnt; q++) {
+    uint32_t vidx = (q * 3U) % nvecs;
+    if (vidx == 3U) {
+      vidx = 4U; /* skip deleted id=10 */
+    }
+    memcpy(queries + (size_t)q * (size_t)dim, vecs + (size_t)vidx * (size_t)dim, (size_t)dim * sizeof(float));
+  }
+
+  nbase_meta_cond_t cond = {"bucket", NBASE_OP_NE, {.type = NBASE_META_INT64, .as = {.i64 = 1}}};
+  nbase_meta_filter_t flt = {&cond, 1U};
+  nbase_pdb_search_opts_t popts = nbase_pdb_search_opts_default();
+  popts.search_all_partitions = true;
+  popts.search.mode = NBASE_SEARCH_EXACT;
+  popts.search.meta_filter = &flt;
+  popts.search.metric = NBASE_METRIC_COSINE;
+  popts.search.use_metric_override = true;
+  popts.search.num_threads = 4U;
+
+  nbase_result_t bres[12U * 6U];
+  nbase_result_t sres[6U];
+  uint32_t bcnts[12] = {0};
+
+  uint64_t ev_before = st.eviction_count;
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, qcnt, dim, k, &popts, bres, bcnts),
+      NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_TRUE(st.loaded_partitions <= 2ULL);
+  ASSERT_TRUE(st.eviction_count - ev_before <= 10ULL);
+
+  for (uint32_t q = 0U; q < qcnt; q++) {
+    uint32_t sc = 0U;
+    ASSERT_STATUS(
+        nbase_pdb_search(pdb, queries + (size_t)q * (size_t)dim, dim, k, &popts, sres, &sc),
+        NBASE_OK);
+    ASSERT_EQ_U64(bcnts[q], sc);
+    for (uint32_t j = 0U; j < sc; j++) {
+      size_t idx = (size_t)q * (size_t)k + (size_t)j;
+      ASSERT_EQ_U64(bres[idx].id, sres[j].id);
+      ASSERT_NEAR(bres[idx].distance, sres[j].distance, 1e-6, 1e-6);
+    }
+  }
+
+  /* Verify search_all_partitions = false does not evict, and partition_ids subset matches single search. */
+  nbase_pdb_search_opts_t active_only = popts;
+  active_only.search_all_partitions = false;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  uint64_t ev_active0 = st.eviction_count;
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, qcnt, dim, k, &active_only, bres, bcnts),
+      NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.eviction_count, ev_active0);
+
+  uint32_t sub_pids[3] = {0U, 4U, 7U};
+  nbase_pdb_search_opts_t sub_opts = popts;
+  sub_opts.search_all_partitions = false;
+  sub_opts.partition_ids = sub_pids;
+  sub_opts.partition_id_count = 3U;
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, 4U, dim, k, &sub_opts, bres, bcnts),
+      NBASE_OK);
+  for (uint32_t q = 0U; q < 4U; q++) {
+    uint32_t sc = 0U;
+    ASSERT_STATUS(
+        nbase_pdb_search(pdb, queries + (size_t)q * (size_t)dim, dim, k, &sub_opts, sres, &sc),
+        NBASE_OK);
+    ASSERT_EQ_U64(bcnts[q], sc);
+    for (uint32_t j = 0U; j < sc; j++) {
+      ASSERT_EQ_U64(bres[(size_t)q * (size_t)k + (size_t)j].id, sres[j].id);
+    }
+  }
+
+  /* Verify UINT32_MAX k caps internal partition buffer cleanly without NOMEM. */
+  nbase_result_t all_res[32];
+  uint32_t all_cnt = 0U;
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, 1U, dim, UINT32_MAX, &popts, all_res, &all_cnt),
+      NBASE_OK);
+  ASSERT_TRUE(all_cnt > 0U && all_cnt <= 31U);
+
+  /* Verify non-finite query validation even when k == 0 and missing ID rejection for k == 0. */
+  float bad_q[8] = {0};
+  bad_q[0] = NAN;
+  uint32_t zcnt = 99U;
+  ASSERT_STATUS(nbase_pdb_search_batch(pdb, bad_q, 1U, dim, 0U, &popts, NULL, &zcnt), NBASE_ERR_INVALID_VECTOR);
+  uint64_t missing_id = 999999ULL;
+  ASSERT_STATUS(nbase_pdb_find_similar_batch(pdb, &missing_id, 1U, 0U, &popts, NULL, &zcnt), NBASE_ERR_NOT_FOUND);
+
+  /* Test find_similar_batch with out-of-order & duplicate IDs across all 8 partitions. */
+  const uint64_t sim_ids[8] = {94ULL, 1ULL, 52ULL, 16ULL, 94ULL, 76ULL, 28ULL, 40ULL};
+  nbase_result_t sim_bres[8U * 6U];
+  nbase_result_t sim_sres[6U];
+  uint32_t sim_bcnts[8] = {0};
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_batch(pdb, sim_ids, 8U, 6U, &popts, sim_bres, sim_bcnts),
+      NBASE_OK);
+  for (uint32_t q = 0U; q < 8U; q++) {
+    uint32_t sc = 0U;
+    ASSERT_STATUS(
+        nbase_pdb_find_similar(pdb, sim_ids[q], 6U, &popts, sim_sres, &sc),
+        NBASE_OK);
+    ASSERT_EQ_U64(sim_bcnts[q], sc);
+    for (uint32_t j = 0U; j < sc; j++) {
+      size_t idx = (size_t)q * 6U + (size_t)j;
+      ASSERT_TRUE(sim_bres[idx].id != sim_ids[q]);
+      ASSERT_EQ_U64(sim_bres[idx].id, sim_sres[j].id);
+      ASSERT_NEAR(sim_bres[idx].distance, sim_sres[j].distance, 1e-6, 1e-6);
+    }
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_TRUE(nbase_pdb_contains(pdb, 1ULL) && !nbase_pdb_contains(pdb, 10ULL));
+
+  pdb_heavy_rad_tsan_ctx_t wctx = {pdb, queries, qcnt, dim, sim_ids, 8U};
+  pthread_t th[3];
+  for (int t = 0; t < 3; t++) {
+    ASSERT_TRUE(pthread_create(&th[t], NULL, pdb_heavy_search_tsan_worker, &wctx) == 0);
+  }
+  for (int t = 0; t < 3; t++) {
+    void *ret = NULL;
+    ASSERT_TRUE(pthread_join(th[t], &ret) == 0);
+    ASSERT_TRUE(ret == NULL);
+  }
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -1813,4 +2008,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_find_similar_radius_batch_multi_partition_and_tsan);
   RUN_TEST(test_pdb_io_errors_corrupt_partition_and_recovery);
   RUN_TEST(test_pdb_radius_batch_heavy_lru_eviction_and_tsan);
+  RUN_TEST(test_pdb_search_batch_heavy_lru_eviction_and_tsan);
 }
