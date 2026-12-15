@@ -1002,6 +1002,8 @@
     try {
       const file = await filePromise;
       if (!file) return;
+      const threads = Number($('#import-threads').value);
+      if (!Number.isInteger(threads) || threads < 0 || threads > 64) { toast('Import threads must be an integer between 0 and 64.'); return; }
       task = beginTask('Checking NDJSON file', file.size, 'bytes');
       const importStore = await openImportIdStore(); importDb = importStore.db; importDbName = importStore.name;
       const pendingIds = [];
@@ -1042,7 +1044,7 @@
         ensureTaskActive(task);
         inFlightBatchSize = lines.length;
         let result;
-        try { result = await apiWithTaskRetry(task, `/api/vectors/import${upsert ? '?upsert=true' : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/x-ndjson' }, body: lines.join('\n') }); }
+        try { result = await apiWithTaskRetry(task, `/api/vectors/import?threads=${threads}${upsert ? '&upsert=true' : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/x-ndjson' }, body: lines.join('\n') }); }
         catch (error) {
           if (error.status !== 413) throw error;
           if (lines.length <= 1) { const sizeError = new Error('A record exceeds the server request-size limit; increase NBASE_MAX_BODY_BYTES before importing it.'); sizeError.status = 413; throw sizeError; }
@@ -1310,7 +1312,7 @@
     'put-vector': ['PUT', '/api/vectors/1', '{\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
     'patch-vector': ['PATCH', '/api/vectors/1', '{\n  "metadata": {"category": "example"},\n  "text": "updated text"\n}'],
     'delete-vector': ['DELETE', '/api/vectors/1', ''],
-    'import': ['POST', '/api/vectors/import', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
+    'import': ['POST', '/api/vectors/import?threads=4', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
     'export': ['POST', '/api/vectors/export', '{\n  "includeVectors": true,\n  "includeMetadata": true,\n  "includeText": true\n}'],
     'export-get': ['GET', '/api/vectors/export', ''],
     'vector-search': ['POST', '/api/search', '{\n  "query": [],\n  "k": 5,\n  "includeMetadata": true\n}'],

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Import Thread Control (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
+  - NDJSON import now exposes a worker-thread count (`?threads`, `0..64`, `0` = auto) and forwards it on every batched `POST /api/vectors/import` request, matching the server option already supported for bulk add and upsert.
+  - Invalid thread counts are rejected before file validation or any write, and the API explorer import preset documents the query parameter.
 - **Partitioned DB Batched Search Traversal & Heavy LRU Eviction Tests (`src/partitioned.c`, `tests/test_partitioned.c`)**:
   - Generalized `pdb_vec_batch_across_targets_unlocked` and extracted `pdb_load_sorted_query_vecs_unlocked` / `pdb_find_similar_batch_common` so `nbase_pdb_search_batch` and `nbase_pdb_find_similar_batch` traverse target partitions once per query chunk using multi-threaded `nbase_search_batch` instead of evicting and reloading partitions per query.
   - Added `test_pdb_search_batch_heavy_lru_eviction_and_tsan` verifying 8 partitions with `max_active_partitions = 2`, dirty evicted partitions, `search_all_partitions` true/false, `partition_ids` subsets, duplicate query IDs, `UINT32_MAX` `k`, error edge cases, and concurrent TSan execution.
