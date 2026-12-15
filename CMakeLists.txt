@@ -139,6 +139,16 @@ if(NBASE_BUILD_TESTS)
     target_link_options(test_nbase_cpp PRIVATE ${NBASE_LINK_OPTIONS})
     add_test(NAME nbase_cpp_suite COMMAND test_nbase_cpp)
   endif()
+
+  if(NOT NBASE_ENABLE_SANITIZERS AND NOT NBASE_ENABLE_TSAN)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.10")
+      add_test(
+        NAME docker_backup_suite
+        COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/docker/tests -v
+      )
+    endif()
+  endif()
 endif()
 
 if(NBASE_BUILD_BENCH)

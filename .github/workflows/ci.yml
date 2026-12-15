@@ -78,6 +78,9 @@ jobs:
       - name: Test Python SDK
         run: python3 -m unittest discover -s tests -v
         working-directory: sdk/python
+      - name: Test Docker Backup Tooling
+        run: python3 -m unittest discover -s tests -v
+        working-directory: docker
 
   rust-sdk-tests:
     name: Rust SDK
