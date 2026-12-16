@@ -23,6 +23,8 @@
 
 Authentication uses constant-time `Authorization: Bearer <key>` comparison on all routes except `GET /health` and `GET /metrics`. `SIGTERM` / `SIGINT` drains active keep-alive connections cleanly and runs `nbase_wal_checkpoint(db)` when `--data-dir` is enabled.
 
+During `nbase_wal_checkpoint(db)` (triggered at shutdown, via `POST /api/admin/checkpoint`, or `POST /api/admin/save`), snapshot files are atomically persisted per file (`vectors.nbv` -> `hnsw.nbi` -> `meta.nbm` -> `bm25.nbbm`), and `wal.nbw` is reset only once all snapshot files succeed. If a storage I/O error interrupts checkpointing mid-way, `wal.nbw` is preserved untouched, and idempotent WAL replay recovers consistent state on the next `nbased` startup or `nbase-cli` open.
+
 Set `NBASE_CORS_ORIGIN` to the browser app's exact origin (`scheme://host[:port]`) when Studio connects to a different origin, or `*` for a public API that does not use browser credentials. The server handles preflight `OPTIONS` requests, allows `Content-Type` and `Authorization`, and caches preflight permission for 600 seconds. Only one origin value is supported; control characters, whitespace, commas, and values over 512 bytes are rejected.
 
 If the persisted HNSW index is corrupt or its node counts do not match the vector store, opening the database rebuilds the index from active vectors, preserves the old index as `hnsw.nbi.corrupt.<pid>.<n>`, and atomically writes the rebuilt index. Corrupt vector, metadata, or WAL files still prevent startup so their contents are not silently replaced. An HNSW index with an unsupported file version is rejected rather than overwritten.
