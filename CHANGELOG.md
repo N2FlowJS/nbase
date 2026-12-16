@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Automated Docker Backup Tooling Test Suite (`docker/tests/test_backup_tooling.py`, `CMakeLists.txt`, `.github/workflows/ci.yml`)**:
   - Added a dependency-free Python `unittest` suite backed by a stateful `ThreadingHTTPServer` mock verifying `docker/backup_manifest.py`, `docker/backup.py`, `docker/verify.py`, and `docker/restore.py`: end-to-end backup/verify/restore (`0`/`UINT64_MAX` IDs, 4-type metadata, `--upsert` metadata/text clearing, legacy backup without sidecar, empty DB), `413` split retries, `429` rate-limit retries, HTTP redirect rejection, concurrent mutation detection, strict JSON / duplicate ID / manifest SHA-256 validation, batch import splitting, and exit codes (`0`, `2`, `3`, `4`, `5`, `6`, `7`).
   - Integrated `docker/tests` into the CI `sdk-tests` job and registered optional `docker_backup_suite` in `ctest` when Python 3.10+ is available.
+- **Studio Search Text Inclusion (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
+  - Added an **Include text in results** option to the search panel's advanced controls. Vector, radius, hybrid, text, and metadata searches now forward the chosen `includeText` value instead of always requesting searchable text.
+  - The option is enabled by default to preserve existing results, and unchecking it reduces response size and hides text from result rows.
 - **Studio Import Thread Control (`studio/index.html`, `studio/app.js`, `studio/style.css`, `docs/studio.md`, `README.md`)**:
   - NDJSON import now exposes a worker-thread count (`?threads`, `0..64`, `0` = auto) and forwards it on every batched `POST /api/vectors/import` request, matching the server option already supported for bulk add and upsert.
   - Invalid thread counts are rejected before file validation or any write, and the API explorer import preset documents the query parameter.

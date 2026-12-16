@@ -568,7 +568,7 @@
     let request = null; let controller = null; const button = $('#search-submit');
     try {
       const k = Number($('#search-k').value); if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
-      let path; let payload; let metric = $('#search-metric').value; const filterText = $('#search-filters').value.trim();
+      let path; let payload; let metric = $('#search-metric').value; const filterText = $('#search-filters').value.trim(); const includeText = $('#search-include-text').checked;
       let filters; let rawWeightText = '';
       if (filterText) { filters = parseUserJson(filterText); if (!filters || Array.isArray(filters) && !filters.length || typeof filters !== 'object') throw new Error('Metadata filters must be a non-empty JSON object or condition array.'); }
       if (state.searchMode === 'metadata') {
@@ -577,26 +577,26 @@
         if (!Number.isInteger(offset) || offset < 0) throw new Error('Offset must be a non-negative integer.');
         if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 10000) throw new Error('Page size must be between 1 and 10,000.');
         state.searchOffset = offset; state.searchLimit = pageSize;
-        path = '/api/search/metadata'; payload = { filters, offset, limit: pageSize, includeMetadata: true, includeText: true };
+        path = '/api/search/metadata'; payload = { filters, offset, limit: pageSize, includeMetadata: true, includeText };
       } else if (state.searchMode === 'text') {
         const query = $('#text-query').value.trim(); if (!query) throw new Error('Enter a text query.');
-        path = '/api/search/text'; payload = { query, k, includeMetadata: true, includeText: true };
+        path = '/api/search/text'; payload = { query, k, includeMetadata: true, includeText };
       } else {
         const rawVector = $('#query-input').value.trim(); const query = rawVector ? parseQuery(rawVector) : null;
         if ((state.searchMode === 'vector' || state.searchMode === 'radius') && !query) throw new Error('Enter a query vector.');
         if (state.searchMode === 'hybrid' && !query && !$('#text-query').value.trim()) throw new Error('Enter a vector, text, or both.');
         if (state.searchMode === 'hybrid') {
           const alpha = Number($('#search-alpha').value); if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error('Vector weight must be between 0 and 1.');
-          path = '/api/search/hybrid'; payload = { query, text: $('#text-query').value.trim(), k, alpha, includeMetadata: true, includeText: true };
+          path = '/api/search/hybrid'; payload = { query, text: $('#text-query').value.trim(), k, alpha, includeMetadata: true, includeText };
           const rrfK = Number($('#rrf-k').value); if (!Number.isInteger(rrfK) || rrfK < 1 || rrfK > 10000) throw new Error('RRF k must be between 1 and 10,000.'); payload.rrfK = rrfK;
         } else if (state.searchMode === 'radius') {
           const radius = $('#radius-max-distance').value.trim();
           if (!radius) throw new Error('Enter a radius (maximum distance).');
           const distance = Number(radius); if (!Number.isFinite(distance) || distance < 0) throw new Error('Radius must be a non-negative number.');
           const maxResults = Number($('#radius-max-results').value); if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10000) throw new Error('Max results must be between 1 and 10,000.');
-          path = '/api/search/radius'; payload = { query, maxDistance: distance, maxResults, includeMetadata: true, includeText: true };
+          path = '/api/search/radius'; payload = { query, maxDistance: distance, maxResults, includeMetadata: true, includeText };
         } else {
-          path = '/api/search'; payload = { query, k, includeMetadata: true, includeText: true };
+          path = '/api/search'; payload = { query, k, includeMetadata: true, includeText };
           const maxDistance = $('#max-distance').value.trim(); if (maxDistance) { const distance = Number(maxDistance); if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.'); payload.maxDistance = distance; }
           const rerankingMethod = $('#reranking-method').value;
           if (rerankingMethod) {
