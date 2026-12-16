@@ -1513,6 +1513,176 @@ static void test_ivfpq_save_io_fault_preserves_snapshot(void) {
   test_rm_rf(dir);
 }
 
+static void *ivfpq_id_map_churn_reader(void *raw) {
+  ivfpq_rad_tsan_ctx_t *ctx = (ivfpq_rad_tsan_ctx_t *)raw;
+  const uint64_t anchor_ids[4] = {100ULL, 102ULL, 105ULL, 107ULL};
+  const uint64_t mixed_ids[6] = {100ULL, 99999ULL, 107ULL, 2010ULL, 3020ULL, 88888ULL};
+  float rec[4U * 8U];
+  bool rfound[4];
+  bool mfound[6];
+  uint32_t mex = 0U;
+  nbase_result_t sres[16];
+  nbase_result_t bres[2U * 8U];
+  uint32_t bcnts[2];
+  float q[8] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f};
+
+  while (!atomic_load_explicit(&ctx->stop, memory_order_relaxed)) {
+    if (nbase_ivfpq_contains_batch(ctx->idx, mixed_ids, 6U, mfound, &mex) != NBASE_OK ||
+        !mfound[0] || mfound[1] || !mfound[2] || mfound[5]) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    if (nbase_ivfpq_reconstruct_batch(ctx->idx, anchor_ids, 4U, 8U, rec, rfound) != NBASE_OK ||
+        !rfound[0] || !rfound[1] || !rfound[2] || !rfound[3]) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    uint32_t sc = 0U;
+    if (nbase_ivfpq_search_radius(ctx->idx, q, 100.0f, 8U, 4U, NULL, NULL, sres, &sc) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    uint64_t sim_q[2] = {100ULL, 107ULL};
+    if (nbase_ivfpq_find_similar_radius_batch(
+            ctx->idx, sim_q, 2U, 100.0f, 8U, 4U, 2U, NULL, NULL, bres, bcnts) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+  }
+  return NULL;
+}
+
+static void test_ivfpq_id_map_heavy_churn_compact_and_tsan(void) {
+  const uint32_t dim = 8U;
+  const uint32_t train_n = 64U;
+  float train_vecs[64U * 8U];
+  test_fill_vectors(train_vecs, train_n, dim, 6464ULL);
+
+  nbase_ivfpq_config_t cfg = nbase_ivfpq_config_default(dim, 4U, 2U);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.num_centroids = 8U;
+  cfg.max_iters = 5U;
+  cfg.seed = 6464ULL;
+
+  nbase_ivfpq_t *idx = NULL;
+  ASSERT_STATUS(nbase_ivfpq_train(&cfg, train_vecs, train_n, &idx), NBASE_OK);
+
+  /* Phase 1: Grow id_map past 64-entry threshold (>200 entries). */
+  const uint32_t n_grow = 220U;
+  uint64_t *grow_ids = malloc((size_t)n_grow * sizeof(uint64_t));
+  float *grow_vecs = malloc((size_t)n_grow * (size_t)dim * sizeof(float));
+  ASSERT_TRUE(grow_ids != NULL && grow_vecs != NULL);
+  test_fill_vectors(grow_vecs, n_grow, dim, 7070ULL);
+  for (uint32_t i = 0U; i < n_grow; i++) {
+    grow_ids[i] = 2000ULL + (uint64_t)i;
+  }
+  ASSERT_STATUS(nbase_ivfpq_upsert_batch(idx, grow_ids, grow_vecs, n_grow), NBASE_OK);
+
+  /* Phase 2: Delete/insert cycles without compact to trigger tombstone-clearing rehashes. */
+  uint64_t batch_ids[120];
+  float batch_vecs[120U * 8U];
+  test_fill_vectors(batch_vecs, 120U, dim, 8080ULL);
+  for (uint32_t cycle = 0U; cycle < 4U; cycle++) {
+    uint64_t del_base = 2000ULL + (uint64_t)cycle * 1000ULL;
+    for (uint32_t i = 0U; i < 120U; i++) {
+      batch_ids[i] = del_base + (uint64_t)i;
+    }
+    uint32_t del_cnt = 0U;
+    ASSERT_STATUS(nbase_ivfpq_delete_batch(idx, batch_ids, 120U, &del_cnt), NBASE_OK);
+    ASSERT_EQ_U64(del_cnt, 120ULL);
+
+    uint64_t ins_base = 3000ULL + (uint64_t)cycle * 1000ULL;
+    for (uint32_t i = 0U; i < 120U; i++) {
+      batch_ids[i] = ins_base + (uint64_t)i;
+    }
+    ASSERT_STATUS(nbase_ivfpq_upsert_batch(idx, batch_ids, batch_vecs, 120U), NBASE_OK);
+  }
+
+  /* Phase 3: Delete down to 20 entries and call compact repeatedly to force shrink & idempotency. */
+  uint64_t live_ids[512];
+  uint32_t got_cnt = 0U;
+  uint64_t total_cnt = 0ULL;
+  ASSERT_STATUS(nbase_ivfpq_list_ids(idx, 0ULL, 512U, live_ids, &got_cnt, &total_cnt), NBASE_OK);
+  ASSERT_EQ_U64(got_cnt, 220ULL);
+  ASSERT_EQ_U64(total_cnt, 220ULL);
+
+  uint32_t del_cnt = 0U;
+  ASSERT_STATUS(nbase_ivfpq_delete_batch(idx, live_ids, 200U, &del_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_cnt, 200ULL);
+  ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+  ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+
+  bool found20[20] = {false};
+  uint32_t ex20 = 0U;
+  ASSERT_STATUS(nbase_ivfpq_contains_batch(idx, live_ids + 200U, 20U, found20, &ex20), NBASE_OK);
+  ASSERT_EQ_U64(ex20, 20ULL);
+  for (uint32_t i = 0U; i < 20U; i++) {
+    ASSERT_TRUE(found20[i]);
+    ASSERT_TRUE(nbase_ivfpq_contains(idx, live_ids[200U + i]));
+  }
+  ASSERT_TRUE(!nbase_ivfpq_contains(idx, live_ids[0]));
+
+  /* Phase 4: Delete all (count == 0 -> compact frees id_map) then grow again. */
+  ASSERT_STATUS(nbase_ivfpq_delete_batch(idx, live_ids + 200U, 20U, &del_cnt), NBASE_OK);
+  ASSERT_EQ_U64(del_cnt, 20ULL);
+  ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+  nbase_ivfpq_stats_t st;
+  ASSERT_STATUS(nbase_ivfpq_stats(idx, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.count, 0ULL);
+  ASSERT_EQ_U64(st.dim, dim);
+
+  /* Insert 8 fixed anchor IDs that stay live throughout Phase 5 TSan stress. */
+  uint64_t anchor_ids[8];
+  float anchor_vecs[8U * 8U];
+  test_fill_vectors(anchor_vecs, 8U, dim, 9191ULL);
+  for (uint32_t i = 0U; i < 8U; i++) {
+    anchor_ids[i] = 100ULL + (uint64_t)i;
+  }
+  ASSERT_STATUS(nbase_ivfpq_upsert_batch(idx, anchor_ids, anchor_vecs, 8U), NBASE_OK);
+
+  /* Phase 5: Concurrent TSan churn (disable via duplicate add + rebuild via compact + grow/shrink). */
+  ivfpq_rad_tsan_ctx_t rctx;
+  rctx.idx = idx;
+  atomic_init(&rctx.stop, false);
+  atomic_init(&rctx.errors, 0);
+
+  pthread_t readers[3];
+  for (int t = 0; t < 3; t++) {
+    ASSERT_TRUE(pthread_create(&readers[t], NULL, ivfpq_id_map_churn_reader, &rctx) == 0);
+  }
+
+  for (uint32_t round = 0U; round < 10U; round++) {
+    uint64_t cids[80];
+    for (uint32_t i = 0U; i < 80U; i++) {
+      cids[i] = 2000ULL + (uint64_t)round * 10ULL + (uint64_t)i;
+    }
+    ASSERT_STATUS(nbase_ivfpq_upsert_batch(idx, cids, grow_vecs, 80U), NBASE_OK);
+    if ((round % 3U) == 1U) {
+      /* Duplicate ID added via nbase_ivfpq_add disables id_map under concurrent readers. */
+      uint64_t dup_id = cids[0];
+      ASSERT_STATUS(nbase_ivfpq_add(idx, &dup_id, grow_vecs, 1U), NBASE_OK);
+      ASSERT_STATUS(nbase_ivfpq_delete(idx, dup_id), NBASE_OK);
+      ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+    } else {
+      uint32_t dcnt = 0U;
+      ASSERT_STATUS(nbase_ivfpq_delete_batch(idx, cids, 60U, &dcnt), NBASE_OK);
+      if ((round % 2U) == 0U) {
+        ASSERT_STATUS(nbase_ivfpq_compact(idx), NBASE_OK);
+      }
+    }
+  }
+
+  atomic_store_explicit(&rctx.stop, true, memory_order_relaxed);
+  for (int t = 0; t < 3; t++) {
+    pthread_join(readers[t], NULL);
+  }
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&rctx.errors, memory_order_relaxed), 0ULL);
+
+  free(grow_ids);
+  free(grow_vecs);
+  nbase_ivfpq_destroy(idx);
+}
+
 void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_train_add_search_euclidean_and_save_load);
   RUN_TEST(test_ivfpq_cosine_and_inner_product);
@@ -1528,4 +1698,5 @@ void test_ivfpq_run(void) {
   RUN_TEST(test_ivfpq_contains_batch_and_find_similar_radius_tsan);
   RUN_TEST(test_ivfpq_id_map_swap_delete_reload_and_duplicates);
   RUN_TEST(test_ivfpq_save_io_fault_preserves_snapshot);
+  RUN_TEST(test_ivfpq_id_map_heavy_churn_compact_and_tsan);
 }

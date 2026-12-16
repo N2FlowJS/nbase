@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **IVF-PQ `id_map` Churn, Compaction & Concurrent TSan Stress Tests (`tests/test_ivfpq.c`)**:
+  - Added `test_ivfpq_id_map_heavy_churn_compact_and_tsan` exercising growth above 200 entries, repeated delete/insert tombstone-clearing rehashes, repeated `compact` shrink (`cap > 64 && used * 4 < cap`) and zero-count reset, duplicate-ID `id_map` disable and `compact` rebuild, and concurrent TSan execution with 1 writer churning `upsert_batch`/`delete_batch`/`add`/`compact` alongside 3 readers calling `contains_batch`, `reconstruct_batch`, `search_radius`, and `find_similar_radius_batch`.
 - **Automated Docker Backup Tooling Test Suite (`docker/tests/test_backup_tooling.py`, `CMakeLists.txt`, `.github/workflows/ci.yml`)**:
   - Added a dependency-free Python `unittest` suite backed by a stateful `ThreadingHTTPServer` mock verifying `docker/backup_manifest.py`, `docker/backup.py`, `docker/verify.py`, and `docker/restore.py`: end-to-end backup/verify/restore (`0`/`UINT64_MAX` IDs, 4-type metadata, `--upsert` metadata/text clearing, legacy backup without sidecar, empty DB), `413` split retries, `429` rate-limit retries, HTTP redirect rejection, concurrent mutation detection, strict JSON / duplicate ID / manifest SHA-256 validation, batch import splitting, and exit codes (`0`, `2`, `3`, `4`, `5`, `6`, `7`).
   - Integrated `docker/tests` into the CI `sdk-tests` job and registered optional `docker_backup_suite` in `ctest` when Python 3.10+ is available.
