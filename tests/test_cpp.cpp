@@ -972,7 +972,12 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(db.stats(), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.count(), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.search(q, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search_batch({}, 0U, dim, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search_radius_batch({}, 0U, dim, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.find_similar_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search_text_batch({}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.search_hybrid_batch({}, dim, {}, 0U, 3U), NBASE_ERR_INVALID_ARG);
   db.reset();
 
   /* PartitionedDatabase: dim == 0, empty batches, moved-from */
@@ -989,13 +994,21 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK(pdb.contains_batch({}, &ex).empty() && ex == 0U);
   CPP_CHECK(pdb.search_batch({}, 0U, dim, 3U).empty());
   CPP_CHECK(pdb.search_radius_batch({}, 0U, dim, 1.0f, 3U).empty());
+  CPP_CHECK(pdb.find_similar_batch({}, 3U).empty());
   CPP_CHECK(pdb.find_similar_radius_batch({}, 1.0f, 3U).empty());
+  CPP_CHECK(pdb.search_text_batch({}, 3U).empty());
+  CPP_CHECK(pdb.search_hybrid_batch({}, dim, {}, 0U, 3U).empty());
   CPP_CHECK_THROWS_STATUS(pdb.search(std::vector<float>{}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.search_radius(std::vector<float>{}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   nbase::PartitionedDatabase pdb_moved(std::move(pdb));
   CPP_CHECK(pdb.raw() == nullptr && !pdb.contains(1ULL));
   CPP_CHECK_THROWS_STATUS(pdb.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_batch({}, 0U, dim, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_radius_batch({}, 0U, dim, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_text_batch({}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_hybrid_batch({}, dim, {}, 0U, 3U), NBASE_ERR_INVALID_ARG);
   pdb.reset();
 
   /* ClusteredDatabase: dim == 0, empty batches, moved-from */
@@ -1015,6 +1028,8 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK(cl.raw() == nullptr && !cl.contains(1ULL));
   CPP_CHECK_THROWS_STATUS(cl.stats(), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(cl.search(q, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_batch({}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   cl.reset();
 
   /* Lsh: dim == 0, empty batches, moved-from */
@@ -1037,6 +1052,7 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   nbase::Lsh lsh_moved(std::move(lsh));
   CPP_CHECK(lsh.raw() == nullptr && !lsh.contains(1ULL));
   CPP_CHECK_THROWS_STATUS(lsh.stats(), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(lsh.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   lsh.reset();
 
@@ -1073,6 +1089,10 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(ivf.add({}, {}), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(ivf.search(q, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(ivf.reconstruct(1ULL), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.search_batch({}, 0U, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      ivf.search_batch_filtered({}, 0U, 3U, 2U, filter_even_ids), NBASE_ERR_INVALID_ARG);
   ivf.reset();
 
   /* Bm25: empty batches, mismatch, moved-from */
@@ -1090,6 +1110,8 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(bm.stats(), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(bm.index(1ULL, "hi"), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(bm.search("hi", 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(bm.search_batch({}, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(bm.search_batch_filtered({}, 3U, filter_even_ids), NBASE_ERR_INVALID_ARG);
   bm.reset();
 
   /* Sq8 / Bq / Pq: dim == 0, empty count == 0, moved-from */

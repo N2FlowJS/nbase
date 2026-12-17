@@ -48,6 +48,13 @@ inline void check(nbase_status_t st) {
   }
 }
 
+template <typename T>
+inline void require_handle(const T *handle) {
+  if (handle == nullptr) {
+    throw Error(NBASE_ERR_INVALID_ARG);
+  }
+}
+
 inline MetaValue from_c_meta_value(const nbase_meta_value_t &v) {
   MetaValue out;
   out.type = v.type;
@@ -556,6 +563,7 @@ class Database {
       float max_distance,
       uint32_t max_results,
       const nbase_search_opts_t *opts = nullptr) const {
+    detail::require_handle(db_);
     if (query_count == 0U) {
       return {};
     }
@@ -629,6 +637,7 @@ class Database {
       const std::vector<uint64_t> &ids,
       uint32_t k,
       const nbase_search_opts_t *opts = nullptr) const {
+    detail::require_handle(db_);
     if (ids.empty()) {
       return {};
     }
@@ -653,6 +662,7 @@ class Database {
       uint32_t dim,
       uint32_t k,
       const nbase_search_opts_t *opts = nullptr) const {
+    detail::require_handle(db_);
     if (query_count == 0U) {
       return {};
     }
@@ -819,6 +829,7 @@ class Database {
       uint32_t k,
       uint32_t num_threads = 0U,
       const nbase_meta_filter_t *meta_filter = nullptr) const {
+    detail::require_handle(db_);
     if (queries.empty()) {
       return {};
     }
@@ -876,6 +887,7 @@ class Database {
       float alpha = 0.5f,
       float rrf_k = 60.0f,
       const nbase_search_opts_t *opts = nullptr) const {
+    detail::require_handle(db_);
     if (query_count == 0U) {
       return {};
     }
@@ -1511,6 +1523,7 @@ class Bm25 {
       nbase_filter_fn filter,
       void *filter_ctx = nullptr,
       uint32_t num_threads = 0U) const {
+    detail::require_handle(ptr_);
     if (queries.empty()) {
       return {};
     }
@@ -1801,6 +1814,7 @@ class Lsh {
       uint32_t num_threads = 0U,
       nbase_filter_fn filter = nullptr,
       void *filter_ctx = nullptr) const {
+    detail::require_handle(ptr_);
     if (ids.empty()) {
       return {};
     }
@@ -2213,6 +2227,7 @@ class PartitionedDatabase {
       float max_distance,
       uint32_t max_results,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
+    detail::require_handle(pdb_);
     if (query_count == 0U) {
       return {};
     }
@@ -2390,6 +2405,7 @@ class PartitionedDatabase {
       const std::vector<std::string> &queries,
       uint32_t k,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
+    detail::require_handle(pdb_);
     if (queries.empty()) {
       return {};
     }
@@ -2446,6 +2462,7 @@ class PartitionedDatabase {
       float alpha = 0.5f,
       float rrf_k = 60.0f,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
+    detail::require_handle(pdb_);
     if (query_count == 0U) {
       return {};
     }
@@ -2542,6 +2559,7 @@ class PartitionedDatabase {
       const std::vector<uint64_t> &ids,
       uint32_t k,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
+    detail::require_handle(pdb_);
     if (ids.empty()) {
       return {};
     }
@@ -2603,6 +2621,7 @@ class PartitionedDatabase {
       uint32_t dim,
       uint32_t k,
       const nbase_pdb_search_opts_t *opts = nullptr) const {
+    detail::require_handle(pdb_);
     if (query_count == 0U) {
       return {};
     }
@@ -2881,6 +2900,7 @@ class IvfPq {
       uint32_t num_threads = 0U,
       nbase_filter_fn filter = nullptr,
       void *filter_ctx = nullptr) const {
+    detail::require_handle(ptr_);
     if (ids.empty()) {
       return {};
     }
@@ -2994,6 +3014,7 @@ class IvfPq {
       nbase_filter_fn filter,
       void *filter_ctx = nullptr,
       uint32_t num_threads = 0U) const {
+    detail::require_handle(ptr_);
     if (query_count == 0U) {
       return {};
     }
@@ -3392,6 +3413,7 @@ class ClusteredDatabase {
       uint32_t num_threads = 0U,
       nbase_filter_fn filter = nullptr,
       void *filter_ctx = nullptr) const {
+    detail::require_handle(ptr_);
     if (ids.empty()) {
       return {};
     }
@@ -3444,6 +3466,7 @@ class ClusteredDatabase {
       uint32_t num_threads = 0U,
       nbase_filter_fn filter = nullptr,
       void *filter_ctx = nullptr) const {
+    detail::require_handle(ptr_);
     if (ids.empty()) {
       return {};
     }

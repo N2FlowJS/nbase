@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 Wrapper Moved-From Batch Handle Guards (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
+  - Added `detail::require_handle` checks before early `{}` returns on empty batch/query inputs across `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Lsh`, `IvfPq`, and `Bm25` (ensuring moved-from or default-constructed handles consistently throw `Error(NBASE_ERR_INVALID_ARG)`).
+  - Expanded `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` to assert empty-input moved-from error behavior across all affected batch wrappers.
 - **Studio Find-Similar Text & Thread Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - Single and batch find-similar now honour the **Include text in results** option instead of always requesting searchable text, hiding text from result rows when disabled.
   - Added a **Similar threads** control (`0..64`, `0` = auto) to the search panel's advanced options and forwarded `threads` on `POST /api/search/similar`; invalid values are rejected before sending a request. The API explorer similar preset documents the thread and inclusion fields.
