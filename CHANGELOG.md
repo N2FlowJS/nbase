@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **LRU-Bounded Partitioned DB Benchmark Coverage (`bench/bench_nbase.c`, `docs/benchmarks.md`)**:
+  - Added `bench_partitioned_lru` in `bench/bench_nbase.c` (8 partitions x 250 vectors, `max_active_partitions = 2`, `dim = 64`) measuring `nbase_pdb_add_batch`, `nbase_pdb_contains_batch`, `nbase_pdb_search_batch`, `nbase_pdb_search_radius_batch`, `nbase_pdb_find_similar_batch`, and `nbase_pdb_find_similar_radius_batch` alongside LRU `eviction_count` telemetry, and updated `docs/benchmarks.md`.
 - **C++17 Wrapper Moved-From Batch Handle Guards (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
   - Added `detail::require_handle` checks before early `{}` returns on empty batch/query inputs across `Database`, `PartitionedDatabase`, `ClusteredDatabase`, `Lsh`, `IvfPq`, and `Bm25` (ensuring moved-from or default-constructed handles consistently throw `Error(NBASE_ERR_INVALID_ARG)`).
   - Expanded `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` to assert empty-input moved-from error behavior across all affected batch wrappers.

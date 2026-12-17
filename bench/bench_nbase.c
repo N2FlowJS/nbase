@@ -1,9 +1,13 @@
 #include "nbase.h"
 
+#include <dirent.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 static uint64_t now_ns(void) {
   struct timespec ts;
@@ -1021,6 +1025,172 @@ static void bench_batch_threads_and_pq(void) {
   free(counts);
 }
 
+static void bench_rm_rf(const char *path) {
+  struct stat st;
+  if (lstat(path, &st) != 0) {
+    return;
+  }
+  if (!S_ISDIR(st.st_mode)) {
+    (void)unlink(path);
+    return;
+  }
+  DIR *dir = opendir(path);
+  if (!dir) {
+    return;
+  }
+  struct dirent *ent;
+  while ((ent = readdir(dir)) != NULL) {
+    if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+      continue;
+    }
+    size_t len = strlen(path) + 1U + strlen(ent->d_name) + 1U;
+    char *child = malloc(len);
+    if (!child) {
+      continue;
+    }
+    snprintf(child, len, "%s/%s", path, ent->d_name);
+    bench_rm_rf(child);
+    free(child);
+  }
+  closedir(dir);
+  (void)rmdir(path);
+}
+
+static void bench_partitioned_lru(void) {
+  printf("\n[Partitioned DB LRU-Bounded Batch Paths (8 partitions x 250, max_active=2, dim=64)]\n");
+  char dir[] = "/tmp/libnbase-bench-pdb-XXXXXX";
+  if (mkdtemp(dir) == NULL) {
+    printf("  skipped: failed to create temp directory\n");
+    return;
+  }
+
+  const uint32_t count = 2000U;
+  const uint32_t dim = 64U;
+  const uint32_t qcnt = 64U;
+  const uint32_t k = 10U;
+
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.partition_capacity = 250U;
+  cfg.max_active_partitions = 2U;
+  cfg.enable_hnsw = false;
+  cfg.seed = 4242ULL;
+
+  nbase_pdb_t *pdb = NULL;
+  if (nbase_pdb_open(dir, &cfg, &pdb) != NBASE_OK) {
+    bench_rm_rf(dir);
+    return;
+  }
+
+  uint64_t *ids = malloc((size_t)count * sizeof(uint64_t));
+  float *vecs = malloc((size_t)count * (size_t)dim * sizeof(float));
+  float *queries = malloc((size_t)qcnt * (size_t)dim * sizeof(float));
+  uint64_t *sim_ids = malloc((size_t)qcnt * sizeof(uint64_t));
+  nbase_result_t *res = malloc((size_t)qcnt * (size_t)k * sizeof(nbase_result_t));
+  uint32_t *counts = calloc(qcnt, sizeof(uint32_t));
+  bool *cfound = calloc(count, sizeof(bool));
+  if (!ids || !vecs || !queries || !sim_ids || !res || !counts || !cfound) {
+    free(ids);
+    free(vecs);
+    free(queries);
+    free(sim_ids);
+    free(res);
+    free(counts);
+    free(cfound);
+    (void)nbase_pdb_close(pdb);
+    bench_rm_rf(dir);
+    return;
+  }
+
+  fill_vectors(vecs, count, dim, 5151ULL);
+  fill_vectors(queries, qcnt, dim, 6161ULL);
+  for (uint32_t i = 0U; i < count; i++) {
+    ids[i] = (uint64_t)i + 1ULL;
+  }
+  for (uint32_t q = 0U; q < qcnt; q++) {
+    sim_ids[q] = (uint64_t)((q * 31U) % count) + 1ULL;
+  }
+
+  uint64_t t0 = now_ns();
+  (void)nbase_pdb_add_batch(pdb, ids, vecs, count, dim, 4U);
+  uint64_t t1 = now_ns();
+
+  uint32_t cex = 0U;
+  uint64_t c0 = now_ns();
+  (void)nbase_pdb_contains_batch(pdb, ids, count, cfound, &cex);
+  uint64_t c1 = now_ns();
+
+  nbase_pdb_search_opts_t opts = nbase_pdb_search_opts_default();
+  opts.search_all_partitions = true;
+  opts.search.mode = NBASE_SEARCH_EXACT;
+  opts.search.num_threads = 4U;
+
+  nbase_pdb_stats_t st0, st1;
+  (void)nbase_pdb_stats(pdb, &st0);
+  uint64_t sb0 = now_ns();
+  (void)nbase_pdb_search_batch(pdb, queries, qcnt, dim, k, &opts, res, counts);
+  uint64_t sb1 = now_ns();
+  (void)nbase_pdb_stats(pdb, &st1);
+  uint64_t ev_search = st1.eviction_count - st0.eviction_count;
+
+  (void)nbase_pdb_stats(pdb, &st0);
+  uint64_t rb0 = now_ns();
+  (void)nbase_pdb_search_radius_batch(pdb, queries, qcnt, dim, 12.0f, k, &opts, res, counts);
+  uint64_t rb1 = now_ns();
+  (void)nbase_pdb_stats(pdb, &st1);
+  uint64_t ev_radius = st1.eviction_count - st0.eviction_count;
+
+  (void)nbase_pdb_stats(pdb, &st0);
+  uint64_t fb0 = now_ns();
+  (void)nbase_pdb_find_similar_batch(pdb, sim_ids, qcnt, k, &opts, res, counts);
+  uint64_t fb1 = now_ns();
+  (void)nbase_pdb_stats(pdb, &st1);
+  uint64_t ev_sim = st1.eviction_count - st0.eviction_count;
+
+  (void)nbase_pdb_stats(pdb, &st0);
+  uint64_t frb0 = now_ns();
+  (void)nbase_pdb_find_similar_radius_batch(pdb, sim_ids, qcnt, 12.0f, k, &opts, res, counts);
+  uint64_t frb1 = now_ns();
+  (void)nbase_pdb_stats(pdb, &st1);
+  uint64_t ev_sim_rad = st1.eviction_count - st0.eviction_count;
+
+  double sb_ms = (double)(sb1 - sb0) / 1e6;
+  double rb_ms = (double)(rb1 - rb0) / 1e6;
+  double fb_ms = (double)(fb1 - fb0) / 1e6;
+  double frb_ms = (double)(frb1 - frb0) / 1e6;
+
+  printf("  add_batch(2000)=%.2f ms  contains_batch(2000)=%.2f us (hits=%u)\n",
+         (double)(t1 - t0) / 1e6,
+         (double)(c1 - c0) / 1e3,
+         cex);
+  printf("  search_batch(64q, 4t)             %.2f ms (%.0f QPS, evictions=%llu)\n",
+         sb_ms,
+         (sb_ms > 0.0) ? ((double)qcnt * 1000.0 / sb_ms) : 0.0,
+         (unsigned long long)ev_search);
+  printf("  search_radius_batch(64q, 4t)      %.2f ms (%.0f QPS, evictions=%llu)\n",
+         rb_ms,
+         (rb_ms > 0.0) ? ((double)qcnt * 1000.0 / rb_ms) : 0.0,
+         (unsigned long long)ev_radius);
+  printf("  find_similar_batch(64q, 4t)       %.2f ms (%.0f QPS, evictions=%llu)\n",
+         fb_ms,
+         (fb_ms > 0.0) ? ((double)qcnt * 1000.0 / fb_ms) : 0.0,
+         (unsigned long long)ev_sim);
+  printf("  find_similar_radius_batch(64q, 4t) %.2f ms (%.0f QPS, evictions=%llu)\n",
+         frb_ms,
+         (frb_ms > 0.0) ? ((double)qcnt * 1000.0 / frb_ms) : 0.0,
+         (unsigned long long)ev_sim_rad);
+
+  (void)nbase_pdb_close(pdb);
+  bench_rm_rf(dir);
+  free(ids);
+  free(vecs);
+  free(queries);
+  free(sim_ids);
+  free(res);
+  free(counts);
+  free(cfound);
+}
+
 int main(void) {
   printf("libnbase %s benchmark (SIMD backend: %s)\n\n", nbase_version(), nbase_simd_backend());
 
@@ -1042,6 +1212,7 @@ int main(void) {
   bench_hnsw_dataset(8000U, 64U, 20U);
 
   bench_batch_threads_and_pq();
+  bench_partitioned_lru();
 
   return 0;
 }
