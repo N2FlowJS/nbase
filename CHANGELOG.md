@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Find-Similar Text & Thread Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
+  - Single and batch find-similar now honour the **Include text in results** option instead of always requesting searchable text, hiding text from result rows when disabled.
+  - Added a **Similar threads** control (`0..64`, `0` = auto) to the search panel's advanced options and forwarded `threads` on `POST /api/search/similar`; invalid values are rejected before sending a request. The API explorer similar preset documents the thread and inclusion fields.
 - **WAL Checkpoint & Idempotent Replay Documentation (`docs/database.md`, `docs/server.md`)**:
   - Documented atomic per-file snapshot ordering (`vectors.nbv` -> `hnsw.nbi` -> `meta.nbm` -> `bm25.nbbm`), `wal.nbw` preservation when `nbase_wal_checkpoint` fails mid-checkpoint with a storage I/O error, and idempotent WAL replay across partially checkpointed snapshots on `nbase_open` / `nbase_open_wal` / `nbased` restart.
 - **IVF-PQ `id_map` Churn, Compaction & Concurrent TSan Stress Tests (`tests/test_ivfpq.c`)**:

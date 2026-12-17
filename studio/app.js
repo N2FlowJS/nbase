@@ -1324,7 +1324,7 @@
     'hybrid-search': ['POST', '/api/search/hybrid', '{\n  "query": null,\n  "text": "example search",\n  "k": 5,\n  "alpha": 0.5\n}'],
     'hybrid-batch-search': ['POST', '/api/search/hybrid/batch', '{\n  "queries": [{"text": "example search"}],\n  "k": 5,\n  "alpha": 0.5,\n  "threads": 0\n}'],
     'batch-search': ['POST', '/api/search/batch', '{\n  "queries": [[], []],\n  "k": 5,\n  "threads": 0\n}'],
-    'similar': ['POST', '/api/search/similar', '{\n  "ids": ["1", "2"],\n  "k": 5\n}'],
+    'similar': ['POST', '/api/search/similar', '{\n  "ids": ["1", "2"],\n  "k": 5,\n  "threads": 2,\n  "includeMetadata": true,\n  "includeText": true\n}'],
     'id-similar': ['GET', '/api/vectors/1/similar?k=5&includeMetadata=true&includeText=true', ''],
     'id-similar-post': ['POST', '/api/vectors/1/similar', '{\n  "k": 5,\n  "includeMetadata": true\n}'],
     'distance': ['POST', '/api/distance', '{\n  "query": [],\n  "vectors": [[], []]\n}'],
@@ -1535,7 +1535,7 @@
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const payload = { k, includeMetadata: true, includeText: true };
+      const payload = { k, includeMetadata: true, includeText: $('#search-include-text').checked };
       const rawFilters = applySimilarSearchOptions(payload);
       const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar`, { method: 'POST', body: similarRequestBody(payload, rawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
@@ -1556,6 +1556,8 @@
     if (!ids.length) { toast('Select at least one vector first.'); return; }
     if (state.selectedIds.size > 1000) toast(`The server accepts up to 1,000 IDs; searching from the first 1,000 of ${formatNumber(state.selectedIds.size)}.`);
     const k = Number($('#search-k').value); if (!Number.isInteger(k) || k < 1 || k > 10000) { toast('Results must be between 1 and 10,000.'); return; }
+    const threadsRaw = $('#similar-threads').value.trim(); const threads = threadsRaw === '' ? 0 : Number(threadsRaw);
+    if (!Number.isInteger(threads) || threads < 0 || threads > 64) { toast('Similar search threads must be an integer between 0 and 64.'); return; }
     const button = $('#similar-selected'); button.disabled = true;
     setSearchMode('vector');
     const request = ++state.searchRequest; state.searchController?.abort(); const controller = new AbortController(); state.searchController = controller;
@@ -1563,7 +1565,7 @@
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: true };
+      const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: $('#search-include-text').checked, threads };
       const similarRawFilters = applySimilarSearchOptions(payload);
       const data = await api('/api/search/similar', { method: 'POST', body: similarRequestBody(payload, similarRawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
