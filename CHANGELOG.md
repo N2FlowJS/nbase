@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 `PartitionedDatabase` Boundary & Handle Guard Coverage (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
+  - Added `detail::require_handle` and avoided passing empty-vector `.data()` pointers in `Database::find_similar_radius_batch` and `PartitionedDatabase::find_similar_radius_batch`.
+  - Expanded `test_partitioned_database` and `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` to verify `k == 0` and `max_results == 0` across single, batch, text, hybrid, find-similar, and rerank wrappers alongside `NBASE_ERR_NOT_FOUND`, `NBASE_ERR_DIM_MISMATCH`, and non-finite distance handling.
 - **Studio Include-Metadata Controls for Search & Batch (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - Added **Include metadata in results** checkboxes (enabled by default) to both the search panel's advanced options and the batch search panel; vector, radius, hybrid, text, metadata and batch searches plus single and batch find-similar now forward the chosen `includeMetadata` value instead of always requesting metadata.
   - Unchecking the option hides metadata from result rows and reduces response size; batch text and hybrid searches also honour the shared batch metadata toggle.

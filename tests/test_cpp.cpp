@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <limits>
 #include <netinet/in.h>
 #include <sstream>
 #include <string>
@@ -636,6 +637,55 @@ bool test_partitioned_database() {
   CPP_CHECK(pdb.rerank_weighted(sh, rw, 2U).size() == 2U);
   CPP_CHECK(!pdb.extract_relationships(2U, 10.0f).empty());
 
+  /* k == 0 / max_results == 0 edge cases on populated PartitionedDatabase */
+  const std::vector<float> q1 = {1.0f, 0.0f, 0.0f, 0.0f};
+  const std::vector<float> q2 = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  CPP_CHECK(pdb.search(q1, 0U).empty());
+  auto z_sbatch = pdb.search_batch(q2, 2U, 4U, 0U);
+  CPP_CHECK(z_sbatch.size() == 2U && z_sbatch[0].empty() && z_sbatch[1].empty());
+  CPP_CHECK(pdb.search_radius(q1, 1.0f, 0U).empty());
+  auto z_rbatch = pdb.search_radius_batch(q2, 2U, 4U, 1.0f, 0U);
+  CPP_CHECK(z_rbatch.size() == 2U && z_rbatch[0].empty() && z_rbatch[1].empty());
+  CPP_CHECK(pdb.search_text("neural", 0U).empty());
+  auto z_tbatch = pdb.search_text_batch({"neural", "graph"}, 0U);
+  CPP_CHECK(z_tbatch.size() == 2U && z_tbatch[0].empty() && z_tbatch[1].empty());
+  CPP_CHECK(pdb.search_hybrid(q1, "neural", 0U).empty());
+  auto z_hbatch = pdb.search_hybrid_batch(q2, 4U, {"neural", "graph"}, 2U, 0U);
+  CPP_CHECK(z_hbatch.size() == 2U && z_hbatch[0].empty() && z_hbatch[1].empty());
+  CPP_CHECK(pdb.find_similar(1ULL, 0U).empty());
+  auto z_simbatch = pdb.find_similar_batch({1ULL, 5ULL}, 0U);
+  CPP_CHECK(z_simbatch.size() == 2U && z_simbatch[0].empty() && z_simbatch[1].empty());
+  CPP_CHECK(pdb.find_similar_radius(1ULL, 0.5f, 0U).empty());
+  auto z_simrbatch = pdb.find_similar_radius_batch({1ULL, 5ULL}, 0.5f, 0U);
+  CPP_CHECK(z_simrbatch.size() == 2U && z_simrbatch[0].empty() && z_simrbatch[1].empty());
+  CPP_CHECK(pdb.rerank_mmr(sh, 0U, 0.5f).empty());
+  CPP_CHECK(pdb.rerank_weighted(sh, rw, 0U).empty());
+
+  /* NBASE_ERR_NOT_FOUND & invalid-parameter edges */
+  const float qnan = std::numeric_limits<float>::quiet_NaN();
+  const float qinf = std::numeric_limits<float>::infinity();
+  CPP_CHECK_THROWS_STATUS(pdb.get(999ULL, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.remove(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.set_meta(999ULL, &f1, 1U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.update_meta(999ULL, &w1, 1U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.delete_meta(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.set_text(999ULL, "missing"), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.get_text(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.delete_text(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar(999ULL, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar(999ULL, 0U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius(999ULL, 0.5f, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius(999ULL, 0.5f, 0U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_batch({1ULL, 999ULL}, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_batch({1ULL, 999ULL}, 0U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({1ULL, 999ULL}, 0.5f, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({1ULL, 999ULL}, 0.5f, 0U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.search({1.0f, 0.0f}, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(pdb.search_radius(q1, qnan, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.search_radius_batch(q2, 2U, 4U, qinf, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius(1ULL, qnan, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, qnan, 2U), NBASE_ERR_INVALID_ARG);
+
   pdb.delete_text(4ULL);
   CPP_CHECK(pdb.delete_text_batch({7ULL}) == 1U);
   pdb.delete_meta(7ULL);
@@ -1009,6 +1059,7 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.search_text_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.search_hybrid_batch({}, dim, {}, 0U, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   pdb.reset();
 
   /* ClusteredDatabase: dim == 0, empty batches, moved-from */
