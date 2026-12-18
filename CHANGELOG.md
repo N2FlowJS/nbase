@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Studio Include-Metadata Controls for Search & Batch (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
   - Added **Include metadata in results** checkboxes (enabled by default) to both the search panel's advanced options and the batch search panel; vector, radius, hybrid, text, metadata and batch searches plus single and batch find-similar now forward the chosen `includeMetadata` value instead of always requesting metadata.
   - Unchecking the option hides metadata from result rows and reduces response size; batch text and hybrid searches also honour the shared batch metadata toggle.
+- **Partitioned DB Metadata, Text & Manifest I/O Fault Tests (`tests/test_partitioned.c`)**:
+  - Added `test_pdb_meta_text_save_io_fault_and_corrupt_recovery` verifying `NBASE_ERR_IO` handling and clean recovery when `p_0/meta.nbm.tmp`, `p_0/bm25.nbbm.tmp`, or `manifest.nbp.tmp` fails during `nbase_pdb_save`, plus `NBASE_ERR_CORRUPT` detection and recovery on corrupted `meta.nbm` and `bm25.nbbm` partition files.
 - **LRU-Bounded Partitioned DB Benchmark Coverage (`bench/bench_nbase.c`, `docs/benchmarks.md`)**:
   - Added `bench_partitioned_lru` in `bench/bench_nbase.c` (8 partitions x 250 vectors, `max_active_partitions = 2`, `dim = 64`) measuring `nbase_pdb_add_batch`, `nbase_pdb_contains_batch`, `nbase_pdb_search_batch`, `nbase_pdb_search_radius_batch`, `nbase_pdb_find_similar_batch`, and `nbase_pdb_find_similar_radius_batch` alongside LRU `eviction_count` telemetry, and updated `docs/benchmarks.md`.
 - **C++17 Wrapper Moved-From Batch Handle Guards (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:

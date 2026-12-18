@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void test_pdb_durable_eviction_and_partition_ids(void) {
@@ -1989,6 +1990,112 @@ static void test_pdb_search_batch_heavy_lru_eviction_and_tsan(void) {
   test_rm_rf(dir);
 }
 
+static void test_pdb_meta_text_save_io_fault_and_corrupt_recovery(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.partition_capacity = 2U;
+  cfg.max_active_partitions = 2U;
+  cfg.seed = 9301ULL;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  float vecs[5U * 4U];
+  test_fill_vectors(vecs, 5U, dim, 3141ULL);
+  for (uint32_t i = 0U; i < 4U; i++) {
+    uint64_t id = (uint64_t)i + 1ULL;
+    ASSERT_STATUS(nbase_pdb_add(pdb, id, vecs + (size_t)i * dim, dim), NBASE_OK);
+    nbase_meta_field_t mf = {"tier", {.type = NBASE_META_STRING, .as = {.str = "v1"}}};
+    ASSERT_STATUS(nbase_pdb_set_meta(pdb, id, &mf, 1U), NBASE_OK);
+    char txt[32];
+    snprintf(txt, sizeof(txt), "baseline doc %u", i + 1U);
+    ASSERT_STATUS(nbase_pdb_set_text(pdb, id, txt), NBASE_OK);
+  }
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+
+  /* Touch id=1 in p_0 so p_0 is loaded and marked dirty for both meta and text. */
+  nbase_meta_field_t mf_v2 = {"tier", {.type = NBASE_META_STRING, .as = {.str = "v2"}}};
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, 1ULL, &mf_v2, 1U), NBASE_OK);
+
+  char meta_tmp[256];
+  char bm25_tmp[256];
+  char man_tmp[256];
+  snprintf(meta_tmp, sizeof(meta_tmp), "%s/p_0/meta.nbm.tmp", dir);
+  snprintf(bm25_tmp, sizeof(bm25_tmp), "%s/p_0/bm25.nbbm.tmp", dir);
+  snprintf(man_tmp, sizeof(man_tmp), "%s/manifest.nbp.tmp", dir);
+
+  /* 1. Obstruct p_0/meta.nbm.tmp -> save fails with NBASE_ERR_IO, in-memory state stays v2 & dirty. */
+  ASSERT_TRUE(mkdir(meta_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(meta_tmp) == 0);
+
+  nbase_meta_value_t mv;
+  char sbuf[64];
+  ASSERT_STATUS(nbase_pdb_get_meta(pdb, 1ULL, "tier", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(mv.type == NBASE_META_STRING && strcmp(mv.as.str, "v2") == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+
+  /* 2. Obstruct p_0/bm25.nbbm.tmp -> save fails with NBASE_ERR_IO, recovers cleanly once cleared. */
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, 1ULL, "updated bm25 alpha"), NBASE_OK);
+  ASSERT_TRUE(mkdir(bm25_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(bm25_tmp) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+
+  /* 3. Roll over to p_2 (id=5) and obstruct manifest.nbp.tmp -> save fails, then recovers. */
+  ASSERT_STATUS(nbase_pdb_add(pdb, 5ULL, vecs + 4U * dim, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, 5ULL, &mf_v2, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, 5ULL, "updated bm25 fifth"), NBASE_OK);
+  ASSERT_TRUE(mkdir(man_tmp, 0755) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_ERR_IO);
+  ASSERT_TRUE(rmdir(man_tmp) == 0);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* 4. Corrupt p_0/meta.nbm -> lazy-load on id=1 returns NBASE_ERR_CORRUPT, then recovers. */
+  char p0_meta[256];
+  char p0_bm25[256];
+  snprintf(p0_meta, sizeof(p0_meta), "%s/p_0/meta.nbm", dir);
+  snprintf(p0_bm25, sizeof(p0_bm25), "%s/p_0/bm25.nbbm", dir);
+
+  ASSERT_TRUE(test_flip_file_byte(p0_meta, 16L));
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_get_meta(pdb, 1ULL, "tier", &mv, sbuf, sizeof(sbuf)), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  ASSERT_TRUE(test_flip_file_byte(p0_meta, 16L));
+
+  /* 5. Corrupt p_0/bm25.nbbm -> lazy-load on id=1 returns NBASE_ERR_CORRUPT, then recovers. */
+  ASSERT_TRUE(test_flip_file_byte(p0_bm25, 16L));
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_pdb_get_text(pdb, 1ULL, sbuf, sizeof(sbuf), &tlen), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  ASSERT_TRUE(test_flip_file_byte(p0_bm25, 16L));
+
+  /* 6. Clean reopen confirms persisted v2 metadata, updated BM25 text, and all 5 vectors. */
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  nbase_pdb_stats_t st;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_partitions, 3ULL);
+  ASSERT_EQ_U64(st.total_vectors, 5ULL);
+  ASSERT_STATUS(nbase_pdb_get_meta(pdb, 1ULL, "tier", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(mv.type == NBASE_META_STRING && strcmp(mv.as.str, "v2") == 0);
+  ASSERT_STATUS(nbase_pdb_get_text(pdb, 1ULL, sbuf, sizeof(sbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(sbuf, "updated bm25 alpha") == 0);
+  nbase_scored_id_t thits[4];
+  uint32_t thcnt = 0U;
+  nbase_pdb_search_opts_t topts = nbase_pdb_search_opts_default();
+  topts.search_all_partitions = true;
+  ASSERT_STATUS(nbase_pdb_search_text(pdb, "updated bm25", 4U, &topts, thits, &thcnt), NBASE_OK);
+  ASSERT_EQ_U64(thcnt, 2ULL);
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -2009,4 +2116,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_io_errors_corrupt_partition_and_recovery);
   RUN_TEST(test_pdb_radius_batch_heavy_lru_eviction_and_tsan);
   RUN_TEST(test_pdb_search_batch_heavy_lru_eviction_and_tsan);
+  RUN_TEST(test_pdb_meta_text_save_io_fault_and_corrupt_recovery);
 }
