@@ -84,7 +84,7 @@
   const requestAt = async (base, key, path, options = {}) => {
     const { responseType = 'json', ...requestOptions } = options;
     const headers = { ...(requestOptions.body ? { 'Content-Type': 'application/json' } : {}), ...(key ? { Authorization: `Bearer ${key}` } : {}), ...requestOptions.headers };
-    const response = await fetch(`${base.replace(/\/$/, '')}${path}`, { ...requestOptions, headers, redirect: 'error' });
+    const response = await fetch(`${base.replace(/\/$/, '')}${path}`, { ...requestOptions, headers, credentials: 'include', redirect: 'error' });
     const text = await readResponseText(response, response.ok ? 64 * 1024 * 1024 : 1024 * 1024, requestOptions.signal);
     let body;
     if (responseType === 'text' || responseType === 'raw') body = text;
