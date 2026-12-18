@@ -568,7 +568,7 @@
     let request = null; let controller = null; const button = $('#search-submit');
     try {
       const k = Number($('#search-k').value); if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
-      let path; let payload; let metric = $('#search-metric').value; const filterText = $('#search-filters').value.trim(); const includeText = $('#search-include-text').checked;
+      let path; let payload; let metric = $('#search-metric').value; const filterText = $('#search-filters').value.trim(); const includeMetadata = $('#search-include-metadata').checked; const includeText = $('#search-include-text').checked;
       let filters; let rawWeightText = '';
       if (filterText) { filters = parseUserJson(filterText); if (!filters || Array.isArray(filters) && !filters.length || typeof filters !== 'object') throw new Error('Metadata filters must be a non-empty JSON object or condition array.'); }
       if (state.searchMode === 'metadata') {
@@ -577,26 +577,26 @@
         if (!Number.isInteger(offset) || offset < 0) throw new Error('Offset must be a non-negative integer.');
         if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 10000) throw new Error('Page size must be between 1 and 10,000.');
         state.searchOffset = offset; state.searchLimit = pageSize;
-        path = '/api/search/metadata'; payload = { filters, offset, limit: pageSize, includeMetadata: true, includeText };
+        path = '/api/search/metadata'; payload = { filters, offset, limit: pageSize, includeMetadata, includeText };
       } else if (state.searchMode === 'text') {
         const query = $('#text-query').value.trim(); if (!query) throw new Error('Enter a text query.');
-        path = '/api/search/text'; payload = { query, k, includeMetadata: true, includeText };
+        path = '/api/search/text'; payload = { query, k, includeMetadata, includeText };
       } else {
         const rawVector = $('#query-input').value.trim(); const query = rawVector ? parseQuery(rawVector) : null;
         if ((state.searchMode === 'vector' || state.searchMode === 'radius') && !query) throw new Error('Enter a query vector.');
         if (state.searchMode === 'hybrid' && !query && !$('#text-query').value.trim()) throw new Error('Enter a vector, text, or both.');
         if (state.searchMode === 'hybrid') {
           const alpha = Number($('#search-alpha').value); if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) throw new Error('Vector weight must be between 0 and 1.');
-          path = '/api/search/hybrid'; payload = { query, text: $('#text-query').value.trim(), k, alpha, includeMetadata: true, includeText };
+          path = '/api/search/hybrid'; payload = { query, text: $('#text-query').value.trim(), k, alpha, includeMetadata, includeText };
           const rrfK = Number($('#rrf-k').value); if (!Number.isInteger(rrfK) || rrfK < 1 || rrfK > 10000) throw new Error('RRF k must be between 1 and 10,000.'); payload.rrfK = rrfK;
         } else if (state.searchMode === 'radius') {
           const radius = $('#radius-max-distance').value.trim();
           if (!radius) throw new Error('Enter a radius (maximum distance).');
           const distance = Number(radius); if (!Number.isFinite(distance) || distance < 0) throw new Error('Radius must be a non-negative number.');
           const maxResults = Number($('#radius-max-results').value); if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10000) throw new Error('Max results must be between 1 and 10,000.');
-          path = '/api/search/radius'; payload = { query, maxDistance: distance, maxResults, includeMetadata: true, includeText };
+          path = '/api/search/radius'; payload = { query, maxDistance: distance, maxResults, includeMetadata, includeText };
         } else {
-          path = '/api/search'; payload = { query, k, includeMetadata: true, includeText };
+          path = '/api/search'; payload = { query, k, includeMetadata, includeText };
           const maxDistance = $('#max-distance').value.trim(); if (maxDistance) { const distance = Number(maxDistance); if (!Number.isFinite(distance) || distance < 0) throw new Error('Maximum distance must be a non-negative number.'); payload.maxDistance = distance; }
           const rerankingMethod = $('#reranking-method').value;
           if (rerankingMethod) {
@@ -774,7 +774,7 @@
     let filters; const filterText = $('#batch-filters').value.trim();
     try { if (filterText) { filters = parseUserJson(filterText); if (!filters || (Array.isArray(filters) && !filters.length) || typeof filters !== 'object') throw new Error('Metadata filter must be a JSON object or condition array.'); } } catch (error) { toast(error instanceof SyntaxError ? 'Metadata filter must be valid JSON without duplicate object keys.' : error.message); return; }
     const path = mode === 'text' ? '/api/search/text/batch' : mode === 'hybrid' ? '/api/search/hybrid/batch' : mode === 'radius' ? '/api/search/radius/batch' : '/api/search/batch';
-    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: true, includeText: mode === 'text' || mode === 'hybrid' || $('#batch-include-text').checked, includeVectors: $('#batch-include-vectors').checked, threads };
+    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: $('#batch-include-metadata').checked, includeText: mode === 'text' || mode === 'hybrid' || $('#batch-include-text').checked, includeVectors: $('#batch-include-vectors').checked, threads };
     if (mode === 'vector' && $('#batch-distance').value.trim()) payload.maxDistance = Number($('#batch-distance').value);
     if (mode === 'hybrid') payload.alpha = Number($('#batch-alpha').value);
     if (mode !== 'text') {
@@ -1535,7 +1535,7 @@
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const payload = { k, includeMetadata: true, includeText: $('#search-include-text').checked };
+      const payload = { k, includeMetadata: $('#search-include-metadata').checked, includeText: $('#search-include-text').checked };
       const rawFilters = applySimilarSearchOptions(payload);
       const data = await api(`/api/vectors/${encodeURIComponent(id)}/similar`, { method: 'POST', body: similarRequestBody(payload, rawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
@@ -1565,7 +1565,7 @@
     $('#search-pager').hidden = true;
     document.getElementById('search').scrollIntoView({ behavior: 'smooth' });
     try {
-      const payload = { ids: ids.map(String), k, includeMetadata: true, includeText: $('#search-include-text').checked, threads };
+      const payload = { ids: ids.map(String), k, includeMetadata: $('#search-include-metadata').checked, includeText: $('#search-include-text').checked, threads };
       const similarRawFilters = applySimilarSearchOptions(payload);
       const data = await api('/api/search/similar', { method: 'POST', body: similarRequestBody(payload, similarRawFilters), signal: controller.signal });
       if (request !== state.searchRequest) return;
