@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static void test_clustered_online_assign_search_and_recluster(void) {
@@ -1207,6 +1208,196 @@ static void test_clustered_save_io_fault_preserves_snapshot(void) {
   test_rm_rf(dir);
 }
 
+typedef struct cl_rc_tsan_ctx {
+  nbase_clustered_t *cl;
+  const float *qs;
+  uint32_t dim;
+  atomic_bool stop;
+  atomic_int errors;
+} cl_rc_tsan_ctx_t;
+
+static void *cl_rc_tsan_reader(void *raw) {
+  cl_rc_tsan_ctx_t *ctx = (cl_rc_tsan_ctx_t *)raw;
+  const uint64_t cids[4] = {1ULL, 12ULL, 24ULL, 9999ULL};
+  const uint64_t sids[3] = {1ULL, 10ULL, 24ULL};
+  nbase_result_t rres[3U * 6U];
+  uint32_t rcnt[3];
+  nbase_result_t sres[3U * 5U];
+  uint32_t scnt[3];
+  nbase_result_t fres[2U * 4U];
+  uint32_t fcnt[2];
+
+  while (!atomic_load_explicit(&ctx->stop, memory_order_acquire)) {
+    bool cfound[4] = {false, false, false, false};
+    uint32_t ex_cnt = 0U;
+    if (nbase_clustered_contains_batch(ctx->cl, cids, 4U, cfound, &ex_cnt) != NBASE_OK ||
+        !cfound[0] || !cfound[1] || !cfound[2] || cfound[3] || ex_cnt != 3U) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+
+    if (nbase_clustered_search_radius_batch(
+            ctx->cl, ctx->qs, 3U, ctx->dim, 4.0f, 6U, 4U, 2U, NULL, NULL, rres, rcnt) !=
+        NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    for (uint32_t q = 0U; q < 3U; q++) {
+      if (rcnt[q] > 6U) {
+        atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+        return NULL;
+      }
+      for (uint32_t j = 0U; j < rcnt[q]; j++) {
+        if (rres[(size_t)q * 6U + (size_t)j].distance > 4.0f + 1e-4f) {
+          atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+          return NULL;
+        }
+      }
+    }
+
+    if (nbase_clustered_find_similar_batch(
+            ctx->cl, sids, 3U, 5U, 4U, 2U, NULL, NULL, sres, scnt) != NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    for (uint32_t q = 0U; q < 3U; q++) {
+      if (scnt[q] > 5U) {
+        atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+        return NULL;
+      }
+      for (uint32_t j = 0U; j < scnt[q]; j++) {
+        if (sres[(size_t)q * 5U + (size_t)j].id == sids[q]) {
+          atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+          return NULL;
+        }
+      }
+    }
+
+    if (nbase_clustered_search_batch_filtered(
+            ctx->cl, ctx->qs, 2U, ctx->dim, 4U, 4U, 2U, cl_even_id_filter, NULL, fres, fcnt) !=
+        NBASE_OK) {
+      atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+      break;
+    }
+    for (uint32_t q = 0U; q < 2U; q++) {
+      if (fcnt[q] > 4U) {
+        atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+        return NULL;
+      }
+      for (uint32_t j = 0U; j < fcnt[q]; j++) {
+        if ((fres[(size_t)q * 4U + (size_t)j].id % 2ULL) != 0ULL) {
+          atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
+          return NULL;
+        }
+      }
+    }
+
+    struct timespec pause_ts = {0, 100000L};
+    nanosleep(&pause_ts, NULL);
+  }
+  return NULL;
+}
+
+static void test_clustered_recluster_compact_tsan(void) {
+  const uint32_t dim = 8U;
+  const uint32_t total_vecs = 120U;
+  const uint32_t pinned_vecs = 24U;
+  const uint32_t churn_vecs = total_vecs - pinned_vecs;
+
+  nbase_clustered_config_t cfg = nbase_clustered_config_default(dim);
+  cfg.metric = NBASE_METRIC_EUCLIDEAN;
+  cfg.target_cluster_size = 12U;
+  cfg.max_clusters = 12U;
+  cfg.distance_threshold = 2.5f;
+  cfg.seed = 20261219ULL;
+
+  nbase_clustered_t *cl = NULL;
+  ASSERT_STATUS(nbase_clustered_create(&cfg, &cl), NBASE_OK);
+
+  uint64_t *ids = malloc((size_t)total_vecs * sizeof(uint64_t));
+  float *vecs = malloc((size_t)total_vecs * (size_t)dim * sizeof(float));
+  float qs[3U * 8U];
+  ASSERT_TRUE(ids && vecs);
+  test_fill_vectors(vecs, total_vecs, dim, 4242ULL);
+  for (uint32_t idx = 0U; idx < total_vecs; idx++) {
+    ids[idx] = (uint64_t)(idx + 1U);
+  }
+  for (uint32_t q = 0U; q < 3U; q++) {
+    memcpy(qs + (size_t)q * (size_t)dim, vecs + (size_t)(q * 8U) * (size_t)dim, (size_t)dim * sizeof(float));
+  }
+
+  ASSERT_STATUS(nbase_clustered_add_batch(cl, ids, vecs, total_vecs, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_clustered_recluster(cl, 6U), NBASE_OK);
+
+  cl_rc_tsan_ctx_t ctx;
+  ctx.cl = cl;
+  ctx.qs = qs;
+  ctx.dim = dim;
+  atomic_init(&ctx.stop, false);
+  atomic_init(&ctx.errors, 0);
+
+  pthread_t readers[3];
+  for (size_t r = 0U; r < 3U; r++) {
+    ASSERT_TRUE(pthread_create(&readers[r], NULL, cl_rc_tsan_reader, &ctx) == 0);
+  }
+
+  const uint32_t cluster_targets[3] = {4U, 8U, 0U};
+  for (uint32_t round = 0U; round < 8U; round++) {
+    uint32_t del_offset = ((round % 2U) == 0U) ? pinned_vecs : (pinned_vecs + churn_vecs / 2U);
+    uint32_t half_churn = churn_vecs / 2U;
+    uint32_t deleted = 0U;
+    ASSERT_STATUS(
+        nbase_clustered_delete_batch(cl, ids + del_offset, half_churn, &deleted), NBASE_OK);
+    ASSERT_EQ_U64(deleted, (uint64_t)half_churn);
+
+    ASSERT_STATUS(nbase_clustered_compact(cl), NBASE_OK);
+    ASSERT_STATUS(nbase_clustered_recluster(cl, cluster_targets[round % 3U]), NBASE_OK);
+
+    for (uint32_t idx = pinned_vecs; idx < total_vecs; idx++) {
+      vecs[(size_t)idx * (size_t)dim] += 0.01f;
+    }
+    ASSERT_STATUS(
+        nbase_clustered_upsert_batch(
+            cl, ids + pinned_vecs, vecs + (size_t)pinned_vecs * (size_t)dim, churn_vecs, dim),
+        NBASE_OK);
+    ASSERT_STATUS(nbase_clustered_recluster(cl, 6U), NBASE_OK);
+    ASSERT_STATUS(nbase_clustered_compact(cl), NBASE_OK);
+  }
+
+  atomic_store_explicit(&ctx.stop, true, memory_order_release);
+  for (size_t r = 0U; r < 3U; r++) {
+    pthread_join(readers[r], NULL);
+  }
+  ASSERT_EQ_U64((uint64_t)atomic_load_explicit(&ctx.errors, memory_order_relaxed), 0ULL);
+
+  nbase_clustered_stats_t st;
+  ASSERT_STATUS(nbase_clustered_stats(cl, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.active_vectors, (uint64_t)total_vecs);
+  ASSERT_EQ_U64(st.dim, (uint64_t)dim);
+  ASSERT_TRUE(st.cluster_count > 0U && st.memory_bytes > 0ULL);
+
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char snap_path[256];
+  snprintf(snap_path, sizeof(snap_path), "%s/rc_tsan.nbcl", dir);
+  ASSERT_STATUS(nbase_clustered_save(cl, snap_path), NBASE_OK);
+
+  nbase_clustered_t *reloaded = NULL;
+  ASSERT_STATUS(nbase_clustered_load(snap_path, &reloaded), NBASE_OK);
+  nbase_clustered_stats_t r_st;
+  ASSERT_STATUS(nbase_clustered_stats(reloaded, &r_st), NBASE_OK);
+  ASSERT_EQ_U64(r_st.active_vectors, (uint64_t)total_vecs);
+  ASSERT_TRUE(nbase_clustered_contains(reloaded, 1ULL));
+  ASSERT_TRUE(nbase_clustered_contains(reloaded, 24ULL));
+  ASSERT_TRUE(nbase_clustered_contains(reloaded, 120ULL));
+  nbase_clustered_destroy(reloaded);
+
+  test_rm_rf(dir);
+  nbase_clustered_destroy(cl);
+  free(vecs);
+  free(ids);
+}
+
 void test_clustered_run(void) {
   RUN_TEST(test_clustered_online_assign_search_and_recluster);
   RUN_TEST(test_clustered_batch_filtered_and_concurrent);
@@ -1219,4 +1410,5 @@ void test_clustered_run(void) {
   RUN_TEST(test_clustered_search_radius_batch_and_tsan);
   RUN_TEST(test_clustered_contains_batch_and_find_similar_radius_tsan);
   RUN_TEST(test_clustered_save_io_fault_preserves_snapshot);
+  RUN_TEST(test_clustered_recluster_compact_tsan);
 }
