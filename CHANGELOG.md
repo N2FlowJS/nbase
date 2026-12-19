@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HNSW All-Tombstone Load Fix & Empty-Partition LRU Tests (`src/hnsw.c`, `tests/test_partitioned.c`)**:
+  - Fixed `nbase_hnsw_load` in `src/hnsw.c` so `NBASE_SLOT_TOMBSTONE` nodes retain valid levels up to `NBASE_HNSW_MAX_LEVEL` even after deleting the last active vector resets `hnsw->max_level` to `-1` (preventing spurious `NBASE_ERR_CORRUPT` / `.corrupt` rebuilds on reopen or partition reload before `compact`).
+  - Added `test_pdb_empty_partition_shrink_and_lru_eviction` verifying LRU dirty eviction, `nbase_pdb_save` / reopen persistence, `compact`, `rebuild_hnsw_mt`, `search`, `search_batch`, `search_radius_batch`, `search_text`, `search_hybrid`, and subsequent inserts after partitions are drained to zero vectors via `nbase_pdb_delete_batch` and `nbase_pdb_delete_by_filter`, as well as shrinking the entire DB to zero active vectors.
 - **Studio Batch Text Inclusion Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:
   - The batch search panel now shows **Include text in results** for text and hybrid batches instead of hiding it and always sending `includeText: true`.
   - Every batch mode forwards the checkbox value; text and hybrid batches still enable searchable text by default, while an explicit choice is preserved across mode changes.

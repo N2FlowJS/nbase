@@ -1377,7 +1377,9 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
     memcpy(&state, buf + pos, sizeof(state));
     pos += sizeof(state);
 
-    if (lvl < -1 || lvl > hnsw->max_level || (state != NBASE_SLOT_EMPTY && state != NBASE_SLOT_ACTIVE && state != NBASE_SLOT_TOMBSTONE)) {
+    if (lvl < -1 || lvl > NBASE_HNSW_MAX_LEVEL ||
+        (state != NBASE_SLOT_EMPTY && state != NBASE_SLOT_ACTIVE && state != NBASE_SLOT_TOMBSTONE) ||
+        (state == NBASE_SLOT_ACTIVE && lvl > hnsw->max_level)) {
       free(buf);
       nbase_hnsw_destroy(hnsw);
       return NBASE_ERR_CORRUPT;

@@ -2096,6 +2096,166 @@ static void test_pdb_meta_text_save_io_fault_and_corrupt_recovery(void) {
   test_rm_rf(dir);
 }
 
+static void test_pdb_empty_partition_shrink_and_lru_eviction(void) {
+  char dir[128];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.partition_capacity = 3U;
+  cfg.max_active_partitions = 2U;
+  cfg.enable_hnsw = true;
+  cfg.seed = 9401ULL;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  float vecs[13U * 4U];
+  test_fill_vectors(vecs, 13U, dim, 5151ULL);
+
+  const char *part_tags[4] = {"p0", "p1", "p2", "p3"};
+  const char *part_texts[4] = {
+      "alpha delta zero",
+      "alpha delta one",
+      "alpha gamma two",
+      "alpha gamma three",
+  };
+  for (uint32_t i = 0U; i < 12U; i++) {
+    uint64_t id = (uint64_t)i + 1ULL;
+    uint32_t pid = i / 3U;
+    ASSERT_STATUS(nbase_pdb_add(pdb, id, vecs + (size_t)i * dim, dim), NBASE_OK);
+    nbase_meta_field_t mf = {"part", {.type = NBASE_META_STRING, .as = {.str = part_tags[pid]}}};
+    ASSERT_STATUS(nbase_pdb_set_meta(pdb, id, &mf, 1U), NBASE_OK);
+    ASSERT_STATUS(nbase_pdb_set_text(pdb, id, part_texts[pid]), NBASE_OK);
+  }
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+
+  /* 1. Drain p_0 completely via delete_batch, then touch p_2 and p_3 to force dirty LRU eviction. */
+  uint64_t p0_ids[3] = {1ULL, 2ULL, 3ULL};
+  uint32_t deleted = 0U;
+  ASSERT_STATUS(nbase_pdb_delete_batch(pdb, p0_ids, 3U, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 3ULL);
+
+  nbase_meta_value_t mv;
+  char sbuf[64];
+  ASSERT_STATUS(nbase_pdb_get_meta(pdb, 7ULL, "part", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(mv.type == NBASE_META_STRING && strcmp(mv.as.str, "p2") == 0);
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_pdb_get_text(pdb, 10ULL, sbuf, sizeof(sbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(sbuf, "alpha gamma three") == 0);
+
+  /* 2. Drain p_1 completely via delete_by_filter, save, close, and reopen. */
+  nbase_meta_cond_t p1_cond = {"part", NBASE_OP_EQ, {.type = NBASE_META_STRING, .as = {.str = "p1"}}};
+  nbase_meta_filter_t p1_flt = {&p1_cond, 1U};
+  ASSERT_STATUS(nbase_pdb_delete_by_filter(pdb, &p1_flt, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 3ULL);
+
+  nbase_pdb_stats_t st;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_partitions, 4ULL);
+  ASSERT_EQ_U64(st.total_vectors, 6ULL);
+  ASSERT_TRUE(st.eviction_count >= 1ULL);
+
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_partitions, 4ULL);
+  ASSERT_EQ_U64(st.total_vectors, 6ULL);
+
+  uint64_t listed[12];
+  uint32_t lcnt = 0U;
+  uint64_t ltotal = 0ULL;
+  ASSERT_STATUS(nbase_pdb_list_ids(pdb, 0ULL, 12U, listed, &lcnt, &ltotal), NBASE_OK);
+  ASSERT_EQ_U64(ltotal, 6ULL);
+  ASSERT_EQ_U64(lcnt, 6ULL);
+  for (uint32_t i = 0U; i < lcnt; i++) {
+    ASSERT_EQ_U64(listed[i], (uint64_t)i + 7ULL);
+  }
+
+  /* Compact and rebuild HNSW across all partitions (including empty p_0 and p_1 under LRU). */
+  ASSERT_STATUS(nbase_pdb_compact(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_mt(pdb, 2U), NBASE_OK);
+
+  nbase_pdb_search_opts_t sopts = nbase_pdb_search_opts_default();
+  sopts.search_all_partitions = true;
+
+  nbase_result_t sres[6];
+  uint32_t scnt = 0U;
+  ASSERT_STATUS(nbase_pdb_search(pdb, vecs + 6U * dim, dim, 6U, &sopts, sres, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 6ULL);
+  ASSERT_EQ_U64(sres[0].id, 7ULL);
+  for (uint32_t i = 0U; i < scnt; i++) {
+    ASSERT_TRUE(sres[i].id >= 7ULL && sres[i].id <= 12ULL);
+  }
+
+  float bq[2U * 4U];
+  memcpy(bq, vecs + 6U * dim, (size_t)dim * sizeof(float));
+  memcpy(bq + dim, vecs + 9U * dim, (size_t)dim * sizeof(float));
+  nbase_result_t bres[2U * 4U];
+  uint32_t bcnt[2] = {0U, 0U};
+  ASSERT_STATUS(nbase_pdb_search_batch(pdb, bq, 2U, dim, 4U, &sopts, bres, bcnt), NBASE_OK);
+  ASSERT_EQ_U64(bcnt[0], 4ULL);
+  ASSERT_EQ_U64(bcnt[1], 4ULL);
+  ASSERT_EQ_U64(bres[0].id, 7ULL);
+  ASSERT_EQ_U64(bres[4].id, 10ULL);
+
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, bq, 2U, dim, 0.05f, 4U, &sopts, bres, bcnt), NBASE_OK);
+  ASSERT_TRUE(bcnt[0] >= 1ULL && bres[0].id == 7ULL);
+  ASSERT_TRUE(bcnt[1] >= 1ULL && bres[4].id == 10ULL);
+
+  nbase_scored_id_t thits[8];
+  uint32_t tcnt = 0U;
+  ASSERT_STATUS(nbase_pdb_search_text(pdb, "alpha", 8U, &sopts, thits, &tcnt), NBASE_OK);
+  ASSERT_EQ_U64(tcnt, 6ULL);
+  ASSERT_STATUS(
+      nbase_pdb_search_hybrid(pdb, bq, dim, "gamma", 4U, 0.5f, 60.0f, &sopts, thits, &tcnt),
+      NBASE_OK);
+  ASSERT_EQ_U64(tcnt, 4ULL);
+
+  /* 3. Add a fresh vector after earlier partitions were drained, then drain entire DB to 0. */
+  ASSERT_STATUS(nbase_pdb_add(pdb, 13ULL, vecs + 12U * dim, dim), NBASE_OK);
+  nbase_meta_field_t mf13 = {"part", {.type = NBASE_META_STRING, .as = {.str = "p4"}}};
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, 13ULL, &mf13, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, 13ULL, "alpha delta new"), NBASE_OK);
+  uint64_t total_cnt = 0ULL;
+  ASSERT_STATUS(nbase_pdb_count(pdb, NULL, &total_cnt), NBASE_OK);
+  ASSERT_EQ_U64(total_cnt, 7ULL);
+
+  uint64_t rem_ids[7] = {7ULL, 8ULL, 9ULL, 10ULL, 11ULL, 12ULL, 13ULL};
+  ASSERT_STATUS(nbase_pdb_delete_batch(pdb, rem_ids, 7U, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 7ULL);
+  ASSERT_STATUS(nbase_pdb_compact(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_delete_by_filter(pdb, &p1_flt, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 0ULL);
+  ASSERT_STATUS(nbase_pdb_search_batch(pdb, bq, 2U, dim, 4U, &sopts, bres, bcnt), NBASE_OK);
+  ASSERT_EQ_U64(bcnt[0], 0ULL);
+  ASSERT_EQ_U64(bcnt[1], 0ULL);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* Reopen empty 0-vector multi-partition DB and insert fresh record cleanly. */
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_vectors, 0ULL);
+  ASSERT_STATUS(nbase_pdb_list_ids(pdb, 0ULL, 10U, listed, &lcnt, &ltotal), NBASE_OK);
+  ASSERT_EQ_U64(ltotal, 0ULL);
+  ASSERT_EQ_U64(lcnt, 0ULL);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 100ULL, vecs, dim), NBASE_OK);
+  ASSERT_TRUE(nbase_pdb_contains(pdb, 100ULL));
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* Ensure no partition triggered spurious corrupt-HNSW rebuild backups across all-tombstone saves. */
+  for (uint32_t pid = 0U; pid <= 4U; pid++) {
+    char corrupt_path[256];
+    snprintf(corrupt_path, sizeof(corrupt_path), "%s/p_%u/hnsw.nbi.corrupt.%ld.0", dir, pid, (long)getpid());
+    ASSERT_TRUE(access(corrupt_path, F_OK) != 0);
+  }
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -2117,4 +2277,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_radius_batch_heavy_lru_eviction_and_tsan);
   RUN_TEST(test_pdb_search_batch_heavy_lru_eviction_and_tsan);
   RUN_TEST(test_pdb_meta_text_save_io_fault_and_corrupt_recovery);
+  RUN_TEST(test_pdb_empty_partition_shrink_and_lru_eviction);
 }
