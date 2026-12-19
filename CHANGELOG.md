@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Studio Batch Text Inclusion Parity (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:
+  - The batch search panel now shows **Include text in results** for text and hybrid batches instead of hiding it and always sending `includeText: true`.
+  - Every batch mode forwards the checkbox value; text and hybrid batches still enable searchable text by default, while an explicit choice is preserved across mode changes.
+- **Clustered Index Concurrent `recluster` / `compact` TSan Stress Tests (`tests/test_clustered.c`)**:
+  - Added `test_clustered_recluster_compact_tsan` exercising 3 concurrent reader threads (`nbase_clustered_contains_batch`, `nbase_clustered_search_radius_batch`, `nbase_clustered_find_similar_batch`, `nbase_clustered_search_batch_filtered`) while the writer alternates `nbase_clustered_delete_batch`, `nbase_clustered_compact`, `nbase_clustered_upsert_batch`, and `nbase_clustered_recluster`, followed by `.nbcl` save/load verification.
 - **C++17 `PartitionedDatabase` Boundary & Handle Guard Coverage (`include/nbase.hpp`, `tests/test_cpp.cpp`)**:
   - Added `detail::require_handle` and avoided passing empty-vector `.data()` pointers in `Database::find_similar_radius_batch` and `PartitionedDatabase::find_similar_radius_batch`.
   - Expanded `test_partitioned_database` and `test_edge_cases_empty_dim_zero_and_moved_from` in `tests/test_cpp.cpp` to verify `k == 0` and `max_results == 0` across single, batch, text, hybrid, find-similar, and rerank wrappers alongside `NBASE_ERR_NOT_FOUND`, `NBASE_ERR_DIM_MISMATCH`, and non-finite distance handling.

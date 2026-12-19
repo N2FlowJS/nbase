@@ -747,7 +747,8 @@
     $('#batch-advanced').hidden = false; $('#batch-rrf-field').hidden = !isHybrid;
     $('#batch-mode-field').hidden = isText; $('#batch-ef-field').hidden = isText;
     $('#batch-metric-field').hidden = isText; $('#batch-skip-cache').closest('label').hidden = isText;
-    $('#batch-include-text-field').hidden = isText || isHybrid;
+    const includeText = $('#batch-include-text');
+    if (!includeText.dataset.userTouched) includeText.checked = isText || isHybrid;
     $('#batch-k-label').innerHTML = isRadius ? 'MAX RESULTS' : 'RESULTS <small>k</small>';
     $('#batch-k').max = '10000';
     $('#batch-query-hint').textContent = isText ? 'JSON array of strings' : isHybrid ? 'JSON array of {query?, text?} objects' : 'JSON array of vectors';
@@ -774,7 +775,7 @@
     let filters; const filterText = $('#batch-filters').value.trim();
     try { if (filterText) { filters = parseUserJson(filterText); if (!filters || (Array.isArray(filters) && !filters.length) || typeof filters !== 'object') throw new Error('Metadata filter must be a JSON object or condition array.'); } } catch (error) { toast(error instanceof SyntaxError ? 'Metadata filter must be valid JSON without duplicate object keys.' : error.message); return; }
     const path = mode === 'text' ? '/api/search/text/batch' : mode === 'hybrid' ? '/api/search/hybrid/batch' : mode === 'radius' ? '/api/search/radius/batch' : '/api/search/batch';
-    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: $('#batch-include-metadata').checked, includeText: mode === 'text' || mode === 'hybrid' || $('#batch-include-text').checked, includeVectors: $('#batch-include-vectors').checked, threads };
+    const payload = { queries, ...(mode === 'radius' ? { maxDistance: Number($('#batch-distance').value), maxResults: k } : { k }), includeMetadata: $('#batch-include-metadata').checked, includeText: $('#batch-include-text').checked, includeVectors: $('#batch-include-vectors').checked, threads };
     if (mode === 'vector' && $('#batch-distance').value.trim()) payload.maxDistance = Number($('#batch-distance').value);
     if (mode === 'hybrid') payload.alpha = Number($('#batch-alpha').value);
     if (mode !== 'text') {
@@ -1977,7 +1978,7 @@
     document.querySelectorAll('[data-graph-mode]').forEach((item) => item.classList.toggle('active', item === button));
   }));
   $('#graph-run').addEventListener('click', runGraphAnalysis);
-  $('#batch-mode').addEventListener('change', updateBatchMode); $('#batch-run').addEventListener('click', runBatchSearch); updateBatchMode();
+  $('#batch-mode').addEventListener('change', updateBatchMode); $('#batch-run').addEventListener('click', runBatchSearch); $('#batch-include-text').addEventListener('change', (event) => { event.currentTarget.dataset.userTouched = 'true'; }); updateBatchMode();
   $('#batch-queries').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); runBatchSearch(); } });
   $('#query-input').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#search-form').requestSubmit(); } });
   $('#text-query').addEventListener('keydown', (event) => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); $('#search-form').requestSubmit(); } });
