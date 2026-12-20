@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `include*` Flag Parity & Validation Tests (`tests/test_server.c`)**:
+  - Added `test_http_server_include_flags_toggles_and_validation` verifying independent `includeMetadata`, `includeText`, and `includeVectors` combinations (including explicit `false` fields) and `400` type validation across `/api/rerank`, `/api/search/batch`, `/api/search/radius/batch`, `/api/search/text/batch`, `/api/search/hybrid/batch`, `/api/search/similar`, and `/api/vectors/:id/similar`.
 - **Documentation Sync for Studio, Docker Backup Tooling & Contributor Workflows (`docs/studio.md`, `CONTRIBUTING.md`, `docs/contributing.md`)**:
   - Updated `docs/studio.md` to document Studio's hash-routed multi-page SPA (`router.js`), optional gateway session auth (`auth.js`), explicit Nginx static asset routes (`/auth.js`, `/app.js`, `/router.js`, `/style.css`), and `docker/tests` (`unittest` / `docker_backup_suite`) commands.
   - Updated `CONTRIBUTING.md` and `docs/contributing.md` to list all four REST SDKs (Node.js, Python, Rust, .NET), add Docker backup and SDK test commands matching CI, and align the test counts (`173` C11 tests + `nbase_cpp_suite` + `docker_backup_suite`).
