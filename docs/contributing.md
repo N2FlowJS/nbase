@@ -24,4 +24,4 @@ Always verify every change under all three build configurations:
 
 ## Adding Tests
 
-Add test functions in `tests/test_<module>.c`, register them in the module's `test_<module>_run()`, and keep the full `141`-test suite passing via `ctest --output-on-failure`. `RUN_TEST` prints `[RUN]` and elapsed time per test with flushed output, so a slow or hanging CI run identifies the test in progress.
+Add C11 test functions in `tests/test_<module>.c`, register them in the module's `test_<module>_run()`, and keep the full `173`-test C11 suite (`test_nbase`), the C++17 wrapper suite (`nbase_cpp_suite`), and the optional Python Docker backup tooling suite (`docker_backup_suite` under `docker/tests/` when Python 3.10+ is available) passing via `ctest --output-on-failure`. `RUN_TEST` prints `[RUN]` and elapsed time per test with flushed output, so a slow or hanging CI run identifies the test in progress.

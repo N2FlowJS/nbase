@@ -1767,8 +1767,7 @@
       });
       const method = $('#rerank-tool-method').value; const k = Number($('#rerank-tool-k').value);
       if (!Number.isInteger(k) || k < 1 || k > 10000) throw new Error('Results must be between 1 and 10,000.');
-      const include = $('#rerank-tool-include').checked;
-      payload = { candidates, method, k, includeMetadata: include, includeText: include, includeVectors: $('#rerank-tool-include-vectors').checked };
+      payload = { candidates, method, k, includeMetadata: $('#rerank-tool-include-metadata').checked, includeText: $('#rerank-tool-include-text').checked, includeVectors: $('#rerank-tool-include-vectors').checked };
       if (method === 'diversity') {
         const lambda = Number($('#rerank-tool-lambda').value);
         if (!Number.isFinite(lambda) || lambda < 0 || lambda > 1) throw new Error('Diversity balance must be between 0 and 1.');

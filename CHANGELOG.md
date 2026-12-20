@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Documentation Sync for Studio, Docker Backup Tooling & Contributor Workflows (`docs/studio.md`, `CONTRIBUTING.md`, `docs/contributing.md`)**:
+  - Updated `docs/studio.md` to document Studio's hash-routed multi-page SPA (`router.js`), optional gateway session auth (`auth.js`), explicit Nginx static asset routes (`/auth.js`, `/app.js`, `/router.js`, `/style.css`), and `docker/tests` (`unittest` / `docker_backup_suite`) commands.
+  - Updated `CONTRIBUTING.md` and `docs/contributing.md` to list all four REST SDKs (Node.js, Python, Rust, .NET), add Docker backup and SDK test commands matching CI, and align the test counts (`173` C11 tests + `nbase_cpp_suite` + `docker_backup_suite`).
+- **Studio Rerank Metadata & Text Toggles (`studio/index.html`, `studio/app.js`, `docs/studio.md`, `README.md`)**:
+  - Split the rerank playground's combined **Include metadata & text** checkbox into independent **Include metadata** and **Include text** options, forwarding `includeMetadata` and `includeText` separately to `POST /api/rerank`.
+  - Both options remain enabled by default to preserve existing results; unchecking either one omits that field from reranked rows and reduces response size.
 - **HNSW All-Tombstone Load Fix & Empty-Partition LRU Tests (`src/hnsw.c`, `tests/test_partitioned.c`)**:
   - Fixed `nbase_hnsw_load` in `src/hnsw.c` so `NBASE_SLOT_TOMBSTONE` nodes retain valid levels up to `NBASE_HNSW_MAX_LEVEL` even after deleting the last active vector resets `hnsw->max_level` to `-1` (preventing spurious `NBASE_ERR_CORRUPT` / `.corrupt` rebuilds on reopen or partition reload before `compact`).
   - Added `test_pdb_empty_partition_shrink_and_lru_eviction` verifying LRU dirty eviction, `nbase_pdb_save` / reopen persistence, `compact`, `rebuild_hnsw_mt`, `search`, `search_batch`, `search_radius_batch`, `search_text`, `search_hybrid`, and subsequent inserts after partitions are drained to zero vectors via `nbase_pdb_delete_batch` and `nbase_pdb_delete_by_filter`, as well as shrinking the entire DB to zero active vectors.

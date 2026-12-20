@@ -9,7 +9,7 @@ Thank you for contributing to **NBase** (`v1.24.0`), written in pure C11 with a 
 - `apps/` — CLI (`nbase_cli.c`) and HTTP/1.1 REST daemon (`nbased.c`)
 - `studio/` — Static browser UI served by the Docker image
 - `docker/` — Nginx config, container entrypoint, Docker CLI helper, and Python backup/verify/restore tooling
-- `sdk/` — Node.js (`@n2flowjs/nbase`) and Python REST clients
+- `sdk/` — Node.js (`@n2flowjs/nbase`), Python, Rust, and .NET REST clients
 - `tests/` — C11 unit, integration, HTTP, sanitizer, and TSan test suite (`test_main.c`)
 - `bench/` — Performance benchmark suite (`bench_nbase.c`)
 - `cmake/` — `libnbase.pc.in` pkg-config template
@@ -39,6 +39,17 @@ Thank you for contributing to **NBase** (`v1.24.0`), written in pure C11 with a 
    cmake -S . -B /tmp/nbase-tsan -DCMAKE_BUILD_TYPE=Debug -DNBASE_ENABLE_TSAN=ON
    cmake --build /tmp/nbase-tsan -j
    ctest --test-dir /tmp/nbase-tsan --output-on-failure
+   ```
+3. **Run Docker backup tooling & SDK test suites (matching CI)**:
+   ```bash
+   # Docker backup/verify/restore tooling suite (also registered in Release ctest as docker_backup_suite)
+   cd docker && python3 -B -m unittest discover -s tests -v
+
+   # Node.js, Python, Rust, and .NET SDK suites
+   npm test --prefix sdk/nodejs
+   cd sdk/python && python3 -m unittest discover -s tests -v
+   cargo test --manifest-path sdk/rust/Cargo.toml --locked
+   dotnet run --project sdk/dotnet/NBase.Tests
    ```
 
 ## C11 / C++17 Coding Standards

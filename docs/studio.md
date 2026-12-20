@@ -57,13 +57,15 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 
 ## Studio Features
 
+- Hash-routed multi-page navigation (`router.js`: `#overview`, `#vectors`, `#search`, `#batch-search`, `#graph`, `#tools`, `#api`) with a responsive mobile drawer and bottom quick navigation bar.
+- Optional gateway session authentication (`auth.js`): probes `GET /auth/me` over HTTP(S), leaves Studio unlocked when static Nginx returns `404`, and supports `/auth/login`, `/auth/logout`, and `/auth/change-password` when deployed behind an auth gateway.
 - Multiple saved connection profiles per browser.
 - Vector create, edit, delete, single-ID lookup, and bulk deletion.
 - Server-side metadata filtering of the vector table (JSON object or condition array), page sizes of 6/20/50/100 rows, and paging across matches.
 - Single-ID lookup, plus batch lookup of up to 10,000 unique IDs through `POST /api/vectors/get` by entering comma- or space-separated IDs in the table filter. Missing IDs are shown as not found and the pager is disabled while lookup results are displayed.
 - Bulk metadata and searchable-text updates.
 - Bulk add or upsert of many vectors from a JSON array, split into bounded batches with live progress, per-record validation (ID, dimension, metadata, text), and add-mode duplicate-ID rejection.
-- A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods. Rerank results can include metadata, searchable text, and optional vector previews through `includeVectors`, rendered consistently with search and batch results.
+- A **Distance & rerank** panel: compute 1-to-N distances through `POST /api/distance` with any supported metric, and rerank existing candidates through `POST /api/rerank` using `standard`, `diversity` (MMR with λ), or `weighted` (metadata weights) methods. Rerank results can independently include metadata (`includeMetadata`), searchable text (`includeText`), and optional vector previews through `includeVectors`, rendered consistently with search and batch results. Metadata and text are enabled by default.
 - NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks, add/upsert modes, and a configurable worker-thread count (`?threads`, `0` = auto).
 - Vector, BM25 text, hybrid, metadata, and radius search with filters, with metadata and searchable text shown together in each result row when enabled.
@@ -132,10 +134,22 @@ Keep writes to the target quiescent between the conflict check and the import. T
 
 An interrupted backup reports whether the NDJSON file and manifest were already published.
 
+### Testing Backup Tooling
+
+Run the dependency-free Python `unittest` suite (`docker/tests/test_backup_tooling.py`, backed by a local `ThreadingHTTPServer` mock, Python 3.10+ required):
+
+```bash
+# Directly via unittest
+cd docker && python3 -B -m unittest discover -s tests -v
+
+# Or through CTest after configuring a non-sanitizer build
+ctest --test-dir /tmp/nbase-release -R docker_backup_suite --output-on-failure
+```
+
 ## Image Details
 
 - Runtime base: `debian:bookworm-slim` with `nginx-light` and `curl`.
-- Static Studio assets are copied to `/usr/share/nginx/html/studio`.
+- Static Studio assets (`index.html`, `app.js`, `auth.js`, `router.js`, `style.css`) are copied to `/usr/share/nginx/html/studio`, with explicit `=404` Nginx asset locations for `/auth.js`, `/app.js`, `/router.js`, and `/style.css`.
 - Nginx security headers include CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `Permissions-Policy`.
 - Request bodies are capped at 64 MiB by Nginx; keep `NBASE_MAX_BODY_BYTES` at or below that value.
 - The container healthcheck verifies `/studio-health`, `/`, `/app.js`, `/style.css`, and `/health`.
