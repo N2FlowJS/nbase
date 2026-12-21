@@ -8,6 +8,24 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+static bool test_dir_has_prefix(const char *dir, const char *prefix) {
+  DIR *dh = opendir(dir);
+  if (!dh) {
+    return false;
+  }
+  size_t prefix_len = strlen(prefix);
+  bool found = false;
+  struct dirent *ent = NULL;
+  while ((ent = readdir(dh)) != NULL) {
+    if (strncmp(ent->d_name, prefix, prefix_len) == 0) {
+      found = true;
+      break;
+    }
+  }
+  closedir(dh);
+  return found;
+}
+
 static void test_db_upsert_with_and_without_hnsw(void) {
   const uint32_t dim = 8U;
   float v1[8] = {1, 0, 0, 0, 0, 0, 0, 0};
@@ -166,18 +184,7 @@ static void test_db_persistence_mmap_and_errors(void) {
   nbase_close(db);
 
   /* The corrupt index is preserved instead of being silently discarded. */
-  DIR *dh = opendir(dir);
-  ASSERT_TRUE(dh != NULL);
-  bool backup_found = false;
-  struct dirent *ent = NULL;
-  while ((ent = readdir(dh)) != NULL) {
-    if (strncmp(ent->d_name, "hnsw.nbi.corrupt.", 17U) == 0) {
-      backup_found = true;
-      break;
-    }
-  }
-  closedir(dh);
-  ASSERT_TRUE(backup_found);
+  ASSERT_TRUE(test_dir_has_prefix(dir, "hnsw.nbi.corrupt."));
 
   test_rm_rf(dir);
 }
@@ -1633,6 +1640,113 @@ static void test_db_save_io_fault_preserves_existing_snapshot(void) {
   test_rm_rf(dir);
 }
 
+static void test_db_hnsw_all_tombstone_reload_and_reinsert(void) {
+  const uint32_t dim = 8U;
+  const uint32_t count = 32U;
+
+  for (int reopen_mmap = 0; reopen_mmap <= 1; reopen_mmap++) {
+    char dir[128];
+    ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+    nbase_config_t cfg = nbase_config_default(dim);
+    cfg.enable_hnsw = true;
+    cfg.hnsw_m = 8U;
+    cfg.hnsw_ef_construction = 32U;
+    cfg.hnsw_ef_search = 32U;
+    cfg.seed = 4242ULL;
+
+    nbase_db_t *db = NULL;
+    ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+    float *vecs = calloc((size_t)count * dim, sizeof(float));
+    ASSERT_TRUE(vecs != NULL);
+    test_fill_vectors(vecs, count, dim, 9001ULL);
+    for (uint32_t i = 0; i < count; i++) {
+      ASSERT_STATUS(nbase_add(db, (uint64_t)(i + 1U), vecs + (size_t)i * dim, dim), NBASE_OK);
+    }
+    free(vecs);
+
+    for (uint32_t i = 0; i < count; i++) {
+      ASSERT_STATUS(nbase_delete(db, (uint64_t)(i + 1U)), NBASE_OK);
+    }
+
+    nbase_stats_t st;
+    ASSERT_STATUS(nbase_stats(db, &st), NBASE_OK);
+    ASSERT_TRUE(st.hnsw_enabled);
+    ASSERT_EQ_U64(st.active_vectors, 0ULL);
+    ASSERT_EQ_U64(st.tombstones, count);
+    ASSERT_TRUE(st.hnsw_max_level == -1);
+    ASSERT_EQ_U64(st.hnsw_active_nodes, 0ULL);
+    ASSERT_EQ_U64(st.hnsw_deleted_nodes, count);
+
+    ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+    nbase_close(db);
+    db = NULL;
+
+    if (reopen_mmap) {
+      ASSERT_STATUS(nbase_open_mmap(dir, &db), NBASE_OK);
+    } else {
+      ASSERT_STATUS(nbase_open(dir, &db), NBASE_OK);
+    }
+
+    ASSERT_TRUE(!test_dir_has_prefix(dir, "hnsw.nbi.corrupt."));
+    ASSERT_STATUS(nbase_stats(db, &st), NBASE_OK);
+    ASSERT_TRUE(st.hnsw_enabled);
+    ASSERT_TRUE(st.mmap_backed == (reopen_mmap != 0));
+    ASSERT_EQ_U64(st.active_vectors, 0ULL);
+    ASSERT_EQ_U64(st.tombstones, count);
+    ASSERT_TRUE(st.hnsw_max_level == -1);
+    ASSERT_EQ_U64(st.hnsw_active_nodes, 0ULL);
+    ASSERT_EQ_U64(st.hnsw_deleted_nodes, count);
+
+    float q[8] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    nbase_result_t res[4];
+    uint32_t out_n = 99U;
+    ASSERT_STATUS(nbase_search(db, q, dim, 4U, NULL, res, &out_n), NBASE_OK);
+    ASSERT_EQ_U64(out_n, 0ULL);
+
+    if (!reopen_mmap) {
+      float f1[8] = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+      float f2[8] = {0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+      float f3[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+      float f4[8] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+      ASSERT_STATUS(nbase_add(db, 1001ULL, f1, dim), NBASE_OK);
+      ASSERT_STATUS(nbase_add(db, 1002ULL, f2, dim), NBASE_OK);
+      ASSERT_STATUS(nbase_add(db, 1003ULL, f3, dim), NBASE_OK);
+      ASSERT_STATUS(nbase_add(db, 1004ULL, f4, dim), NBASE_OK);
+
+      ASSERT_STATUS(nbase_stats(db, &st), NBASE_OK);
+      ASSERT_EQ_U64(st.active_vectors, 4ULL);
+      ASSERT_EQ_U64(st.hnsw_active_nodes, 4ULL);
+      ASSERT_TRUE(st.hnsw_max_level >= 0);
+
+      ASSERT_STATUS(nbase_search(db, q, dim, 2U, NULL, res, &out_n), NBASE_OK);
+      ASSERT_EQ_U64(out_n, 2ULL);
+      ASSERT_EQ_U64(res[0].id, 1001ULL);
+
+      ASSERT_STATUS(nbase_compact(db), NBASE_OK);
+      ASSERT_STATUS(nbase_stats(db, &st), NBASE_OK);
+      ASSERT_EQ_U64(st.tombstones, 0ULL);
+      ASSERT_EQ_U64(st.hnsw_deleted_nodes, 0ULL);
+      ASSERT_EQ_U64(st.active_vectors, 4ULL);
+      ASSERT_EQ_U64(st.hnsw_active_nodes, 4ULL);
+
+      ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+      nbase_close(db);
+      db = NULL;
+
+      ASSERT_STATUS(nbase_open(dir, &db), NBASE_OK);
+      ASSERT_TRUE(!test_dir_has_prefix(dir, "hnsw.nbi.corrupt."));
+      ASSERT_STATUS(nbase_search(db, q, dim, 2U, NULL, res, &out_n), NBASE_OK);
+      ASSERT_EQ_U64(out_n, 2ULL);
+      ASSERT_EQ_U64(res[0].id, 1001ULL);
+    }
+
+    nbase_close(db);
+    test_rm_rf(dir);
+  }
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1652,4 +1766,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_find_similar_radius_and_tsan);
   RUN_TEST(test_db_find_similar_radius_batch_and_tsan);
   RUN_TEST(test_db_save_io_fault_preserves_existing_snapshot);
+  RUN_TEST(test_db_hnsw_all_tombstone_reload_and_reinsert);
 }
