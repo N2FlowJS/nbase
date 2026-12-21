@@ -847,11 +847,32 @@ static void test_ivfpq_search_batch_filtered_and_tsan(void) {
           idx, NULL, 0U, k, 4U, 2U, ivfpq_even_filter, NULL, NULL, NULL),
       NBASE_OK);
   bcnts[0] = 44U;
+  bcnts[1] = 55U;
   ASSERT_STATUS(
       nbase_ivfpq_search_batch_filtered(
           idx, qs, 2U, 0U, 4U, 2U, ivfpq_even_filter, NULL, NULL, bcnts),
       NBASE_OK);
   ASSERT_EQ_U64(bcnts[0], 0ULL);
+  ASSERT_EQ_U64(bcnts[1], 0ULL);
+  ASSERT_STATUS(
+      nbase_ivfpq_search_batch_filtered(
+          idx, qs, 2U, 0U, 4U, 2U, ivfpq_even_filter, NULL, NULL, NULL),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_ivfpq_search_batch_filtered(
+          idx, qs, 2U, k, 4U, 2U, ivfpq_even_filter, NULL, NULL, bcnts),
+      NBASE_ERR_INVALID_ARG);
+  float bad_fq[32] = {0};
+  bad_fq[0] = NAN;
+  ASSERT_STATUS(
+      nbase_ivfpq_search_batch_filtered(
+          idx, bad_fq, 1U, k, 4U, 1U, ivfpq_even_filter, NULL, bres, bcnts),
+      NBASE_ERR_INVALID_VECTOR);
+  bad_fq[0] = INFINITY;
+  ASSERT_STATUS(
+      nbase_ivfpq_search_batch_filtered(
+          idx, bad_fq, 1U, 0U, 4U, 1U, ivfpq_even_filter, NULL, NULL, bcnts),
+      NBASE_ERR_INVALID_VECTOR);
 
   ivfpq_flt_batch_tsan_ctx_t ctx = {idx, qs, false, 0};
   pthread_t r1, r2;
@@ -968,6 +989,16 @@ static void test_ivfpq_search_radius_batch_and_tsan(void) {
   ASSERT_STATUS(
       nbase_ivfpq_search_radius_batch(idx, bad_q, 1U, 2.0f, max_res, 4U, 1U, NULL, NULL, bres1, bcnts1),
       NBASE_ERR_INVALID_VECTOR);
+  ASSERT_STATUS(
+      nbase_ivfpq_search_radius_batch(idx, bad_q, 1U, 2.0f, 0U, 4U, 1U, NULL, NULL, NULL, bcnts1),
+      NBASE_ERR_INVALID_VECTOR);
+  bcnts1[0] = 7U;
+  bcnts1[1] = 8U;
+  ASSERT_STATUS(
+      nbase_ivfpq_search_radius_batch(idx, qs, 2U, -1.0f, max_res, 4U, 1U, NULL, NULL, bres1, bcnts1),
+      NBASE_OK);
+  ASSERT_EQ_U64(bcnts1[0], 0ULL);
+  ASSERT_EQ_U64(bcnts1[1], 0ULL);
 
   const float max_dist = 2.5f;
   const uint32_t nprobes[2] = {4U, 10U};

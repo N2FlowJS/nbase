@@ -901,15 +901,36 @@ static void test_lsh_search_batch_filtered_and_tsan(void) {
               lsh, NULL, 0U, dim, k, 2U, 2U, lsh_even_filter, NULL, NULL, NULL),
           NBASE_OK);
       bcnts[0] = 66U;
+      bcnts[1] = 88U;
       ASSERT_STATUS(
           nbase_lsh_search_batch_filtered(
               lsh, qs, 2U, dim, 0U, 2U, 2U, lsh_even_filter, NULL, NULL, bcnts),
           NBASE_OK);
       ASSERT_EQ_U64(bcnts[0], 0ULL);
+      ASSERT_EQ_U64(bcnts[1], 0ULL);
+      ASSERT_STATUS(
+          nbase_lsh_search_batch_filtered(
+              lsh, qs, 2U, dim, 0U, 2U, 2U, lsh_even_filter, NULL, NULL, NULL),
+          NBASE_ERR_INVALID_ARG);
+      ASSERT_STATUS(
+          nbase_lsh_search_batch_filtered(
+              lsh, qs, 2U, dim, k, 2U, 2U, lsh_even_filter, NULL, NULL, bcnts),
+          NBASE_ERR_INVALID_ARG);
       ASSERT_STATUS(
           nbase_lsh_search_batch_filtered(
               lsh, qs, 2U, dim + 1U, k, 2U, 2U, lsh_even_filter, NULL, bres, bcnts),
           NBASE_ERR_DIM_MISMATCH);
+      float bad_fq[16] = {0};
+      bad_fq[0] = NAN;
+      ASSERT_STATUS(
+          nbase_lsh_search_batch_filtered(
+              lsh, bad_fq, 1U, dim, k, 2U, 1U, lsh_even_filter, NULL, bres, bcnts),
+          NBASE_ERR_INVALID_VECTOR);
+      bad_fq[0] = -INFINITY;
+      ASSERT_STATUS(
+          nbase_lsh_search_batch_filtered(
+              lsh, bad_fq, 1U, dim, 0U, 2U, 1U, lsh_even_filter, NULL, NULL, bcnts),
+          NBASE_ERR_INVALID_VECTOR);
 
       lsh_flt_batch_tsan_ctx_t ctx = {lsh, qs, dim, false, 0};
       pthread_t r1, r2;
@@ -1164,6 +1185,16 @@ static void test_lsh_search_radius_batch_and_tsan(void) {
   ASSERT_STATUS(
       nbase_lsh_search_radius_batch(lsh, bad_q, 1U, dim, 1.5f, max_res, 2U, 1U, NULL, NULL, b1, c1),
       NBASE_ERR_INVALID_VECTOR);
+  ASSERT_STATUS(
+      nbase_lsh_search_radius_batch(lsh, bad_q, 1U, dim, 1.5f, 0U, 2U, 1U, NULL, NULL, NULL, c1),
+      NBASE_ERR_INVALID_VECTOR);
+  c1[0] = 5U;
+  c1[1] = 6U;
+  ASSERT_STATUS(
+      nbase_lsh_search_radius_batch(lsh, qs, 2U, dim, -1.0f, max_res, 2U, 1U, NULL, NULL, b1, c1),
+      NBASE_OK);
+  ASSERT_EQ_U64(c1[0], 0ULL);
+  ASSERT_EQ_U64(c1[1], 0ULL);
 
   const float max_dist = 1.65f;
   for (int flt_mode = 0; flt_mode < 2; flt_mode++) {

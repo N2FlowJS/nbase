@@ -722,15 +722,36 @@ static void test_clustered_search_batch_filtered_and_tsan(void) {
               cl, NULL, 0U, dim, k, 4U, 2U, cl_even_filter, NULL, NULL, NULL),
           NBASE_OK);
       bcnts[0] = 55U;
+      bcnts[1] = 77U;
       ASSERT_STATUS(
           nbase_clustered_search_batch_filtered(
               cl, qs, 2U, dim, 0U, 4U, 2U, cl_even_filter, NULL, NULL, bcnts),
           NBASE_OK);
       ASSERT_EQ_U64(bcnts[0], 0ULL);
+      ASSERT_EQ_U64(bcnts[1], 0ULL);
+      ASSERT_STATUS(
+          nbase_clustered_search_batch_filtered(
+              cl, qs, 2U, dim, 0U, 4U, 2U, cl_even_filter, NULL, NULL, NULL),
+          NBASE_ERR_INVALID_ARG);
+      ASSERT_STATUS(
+          nbase_clustered_search_batch_filtered(
+              cl, qs, 2U, dim, k, 4U, 2U, cl_even_filter, NULL, NULL, bcnts),
+          NBASE_ERR_INVALID_ARG);
       ASSERT_STATUS(
           nbase_clustered_search_batch_filtered(
               cl, qs, 2U, dim + 1U, k, 4U, 2U, cl_even_filter, NULL, bres, bcnts),
           NBASE_ERR_DIM_MISMATCH);
+      float bad_fq[16] = {0};
+      bad_fq[0] = NAN;
+      ASSERT_STATUS(
+          nbase_clustered_search_batch_filtered(
+              cl, bad_fq, 1U, dim, k, 4U, 1U, cl_even_filter, NULL, bres, bcnts),
+          NBASE_ERR_INVALID_VECTOR);
+      bad_fq[0] = -INFINITY;
+      ASSERT_STATUS(
+          nbase_clustered_search_batch_filtered(
+              cl, bad_fq, 1U, dim, 0U, 4U, 1U, cl_even_filter, NULL, NULL, bcnts),
+          NBASE_ERR_INVALID_VECTOR);
 
       cl_flt_batch_tsan_ctx_t ctx = {cl, qs, dim, false, 0};
       pthread_t r1, r2;
@@ -984,6 +1005,16 @@ static void test_clustered_search_radius_batch_and_tsan(void) {
   ASSERT_STATUS(
       nbase_clustered_search_radius_batch(cl, bad_q, 1U, dim, 1.0f, max_res, 4U, 1U, NULL, NULL, b1, c1),
       NBASE_ERR_INVALID_VECTOR);
+  ASSERT_STATUS(
+      nbase_clustered_search_radius_batch(cl, bad_q, 1U, dim, 1.0f, 0U, 4U, 1U, NULL, NULL, NULL, c1),
+      NBASE_ERR_INVALID_VECTOR);
+  c1[0] = 3U;
+  c1[1] = 4U;
+  ASSERT_STATUS(
+      nbase_clustered_search_radius_batch(cl, qs, 2U, dim, -1.0f, max_res, 4U, 1U, NULL, NULL, b1, c1),
+      NBASE_OK);
+  ASSERT_EQ_U64(c1[0], 0ULL);
+  ASSERT_EQ_U64(c1[1], 0ULL);
 
   const float max_dist = 1.15f;
   for (int flt_mode = 0; flt_mode < 2; flt_mode++) {

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C11 Index `search_batch_filtered` & `search_radius_batch` Boundary Tests (`tests/test_clustered.c`, `tests/test_ivfpq.c`, `tests/test_lsh.c`)**:
+  - Expanded `test_*_search_batch_filtered_and_tsan` and `test_*_search_radius_batch_and_tsan` across `nbase_clustered_*`, `nbase_ivfpq_*`, and `nbase_lsh_*` to verify full `out_counts` zeroing when `k == 0`, `NBASE_ERR_INVALID_ARG` for NULL `out_counts`/`out_results`, `NBASE_ERR_INVALID_VECTOR` for `NAN`/`-INFINITY` queries even when `k == 0` or `max_results == 0`, and zero-hit `NBASE_OK` results for negative radii (`-1.0f`).
 - **HTTP `POST /api/vectors/import` & `GET/POST /api/vectors/export` Edge-Case Tests (`tests/test_server.c`)**:
   - Added `test_http_server_import_export_edge_cases` covering empty-DB NDJSON exports, zero-match metadata filters and ID intersections, `400` validation for invalid `include*` flags and export JSON bodies, whitespace-only imports, invalid `?threads` / NDJSON lines / metadata schema / dimension mismatches, and `409` duplicate/existing ID conflicts without partial writes.
 - **C++17 `Database::open_wal` Replay & Checkpoint Tests (`tests/test_cpp.cpp`)**:
