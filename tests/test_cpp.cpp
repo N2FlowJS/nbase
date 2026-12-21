@@ -478,6 +478,53 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
       nbase::Database::extract_communities(ids, edges, &comm_count);
   CPP_CHECK(labels.size() == ids.size() && comm_count >= 1U);
 
+  /* k == 0 / max_results == 0, NBASE_ERR_NOT_FOUND, dim mismatch & non-finite guards */
+  const float qnan = std::numeric_limits<float>::quiet_NaN();
+  const float qinf = std::numeric_limits<float>::infinity();
+  const std::vector<float> q1 = {1.0f, 0.0f, 0.0f, 0.0f};
+  const std::vector<float> q2 = {1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  const std::vector<float> q_nan = {qnan, 0.0f, 0.0f, 0.0f};
+  const std::vector<float> q_inf = {0.0f, qinf, 0.0f, 0.0f};
+  CPP_CHECK(assigned_db.search(q1, 0U).empty());
+  auto db_zb = assigned_db.search_batch(q2, 2U, 4U, 0U);
+  CPP_CHECK(db_zb.size() == 2U && db_zb[0].empty() && db_zb[1].empty());
+  CPP_CHECK(assigned_db.search_radius(q1, 0.5f, 0U).empty());
+  auto db_zrb = assigned_db.search_radius_batch(q2, 2U, 4U, 0.5f, 0U);
+  CPP_CHECK(db_zrb.size() == 2U && db_zrb[0].empty() && db_zrb[1].empty());
+  CPP_CHECK(assigned_db.find_similar(1ULL, 0U).empty());
+  auto db_zfsb = assigned_db.find_similar_batch({1ULL, 5ULL}, 0U);
+  CPP_CHECK(db_zfsb.size() == 2U && db_zfsb[0].empty() && db_zfsb[1].empty());
+  CPP_CHECK(assigned_db.find_similar_radius(1ULL, 0.5f, 0U).empty());
+  auto db_zfsrb = assigned_db.find_similar_radius_batch({1ULL, 6ULL}, 0.5f, 0U);
+  CPP_CHECK(db_zfsrb.size() == 2U && db_zfsrb[0].empty() && db_zfsrb[1].empty());
+  CPP_CHECK(assigned_db.search_text("alpha", 0U).empty());
+  auto db_ztb = assigned_db.search_text_batch({"alpha", "beta"}, 0U);
+  CPP_CHECK(db_ztb.size() == 2U && db_ztb[0].empty() && db_ztb[1].empty());
+  CPP_CHECK(assigned_db.search_hybrid(q1, "alpha", 0U).empty());
+  auto db_zhb = assigned_db.search_hybrid_batch(q2, 4U, {"alpha", "search"}, 2U, 0U);
+  CPP_CHECK(db_zhb.size() == 2U && db_zhb[0].empty() && db_zhb[1].empty());
+  CPP_CHECK(assigned_db.rerank_mmr(hits, 0U, 0.5f).empty());
+  CPP_CHECK(assigned_db.rerank_weighted(hits, rw, 0U).empty());
+
+  CPP_CHECK_THROWS_STATUS(assigned_db.get(999ULL, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.remove(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.get_text(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.find_similar(999ULL, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.find_similar(999ULL, 0U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.find_similar_radius(999ULL, 0.5f, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.find_similar_batch({1ULL, 999ULL}, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(
+      assigned_db.find_similar_radius_batch({1ULL, 999ULL}, 0.5f, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.search({1.0f, 0.0f}, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(assigned_db.add(998ULL, {1.0f, 0.0f}), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(assigned_db.add(998ULL, q_nan), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(assigned_db.upsert(998ULL, q_inf), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(assigned_db.search(q_nan, 2U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(assigned_db.search_radius(q1, qnan, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      assigned_db.search_radius_batch(q2, 2U, 4U, qinf, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.find_similar_radius(1ULL, qnan, 2U), NBASE_ERR_INVALID_ARG);
+
   /* Cache, maintenance, deletions, WAL checkpoint, reopen & mmap */
   assigned_db.cache_configure(16U);
   (void)assigned_db.search({1.0f, 0.0f, 0.0f, 0.0f}, 2U);
@@ -1049,6 +1096,20 @@ bool test_quantizers_bm25_and_http_server() {
   const std::string sq_path = tmp.path() + "/q.nbsq";
   sq8.save(sq_path);
   CPP_CHECK(nbase::Sq8::load(sq_path).dim() == dim);
+  const float qnan = std::numeric_limits<float>::quiet_NaN();
+  const float qinf = std::numeric_limits<float>::infinity();
+  std::vector<float> q_nan = q;
+  q_nan[0] = qnan;
+  std::vector<float> q_inf = q;
+  q_inf[0] = qinf;
+  CPP_CHECK_THROWS_STATUS(nbase::Sq8::train(q_nan.data(), 1U, dim), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(sq8.encode(q_inf.data(), 1U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(
+      sq8.l2_sq_asymmetric_batch(q_nan, sq_codes), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(
+      sq8.l2_sq_asymmetric_batch(q, std::vector<uint8_t>(3U, 0U)), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      sq8.l2_sq_symmetric_batch(std::vector<uint8_t>(3U, 0U), sq_codes), NBASE_ERR_INVALID_ARG);
 
   /* BQ */
   nbase::Bq bq = nbase::Bq::train(vecs.data(), n, dim);
@@ -1061,6 +1122,10 @@ bool test_quantizers_bm25_and_http_server() {
   const std::string bq_path = tmp.path() + "/q.nbbq";
   bq.save(bq_path);
   CPP_CHECK(nbase::Bq::load(bq_path).dim() == dim);
+  CPP_CHECK_THROWS_STATUS(nbase::Bq::train(q_nan.data(), 1U, dim), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(bq.encode(q_inf.data(), 1U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(
+      bq.hamming_batch(std::vector<uint64_t>{}, bq_codes), NBASE_ERR_INVALID_ARG);
 
   /* PQ */
   nbase::Pq pq = nbase::Pq::train(vecs.data(), n, dim, 2U, 8U, 5U, 42ULL);
@@ -1073,6 +1138,15 @@ bool test_quantizers_bm25_and_http_server() {
   const std::string pq_path = tmp.path() + "/q.nbq";
   pq.save(pq_path);
   CPP_CHECK(nbase::Pq::load(pq_path).dim() == dim);
+  CPP_CHECK_THROWS_STATUS(pq.encode(q_nan.data(), 1U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(pq.build_lut(q_inf), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(pq.build_lut({1.0f, 0.0f}), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      pq.adc_distance(std::vector<float>(1U, 0.0f), pq_codes.data()), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      pq.adc_distance_batch(std::vector<float>(1U, 0.0f), pq_codes), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      pq.adc_distance_batch(lut, std::vector<uint8_t>(1U, 0U)), NBASE_ERR_INVALID_ARG);
 
   /* BM25 */
   nbase::Bm25 bm25 = nbase::Bm25::create(1.5f, 0.75f);
@@ -1097,6 +1171,14 @@ bool test_quantizers_bm25_and_http_server() {
   CPP_CHECK(bm25.search_filtered("fast vector", 3U, filter_even_ids, nullptr).size() == 1U);
   CPP_CHECK(bm25.search_batch({"fast", "hybrid"}, 2U, 2U).size() == 2U);
   CPP_CHECK(bm25.search_batch_filtered({"fast", "hybrid"}, 2U, filter_even_ids, nullptr, 2U).size() == 2U);
+  CPP_CHECK(bm25.search("fast vector", 0U).empty());
+  CPP_CHECK(bm25.search_filtered("fast vector", 0U, filter_even_ids, nullptr).empty());
+  auto bm_zb = bm25.search_batch({"fast", "hybrid"}, 0U, 2U);
+  CPP_CHECK(bm_zb.size() == 2U && bm_zb[0].empty() && bm_zb[1].empty());
+  auto bm_zbf = bm25.search_batch_filtered({"fast", "hybrid"}, 0U, filter_even_ids, nullptr, 2U);
+  CPP_CHECK(bm_zbf.size() == 2U && bm_zbf[0].empty() && bm_zbf[1].empty());
+  CPP_CHECK_THROWS_STATUS(bm25.get(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(bm25.remove(999ULL), NBASE_ERR_NOT_FOUND);
   bm25.remove(3ULL);
   CPP_CHECK(bm25.delete_batch({1ULL}) == 1U);
   bm25.compact();
