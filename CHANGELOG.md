@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `/api/search/metadata`, `/api/search/relationships` & `/api/search/communities` Boundary Tests (`tests/test_server.c`)**:
+  - Expanded `test_http_server_batch_meta_text_and_filtered_graph` and `test_http_server_search_metadata_pagination` to cover `limit` (`0`, `10001`, `1.5`), `kNeighbors` (`0`, `1001`, `1.5`), invalid `maxDistance` / `filters` / `includeMetadata` / JSON payloads (`400`), non-`POST` route handling (`404`), default `{}` / empty-body handling, and zero-match filtered relationships (`"count":0,"edges":[]`).
 - **HTTP `/api/search/text/batch` & `/api/search/hybrid/batch` Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_text_and_hybrid_batch_search` to cover `queries` array/entry validation, `k` (`0`, `10001`, `1.5`), `alpha` (`-0.1`, `1.1`, `"bad"`, `0.0`, `1.0`), `rrfK` (`0`, `-5`, `"bad"`), `threads` (`-1`, `65`, `1.5`, `0`, `64`), invalid `filters`/JSON bodies, dimension mismatches (`400`), and empty/no-match text batches (`200`).
 - **HTTP `/api/search/radius` & `/api/search/radius/batch` Boundary Tests (`tests/test_server.c`)**:

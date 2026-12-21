@@ -1149,6 +1149,49 @@ static void test_http_server_batch_meta_text_and_filtered_graph(void) {
   ASSERT_TRUE(strstr(r.body, "\"community_count\":0") != NULL);
   free(r.body);
 
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/relationships",
+      NULL,
+      "{\"kNeighbors\":2,\"maxDistance\":0.5,\"filters\":{\"team\":\"none\"}}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL && strstr(r.body, "\"edges\":[]") != NULL);
+  free(r.body);
+
+  /* Default empty bodies + 405 method checks + 400 validation on relationships & communities */
+  ASSERT_TRUE(http_req(port, "POST", "/api/search/relationships", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/search/communities", NULL, "", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/search/relationships", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/search/communities", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  const char *bad_graph_bodies[] = {
+      "{bad",
+      "[1]",
+      "{\"kNeighbors\":0}",
+      "{\"kNeighbors\":1001}",
+      "{\"kNeighbors\":1.5}",
+      "{\"maxDistance\":\"bad\"}",
+      "{\"filters\":[{\"bad\":1}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_graph_bodies) / sizeof(bad_graph_bodies[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/relationships", NULL, bad_graph_bodies[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/communities", NULL, bad_graph_bodies[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }
@@ -3168,6 +3211,30 @@ static void test_http_server_search_metadata_pagination(void) {
   ASSERT_TRUE(
       http_req(port, "POST", "/api/search/metadata", NULL, "{\"offset\":\"bad\"}", &r));
   ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  const char *bad_meta_search[] = {
+      "{bad",
+      "[1]",
+      "{\"limit\":0}",
+      "{\"limit\":10001}",
+      "{\"limit\":1.5}",
+      "{\"filters\":[{\"bad\":1}]}",
+      "{\"includeMetadata\":\"bad\"}",
+  };
+  for (size_t i = 0; i < sizeof(bad_meta_search) / sizeof(bad_meta_search[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/metadata", NULL, bad_meta_search[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/search/metadata", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":5") != NULL && strstr(r.body, "\"limit\":100") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/search/metadata", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
   free(r.body);
 
   nbase_http_server_stop(srv);
