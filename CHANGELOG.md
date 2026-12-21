@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 `ClusteredDatabase`, `IvfPq` & `Lsh` Boundary Tests (`tests/test_cpp.cpp`)**:
+  - Expanded `test_clustered_index` and `test_ivfpq_and_lsh` to cover `k == 0` / `max_results == 0` empty-result behavior across single, filtered, radius, batch, and find-similar queries alongside `NBASE_ERR_NOT_FOUND`, `NBASE_ERR_DIM_MISMATCH`, and non-finite (`NaN`/`INFINITY`) vector and radius validation.
 - **HNSW All-Tombstone Single-DB Reload & Reinsert Tests (`tests/test_db.c`)**:
   - Added `test_db_hnsw_all_tombstone_reload_and_reinsert` verifying `nbase_open` and `nbase_open_mmap` load all-tombstoned HNSW graphs (`hnsw_max_level == -1`, `active_vectors == 0`) without triggering `.corrupt.` backup recovery, return 0 search results, and support subsequent `nbase_add`, `nbase_search`, `nbase_compact`, and reload cleanly.
 - **Studio API Explorer `HEAD` Presets (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:

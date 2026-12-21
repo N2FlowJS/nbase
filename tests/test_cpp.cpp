@@ -752,6 +752,52 @@ bool test_clustered_database() {
   CPP_CHECK(cl.search_batch(q2, 2U, dim, 3U, 4U, 2U).size() == 2U);
   CPP_CHECK(cl.search_batch_filtered(q2, 2U, dim, 3U, 4U, filter_even_ids, nullptr, 2U).size() == 2U);
 
+  /* k == 0 / max_results == 0 edge cases on populated ClusteredDatabase */
+  CPP_CHECK(cl.search(q, 0U, 4U).empty());
+  CPP_CHECK(cl.search_filtered(q, 0U, 4U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(cl.search_radius(q, 10.0f, 0U, 4U).empty());
+  auto cl_zb = cl.search_batch(q2, 2U, dim, 0U, 4U, 2U);
+  CPP_CHECK(cl_zb.size() == 2U && cl_zb[0].empty() && cl_zb[1].empty());
+  auto cl_zbf = cl.search_batch_filtered(q2, 2U, dim, 0U, 4U, filter_even_ids, nullptr, 2U);
+  CPP_CHECK(cl_zbf.size() == 2U && cl_zbf[0].empty() && cl_zbf[1].empty());
+  auto cl_zrb = cl.search_radius_batch(q2, 2U, dim, 10.0f, 0U, 4U, nullptr, nullptr, 2U);
+  CPP_CHECK(cl_zrb.size() == 2U && cl_zrb[0].empty() && cl_zrb[1].empty());
+  CPP_CHECK(cl.find_similar(1ULL, 0U, 4U).empty());
+  auto cl_zfsb = cl.find_similar_batch({1ULL, 2ULL}, 0U, 4U, 2U);
+  CPP_CHECK(cl_zfsb.size() == 2U && cl_zfsb[0].empty() && cl_zfsb[1].empty());
+  CPP_CHECK(cl.find_similar_radius(1ULL, 10.0f, 0U, 4U).empty());
+  auto cl_zfsrb = cl.find_similar_radius_batch({1ULL, 2ULL}, 10.0f, 0U, 4U, 2U);
+  CPP_CHECK(cl_zfsrb.size() == 2U && cl_zfsrb[0].empty() && cl_zfsrb[1].empty());
+
+  /* NBASE_ERR_NOT_FOUND, NBASE_ERR_DIM_MISMATCH & non-finite float guards */
+  const float qnan = std::numeric_limits<float>::quiet_NaN();
+  const float qinf = std::numeric_limits<float>::infinity();
+  std::vector<float> q_nan = q;
+  q_nan[0] = qnan;
+  std::vector<float> q_inf = q;
+  q_inf[0] = qinf;
+  CPP_CHECK_THROWS_STATUS(cl.get(9999ULL, dim), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.remove(9999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar(9999ULL, 3U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar(9999ULL, 0U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_radius(9999ULL, 10.0f, 5U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_radius(9999ULL, 10.0f, 0U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_batch({1ULL, 9999ULL}, 3U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(
+      cl.find_similar_radius_batch({1ULL, 9999ULL}, 10.0f, 5U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(cl.search({1.0f, 0.0f}, 3U, 4U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      cl.search_filtered({1.0f, 0.0f}, 3U, 4U, filter_even_ids), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      cl.search_radius({1.0f, 0.0f}, 10.0f, 5U, 4U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(cl.add(9998ULL, q_nan), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(cl.upsert(9998ULL, q_inf), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(cl.search(q_nan, 3U, 4U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(cl.search_radius(q, qnan, 5U, 4U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      cl.search_radius_batch(q2, 2U, dim, qinf, 5U, 4U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(cl.find_similar_radius(1ULL, qnan, 5U, 4U), NBASE_ERR_INVALID_ARG);
+
   cl.remove(101ULL);
   CPP_CHECK(cl.delete_batch({100ULL}) == 1U);
   cl.compact();
@@ -808,6 +854,44 @@ bool test_ivfpq_and_lsh() {
   CPP_CHECK(ivf.search_batch(q2, 2U, 3U, 4U, 2U).size() == 2U);
   CPP_CHECK(ivf.search_batch_filtered(q2, 2U, 3U, 4U, filter_even_ids, nullptr, 2U).size() == 2U);
 
+  /* k == 0 / max_results == 0 & error boundary cases on populated IvfPq */
+  const float qnan = std::numeric_limits<float>::quiet_NaN();
+  const float qinf = std::numeric_limits<float>::infinity();
+  std::vector<float> q_nan = q;
+  q_nan[0] = qnan;
+  std::vector<float> q_inf = q;
+  q_inf[0] = qinf;
+  CPP_CHECK(ivf.search(q, 0U, 4U).empty());
+  CPP_CHECK(ivf.search_filtered(q, 0U, 4U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(ivf.search_radius(q, 50.0f, 0U, 4U).empty());
+  auto ivf_zb = ivf.search_batch(q2, 2U, 0U, 4U, 2U);
+  CPP_CHECK(ivf_zb.size() == 2U && ivf_zb[0].empty() && ivf_zb[1].empty());
+  auto ivf_zbf = ivf.search_batch_filtered(q2, 2U, 0U, 4U, filter_even_ids, nullptr, 2U);
+  CPP_CHECK(ivf_zbf.size() == 2U && ivf_zbf[0].empty() && ivf_zbf[1].empty());
+  auto ivf_zrb = ivf.search_radius_batch(q2, 2U, 50.0f, 0U, 4U);
+  CPP_CHECK(ivf_zrb.size() == 2U && ivf_zrb[0].empty() && ivf_zrb[1].empty());
+  CPP_CHECK(ivf.find_similar(1ULL, 0U, 4U).empty());
+  auto ivf_zfsb = ivf.find_similar_batch({1ULL, 2ULL}, 0U, 4U, 2U);
+  CPP_CHECK(ivf_zfsb.size() == 2U && ivf_zfsb[0].empty() && ivf_zfsb[1].empty());
+  CPP_CHECK(ivf.find_similar_radius(1ULL, 50.0f, 0U, 4U).empty());
+  auto ivf_zfsrb = ivf.find_similar_radius_batch({1ULL, 2ULL}, 50.0f, 0U, 4U, 2U);
+  CPP_CHECK(ivf_zfsrb.size() == 2U && ivf_zfsrb[0].empty() && ivf_zfsrb[1].empty());
+  CPP_CHECK_THROWS_STATUS(ivf.reconstruct(9999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.remove(9999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar(9999ULL, 3U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar(9999ULL, 0U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar_radius(9999ULL, 50.0f, 5U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar_radius(9999ULL, 50.0f, 0U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar_batch({1ULL, 9999ULL}, 3U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(
+      ivf.find_similar_radius_batch({1ULL, 9999ULL}, 50.0f, 5U, 4U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(ivf.search_radius({1.0f, 0.0f}, 50.0f, 5U, 4U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(ivf.upsert(9998ULL, q_nan), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(ivf.search(q_inf, 3U, 4U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(ivf.search_radius(q, qnan, 5U, 4U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.search_radius_batch(q2, 2U, qinf, 5U, 4U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(ivf.find_similar_radius(1ULL, qnan, 5U, 4U), NBASE_ERR_INVALID_ARG);
+
   ivf.remove(101ULL);
   CPP_CHECK(ivf.delete_batch({100ULL}) == 1U);
   ivf.compact();
@@ -845,6 +929,44 @@ bool test_ivfpq_and_lsh() {
   CPP_CHECK(lsh.find_similar_radius_batch({1ULL, 2ULL}, 2.0f, 5U, 2U, 2U).size() == 2U);
   CPP_CHECK(lsh.search_batch(q2, 2U, dim, 3U, 2U, 2U).size() == 2U);
   CPP_CHECK(lsh.search_batch_filtered(q2, 2U, dim, 3U, 2U, filter_even_ids, nullptr, 2U).size() == 2U);
+
+  /* k == 0 / max_results == 0 & error boundary cases on populated Lsh */
+  CPP_CHECK(lsh.search(q, 0U, 2U).empty());
+  CPP_CHECK(lsh.search_filtered(q, 0U, 2U, filter_even_ids, nullptr).empty());
+  CPP_CHECK(lsh.search_radius(q, 2.0f, 0U, 2U).empty());
+  auto lsh_zb = lsh.search_batch(q2, 2U, dim, 0U, 2U, 2U);
+  CPP_CHECK(lsh_zb.size() == 2U && lsh_zb[0].empty() && lsh_zb[1].empty());
+  auto lsh_zbf = lsh.search_batch_filtered(q2, 2U, dim, 0U, 2U, filter_even_ids, nullptr, 2U);
+  CPP_CHECK(lsh_zbf.size() == 2U && lsh_zbf[0].empty() && lsh_zbf[1].empty());
+  auto lsh_zrb = lsh.search_radius_batch(q2, 2U, dim, 2.0f, 0U, 2U, nullptr, nullptr, 2U);
+  CPP_CHECK(lsh_zrb.size() == 2U && lsh_zrb[0].empty() && lsh_zrb[1].empty());
+  CPP_CHECK(lsh.find_similar(1ULL, 0U, 2U).empty());
+  auto lsh_zfsb = lsh.find_similar_batch({1ULL, 2ULL}, 0U, 2U, 2U);
+  CPP_CHECK(lsh_zfsb.size() == 2U && lsh_zfsb[0].empty() && lsh_zfsb[1].empty());
+  CPP_CHECK(lsh.find_similar_radius(1ULL, 2.0f, 0U, 2U).empty());
+  auto lsh_zfsrb = lsh.find_similar_radius_batch({1ULL, 2ULL}, 2.0f, 0U, 2U, 2U);
+  CPP_CHECK(lsh_zfsrb.size() == 2U && lsh_zfsrb[0].empty() && lsh_zfsrb[1].empty());
+  CPP_CHECK_THROWS_STATUS(lsh.get(9999ULL, dim), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.remove(9999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar(9999ULL, 3U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar(9999ULL, 0U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_radius(9999ULL, 2.0f, 5U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_radius(9999ULL, 2.0f, 0U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_batch({1ULL, 9999ULL}, 3U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(
+      lsh.find_similar_radius_batch({1ULL, 9999ULL}, 2.0f, 5U, 2U), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(lsh.search({1.0f, 0.0f}, 3U, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      lsh.search_filtered({1.0f, 0.0f}, 3U, 2U, filter_even_ids), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(
+      lsh.search_radius({1.0f, 0.0f}, 2.0f, 5U, 2U), NBASE_ERR_DIM_MISMATCH);
+  CPP_CHECK_THROWS_STATUS(lsh.add(9998ULL, q_nan), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(lsh.upsert(9998ULL, q_inf), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(lsh.search(q_nan, 3U, 2U), NBASE_ERR_INVALID_VECTOR);
+  CPP_CHECK_THROWS_STATUS(lsh.search_radius(q, qnan, 5U, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(
+      lsh.search_radius_batch(q2, 2U, dim, qinf, 5U, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(lsh.find_similar_radius(1ULL, qnan, 5U, 2U), NBASE_ERR_INVALID_ARG);
 
   lsh.remove(201ULL);
   CPP_CHECK(lsh.delete_batch({200ULL}) == 1U);
