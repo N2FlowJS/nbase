@@ -1672,9 +1672,48 @@ static void test_http_server_exists_batch_and_radius_endpoint(void) {
   ASSERT_TRUE(strstr(r.body, "\"text\":\"radius match\"") != NULL);
   free(r.body);
 
-  /* Error cases */
-  ASSERT_TRUE(http_req(port, "POST", "/api/search/radius", NULL, "{\"query\":[1,0,0]}", &r));
-  ASSERT_EQ_I64(r.status, 400);
+  /* Error cases & boundary validation */
+  const char *bad_radius_reqs[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"query\":[1,0,0]}",
+      "{\"query\":\"bad\",\"maxDistance\":0.5}",
+      "{\"query\":[1,0],\"maxDistance\":0.5}",
+      "{\"query\":[1,0,0],\"maxDistance\":null}",
+      "{\"query\":[1,0,0],\"maxDistance\":1e40}",
+      "{\"query\":[1,0,0],\"maxDistance\":0.5,\"maxResults\":0}",
+      "{\"query\":[1,0,0],\"maxDistance\":0.5,\"maxResults\":10001}",
+      "{\"query\":[1,0,0],\"maxDistance\":0.5,\"maxResults\":1.5}",
+      "{\"query\":[1,0,0],\"maxDistance\":0.5,\"filters\":[{\"bad\":1}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_radius_reqs) / sizeof(bad_radius_reqs[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/radius", NULL, bad_radius_reqs[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/radius",
+      NULL,
+      "{\"query\":[1,0,0],\"maxDistance\":-0.5,\"maxResults\":5}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/radius",
+      NULL,
+      "{\"query\":[1,0,0],\"maxDistance\":0.45,\"limit\":1}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":1") != NULL);
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "GET", "/api/search/radius", NULL, NULL, &r));
@@ -2681,6 +2720,60 @@ static void test_http_server_radius_batch_and_search_batch_max_distance(void) {
       "{\"queries\":[[1,0,0,0]],\"maxDistance\":\"bad\"}",
       &r));
   ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  const char *bad_radius_batch_reqs[] = {
+      "{bad",
+      "[1]",
+      "{\"queries\":[],\"maxDistance\":0.25}",
+      "{\"queries\":[[1,0]],\"maxDistance\":0.25}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":1e40}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"maxResults\":0}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"maxResults\":10001}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"maxResults\":1.5}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"threads\":-1}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"threads\":65}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"threads\":1.5}",
+      "{\"queries\":[[1,0,0,0]],\"maxDistance\":0.25,\"filters\":[{\"bad\":1}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_radius_batch_reqs) / sizeof(bad_radius_batch_reqs[0]); i++) {
+    ASSERT_TRUE(
+        http_req(port, "POST", "/api/search/radius/batch", NULL, bad_radius_batch_reqs[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/radius/batch",
+      NULL,
+      "{\"queries\":[[1,0,0,0],[0,0,0,1]],\"maxDistance\":0.25,\"limit\":2,\"threads\":0}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"queryCount\":2") != NULL && strstr(r.body, "\"id\":1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/radius/batch",
+      NULL,
+      "{\"queries\":[[1,0,0,0],[0,0,0,1]],\"maxDistance\":0.25,\"limit\":2,\"threads\":64}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"queryCount\":2") != NULL && strstr(r.body, "\"id\":1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/radius/batch",
+      NULL,
+      "{\"queries\":[[1,0,0,0],[0,0,0,1]],\"maxDistance\":-0.5,\"maxResults\":4}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[[],[]]") != NULL);
   free(r.body);
 
   /* 2. POST /api/search/batch with optional maxDistance */
