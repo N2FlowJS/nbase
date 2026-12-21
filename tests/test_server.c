@@ -2027,6 +2027,37 @@ static void test_http_server_text_and_hybrid_batch_search(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
+  const char *bad_text_batch[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"queries\":[]}",
+      "{\"queries\":[\"simd\"],\"k\":0}",
+      "{\"queries\":[\"simd\"],\"k\":10001}",
+      "{\"queries\":[\"simd\"],\"k\":1.5}",
+      "{\"queries\":[\"simd\"],\"threads\":-1}",
+      "{\"queries\":[\"simd\"],\"threads\":65}",
+      "{\"queries\":[\"simd\"],\"threads\":1.5}",
+      "{\"queries\":[\"simd\"],\"filters\":[{\"bad\":1}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_text_batch) / sizeof(bad_text_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/text/batch", NULL, bad_text_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/text/batch", NULL, "{\"queries\":[\"\",\"missingterm\"],\"k\":2,\"threads\":0}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"queryCount\":2") != NULL && strstr(r.body, "\"results\":[[],[]]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/text/batch", NULL, "{\"queries\":[\"simd hnsw\"],\"k\":2,\"threads\":64}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":10") != NULL);
+  free(r.body);
+
   /* 2. POST /api/search/hybrid/batch (mixed + uniform parallel fast path) */
   ASSERT_TRUE(http_req(
       port,
@@ -2069,6 +2100,58 @@ static void test_http_server_text_and_hybrid_batch_search(void) {
 
   ASSERT_TRUE(http_req(port, "POST", "/api/search/hybrid/batch", NULL, "{\"queries\":[{}]}", &r));
   ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  const char *bad_hybrid_batch[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"queries\":[]}",
+      "{\"queries\":[\"\"]}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"k\":0}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"k\":10001}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"k\":1.5}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"alpha\":-0.1}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"alpha\":1.1}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"alpha\":\"bad\"}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"rrfK\":0}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"rrfK\":-5}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"rrfK\":\"bad\"}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"threads\":-1}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"threads\":65}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"threads\":1.5}",
+      "{\"queries\":[{\"text\":\"simd\"}],\"filters\":[{\"bad\":1}]}",
+      "{\"queries\":[{\"query\":[1,0,0],\"text\":123}]}",
+      "{\"queries\":[{\"query\":[1,0],\"text\":\"simd\"}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_hybrid_batch) / sizeof(bad_hybrid_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/hybrid/batch", NULL, bad_hybrid_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/hybrid/batch",
+      NULL,
+      "{\"queries\":[{\"query\":[1,0,0],\"text\":\"simd\"},{\"query\":[0,0,1],\"text\":\"hybrid\"}],"
+      "\"k\":2,\"alpha\":0.0,\"threads\":0}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"queryCount\":2") != NULL && strstr(r.body, "\"id\":10") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/search/hybrid/batch",
+      NULL,
+      "{\"queries\":[{\"query\":[1,0,0],\"text\":\"simd\"},{\"query\":[0,0,1],\"text\":\"hybrid\"}],"
+      "\"k\":2,\"alpha\":1.0,\"threads\":64}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"queryCount\":2") != NULL && strstr(r.body, "\"id\":30") != NULL);
   free(r.body);
 
   /* 2b. POST /api/search/batch with includeMetadata/includeVectors/includeText flags */

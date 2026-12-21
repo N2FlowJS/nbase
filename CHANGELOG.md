@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `/api/search/text/batch` & `/api/search/hybrid/batch` Boundary Tests (`tests/test_server.c`)**:
+  - Expanded `test_http_server_text_and_hybrid_batch_search` to cover `queries` array/entry validation, `k` (`0`, `10001`, `1.5`), `alpha` (`-0.1`, `1.1`, `"bad"`, `0.0`, `1.0`), `rrfK` (`0`, `-5`, `"bad"`), `threads` (`-1`, `65`, `1.5`, `0`, `64`), invalid `filters`/JSON bodies, dimension mismatches (`400`), and empty/no-match text batches (`200`).
 - **HTTP `/api/search/radius` & `/api/search/radius/batch` Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_exists_batch_and_radius_endpoint` and `test_http_server_radius_batch_and_search_batch_max_distance` to cover `maxResults` / `limit` (`0`, `10001`, `1.5`, valid `limit` caps), `threads` (`-1`, `65`, `1.5`, `0`, `64`), float32 overflow/null `maxDistance` (`1e40`, `null`), query dimension mismatches and empty `queries`, invalid `filters` / JSON payloads (`400`), and `200` empty-match responses for negative Euclidean `maxDistance` (`-0.5`).
 - **Partitioned DB C11 Batch & Radius Boundary Contract Tests (`tests/test_partitioned.c`)**:
