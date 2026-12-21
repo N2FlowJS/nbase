@@ -510,6 +510,54 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   CPP_CHECK(mmap_db.stats().mmap_backed);
   nbase::Database wal_reopened = nbase::Database::open_wal(wal_dir);
   CPP_CHECK(wal_reopened.count() == 3ULL);
+
+  const std::string wal_file = wal_dir + "/wal.nbw";
+  struct stat wal_st;
+  CPP_CHECK(::stat(wal_file.c_str(), &wal_st) == 0 && wal_st.st_size == 64);
+
+  /* Mutate via upsert_batch, metadata/text batches, and delete_by_filter without checkpoint. */
+  wal_reopened.upsert_batch(
+      {1ULL, 10ULL, 11ULL},
+      {
+          0.9f, 0.1f, 0.0f, 0.0f,
+          0.0f, 1.0f, 0.0f, 0.0f,
+          0.0f, 0.0f, 1.0f, 0.0f,
+      },
+      4U);
+  nbase_meta_field_t wmeta10 = make_str_field("tier", "purge");
+  nbase_meta_field_t wmeta11 = make_str_field("tier", "keep");
+  wal_reopened.set_meta_batch({
+      {10ULL, &wmeta10, 1U},
+      {11ULL, &wmeta11, 1U},
+  });
+  wal_reopened.set_text_batch({10ULL, 11ULL}, {"wal temp doc", "wal durable replay doc"});
+  nbase_meta_cond_t purge_cond = make_str_cond("tier", NBASE_OP_EQ, "purge");
+  nbase_meta_filter_t purge_filter = {&purge_cond, 1U};
+  CPP_CHECK(wal_reopened.delete_by_filter(purge_filter) == 1U);
+  CPP_CHECK(::stat(wal_file.c_str(), &wal_st) == 0 && wal_st.st_size > 64);
+  wal_reopened.reset();
+
+  /* Reopen with open_wal before checkpoint -> replay restores mutations cleanly. */
+  nbase::Database wal_replayed = nbase::Database::open_wal(wal_dir);
+  CPP_CHECK(wal_replayed.count() == 4ULL);
+  CPP_CHECK(!wal_replayed.contains(10ULL) && wal_replayed.contains(11ULL));
+  std::vector<float> v1_replayed = wal_replayed.get(1ULL, 4U);
+  CPP_CHECK(v1_replayed.size() == 4U && std::fabs(v1_replayed[0] - 0.9f) < 1e-6f);
+  CPP_CHECK(wal_replayed.get_meta(1ULL, "tag").str == "alpha-prod");
+  CPP_CHECK(wal_replayed.get_meta(11ULL, "tier").str == "keep");
+  CPP_CHECK(wal_replayed.get_text(11ULL) == "wal durable replay doc");
+  auto wal_text_hits = wal_replayed.search_text("durable", 2U);
+  CPP_CHECK(!wal_text_hits.empty() && wal_text_hits[0].id == 11ULL);
+
+  /* Checkpoint truncates WAL back to 64-byte header while preserving replayed state. */
+  wal_replayed.wal_checkpoint();
+  CPP_CHECK(::stat(wal_file.c_str(), &wal_st) == 0 && wal_st.st_size == 64);
+  wal_replayed.reset();
+
+  nbase::Database wal_after_ckpt = nbase::Database::open_wal(wal_dir);
+  CPP_CHECK(wal_after_ckpt.count() == 4ULL);
+  CPP_CHECK(!wal_after_ckpt.contains(10ULL) && wal_after_ckpt.contains(11ULL));
+  CPP_CHECK(wal_after_ckpt.get_text(11ULL) == "wal durable replay doc");
   return true;
 }
 

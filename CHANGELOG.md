@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 `Database::open_wal` Replay & Checkpoint Tests (`tests/test_cpp.cpp`)**:
+  - Expanded `test_database_raii_crud_search_meta_text_and_wal` to exercise uncheckpointed `upsert_batch`, `set_meta_batch`, `set_text_batch`, and `delete_by_filter` across `Database::open_wal` crash/reopen replay, and verified `wal_checkpoint` resets `wal.nbw` to its 64-byte header while persisting replayed vectors, metadata, and searchable text across subsequent `open_wal`.
 - **C++17 `ClusteredDatabase`, `IvfPq` & `Lsh` Boundary Tests (`tests/test_cpp.cpp`)**:
   - Expanded `test_clustered_index` and `test_ivfpq_and_lsh` to cover `k == 0` / `max_results == 0` empty-result behavior across single, filtered, radius, batch, and find-similar queries alongside `NBASE_ERR_NOT_FOUND`, `NBASE_ERR_DIM_MISMATCH`, and non-finite (`NaN`/`INFINITY`) vector and radius validation.
 - **HNSW All-Tombstone Single-DB Reload & Reinsert Tests (`tests/test_db.c`)**:
