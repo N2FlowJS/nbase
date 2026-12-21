@@ -819,6 +819,12 @@ static void test_pdb_find_similar_batch_multi_partition_and_tsan(void) {
   ASSERT_STATUS(nbase_pdb_find_similar_batch(pdb, qids, 2U, 0U, NULL, NULL, zcnt), NBASE_OK);
   ASSERT_EQ_U64(zcnt[0], 0ULL);
   ASSERT_EQ_U64(zcnt[1], 0ULL);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_batch(pdb, qids, 2U, 0U, NULL, NULL, NULL), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_batch(pdb, qids, 2U, k, NULL, NULL, bcnts), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_batch(pdb, bad_qids, 2U, 0U, NULL, NULL, zcnt), NBASE_ERR_NOT_FOUND);
 
   /* Filtered + metric override across resident and evicted partitions */
   nbase_meta_cond_t cond = {"even", NBASE_OP_EQ, {.type = NBASE_META_BOOL, .as = {.b = true}}};
@@ -952,11 +958,35 @@ static void test_pdb_search_radius_batch_multi_partition_and_tsan(void) {
   ASSERT_STATUS(
       nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, NAN, max_res, NULL, bres, bcnts),
       NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, INFINITY, max_res, NULL, bres, bcnts),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, 1.0f, 0U, NULL, NULL, NULL),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, 1.0f, max_res, NULL, NULL, bcnts),
+      NBASE_ERR_INVALID_ARG);
   queries[dim] = NAN;
   ASSERT_STATUS(
       nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, 1.0f, max_res, NULL, bres, bcnts),
       NBASE_ERR_INVALID_VECTOR);
+  queries[dim] = -INFINITY;
+  zc[0] = 3U;
+  zc[1] = 4U;
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, 1.0f, 0U, NULL, NULL, zc),
+      NBASE_ERR_INVALID_VECTOR);
+  ASSERT_EQ_U64(zc[0], 0ULL);
+  ASSERT_EQ_U64(zc[1], 0ULL);
   memcpy(queries + (size_t)dim, vecs + (size_t)12U * (size_t)dim, (size_t)dim * sizeof(float));
+  bcnts[0] = 9U;
+  bcnts[1] = 8U;
+  ASSERT_STATUS(
+      nbase_pdb_search_radius_batch(pdb, queries, 2U, dim, -1.0f, max_res, NULL, bres, bcnts),
+      NBASE_OK);
+  ASSERT_EQ_U64(bcnts[0], 0ULL);
+  ASSERT_EQ_U64(bcnts[1], 0ULL);
 
   nbase_meta_cond_t cond = {"even", NBASE_OP_EQ, {.type = NBASE_META_BOOL, .as = {.b = true}}};
   nbase_meta_filter_t flt = {&cond, 1U};
@@ -1410,13 +1440,37 @@ static void test_pdb_find_similar_radius_batch_multi_partition_and_tsan(void) {
   uint32_t cnts[2] = {0};
 
   ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, NULL, 0U, 0.5f, 4U, NULL, NULL, NULL), NBASE_OK);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, 0.5f, 0U, NULL, NULL, NULL),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, 0.5f, 4U, NULL, NULL, cnts),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
       nbase_pdb_find_similar_radius_batch(pdb, bad_ids, 2U, 0.5f, 4U, NULL, res, cnts),
+      NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, bad_ids, 2U, 0.5f, 0U, NULL, NULL, cnts),
       NBASE_ERR_NOT_FOUND);
   ASSERT_STATUS(
       nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, NAN, 4U, NULL, res, cnts),
       NBASE_ERR_INVALID_ARG);
   ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, INFINITY, 4U, NULL, res, cnts),
+      NBASE_ERR_INVALID_ARG);
+  cnts[0] = 7U;
+  cnts[1] = 8U;
+  ASSERT_STATUS(
       nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, 0.5f, 0U, NULL, NULL, cnts), NBASE_OK);
+  ASSERT_EQ_U64(cnts[0], 0ULL);
+  ASSERT_EQ_U64(cnts[1], 0ULL);
+  cnts[0] = 5U;
+  cnts[1] = 6U;
+  ASSERT_STATUS(
+      nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, -1.0f, 4U, NULL, res, cnts), NBASE_OK);
+  ASSERT_EQ_U64(cnts[0], 0ULL);
+  ASSERT_EQ_U64(cnts[1], 0ULL);
 
   ASSERT_STATUS(
       nbase_pdb_find_similar_radius_batch(pdb, qids, 2U, 0.35f, 4U, NULL, res, cnts), NBASE_OK);
@@ -1941,10 +1995,26 @@ static void test_pdb_search_batch_heavy_lru_eviction_and_tsan(void) {
   ASSERT_TRUE(all_cnt > 0U && all_cnt <= 31U);
 
   /* Verify non-finite query validation even when k == 0 and missing ID rejection for k == 0. */
+  uint32_t zcnts[2] = {99U, 88U};
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, 2U, dim, 0U, &popts, NULL, zcnts), NBASE_OK);
+  ASSERT_EQ_U64(zcnts[0], 0ULL);
+  ASSERT_EQ_U64(zcnts[1], 0ULL);
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, 2U, dim, 0U, &popts, NULL, NULL),
+      NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, queries, 2U, dim, k, &popts, NULL, zcnts),
+      NBASE_ERR_INVALID_ARG);
   float bad_q[8] = {0};
   bad_q[0] = NAN;
   uint32_t zcnt = 99U;
   ASSERT_STATUS(nbase_pdb_search_batch(pdb, bad_q, 1U, dim, 0U, &popts, NULL, &zcnt), NBASE_ERR_INVALID_VECTOR);
+  ASSERT_EQ_U64(zcnt, 0ULL);
+  bad_q[0] = -INFINITY;
+  ASSERT_STATUS(
+      nbase_pdb_search_batch(pdb, bad_q, 1U, dim, k, &popts, bres, &zcnt),
+      NBASE_ERR_INVALID_VECTOR);
   uint64_t missing_id = 999999ULL;
   ASSERT_STATUS(nbase_pdb_find_similar_batch(pdb, &missing_id, 1U, 0U, &popts, NULL, &zcnt), NBASE_ERR_NOT_FOUND);
 

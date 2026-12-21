@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Partitioned DB C11 Batch & Radius Boundary Contract Tests (`tests/test_partitioned.c`)**:
+  - Expanded `test_pdb_find_similar_batch`, `test_pdb_search_radius_batch`, `test_pdb_find_similar_radius_batch_and_tsan`, and `test_pdb_search_batch_heavy_lru_eviction_and_tsan` to verify `NBASE_ERR_INVALID_ARG` for NULL `out_counts`/`out_results` and `INFINITY` radii, `NBASE_ERR_INVALID_VECTOR` for `NAN`/`-INFINITY` queries even when `k == 0` or `max_results == 0`, full `out_counts` zeroing when `k == 0`/`max_results == 0`, `NBASE_ERR_NOT_FOUND` on missing IDs when `k == 0`/`max_results == 0`, and zero-hit `NBASE_OK` results for negative radii (`-1.0f`).
 - **HTTP `/api/vectors/:id/similar` & `/api/search/similar` Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_similar_max_distance` to cover `k` range/type validation (`0`, `10001`, float, non-numeric), non-finite/overflow `maxDistance` (`""`, `Infinity`, `-Infinity`, `1e40`, `null`), `threads` boundary values (`0`, `64`, fractional `1.5`), invalid `filters`/JSON bodies (`400`), missing source IDs with `maxDistance` (`404`), `405` method checks, and `200` empty-match responses for non-positive `maxDistance` (`-0.5`, `0`).
 - **C++17 `Database`, `Bm25`, `Sq8`, `Bq` & `Pq` Boundary Tests (`tests/test_cpp.cpp`)**:
