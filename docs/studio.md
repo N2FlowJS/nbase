@@ -76,7 +76,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, maximum distance for vector/radius batches, hybrid `rrfK`, optional metadata and searchable text in results for all batch modes, and optional vectors in results). Text and hybrid batches enable searchable text by default, and the toggle is honoured for every batch mode.
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
-- Interactive API playground covering the endpoint surface, including `HEAD`, per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
+- Interactive API playground covering the endpoint surface, including `HEAD` existence checks for `/health`, vectors, per-ID metadata, and per-ID text, plus per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
 - Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
 
 Studio splits export and batch-search requests when the server response limit requires it. Exports and **Select all** scoped to a metadata filter collect matching IDs page by page through `POST /api/search/metadata`, so the filter is applied by the server rather than the browser; exports then request those IDs as NDJSON chunks. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.

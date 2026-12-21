@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HNSW All-Tombstone Single-DB Reload & Reinsert Tests (`tests/test_db.c`)**:
+  - Added `test_db_hnsw_all_tombstone_reload_and_reinsert` verifying `nbase_open` and `nbase_open_mmap` load all-tombstoned HNSW graphs (`hnsw_max_level == -1`, `active_vectors == 0`) without triggering `.corrupt.` backup recovery, return 0 search results, and support subsequent `nbase_add`, `nbase_search`, `nbase_compact`, and reload cleanly.
+- **Studio API Explorer `HEAD` Presets (`studio/index.html`, `studio/app.js`, `docs/studio.md`)**:
+  - Added **Check vector exists (HEAD)**, **Check one metadata (HEAD)**, and **Check one text (HEAD)** presets for `HEAD /api/vectors/:id`, `HEAD /api/vectors/:id/metadata`, and `HEAD /api/vectors/:id/text`, completing the API explorer's `HEAD` endpoint coverage.
+  - Presets set the method and path directly, hide the JSON body field, and report `200`/`404` status through the existing response panel.
 - **HTTP `include*` Flag Parity & Validation Tests (`tests/test_server.c`)**:
   - Added `test_http_server_include_flags_toggles_and_validation` verifying independent `includeMetadata`, `includeText`, and `includeVectors` combinations (including explicit `false` fields) and `400` type validation across `/api/rerank`, `/api/search/batch`, `/api/search/radius/batch`, `/api/search/text/batch`, `/api/search/hybrid/batch`, `/api/search/similar`, and `/api/vectors/:id/similar`.
 - **Documentation Sync for Studio, Docker Backup Tooling & Contributor Workflows (`docs/studio.md`, `CONTRIBUTING.md`, `docs/contributing.md`)**:
