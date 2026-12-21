@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `/api/vectors/:id/similar` & `/api/search/similar` Boundary Tests (`tests/test_server.c`)**:
+  - Expanded `test_http_server_similar_max_distance` to cover `k` range/type validation (`0`, `10001`, float, non-numeric), non-finite/overflow `maxDistance` (`""`, `Infinity`, `-Infinity`, `1e40`, `null`), `threads` boundary values (`0`, `64`, fractional `1.5`), invalid `filters`/JSON bodies (`400`), missing source IDs with `maxDistance` (`404`), `405` method checks, and `200` empty-match responses for non-positive `maxDistance` (`-0.5`, `0`).
 - **C++17 `Database`, `Bm25`, `Sq8`, `Bq` & `Pq` Boundary Tests (`tests/test_cpp.cpp`)**:
   - Expanded `test_database_raii_crud_search_meta_text_and_wal` and `test_quantizers_bm25_and_http_server` to cover `k == 0` / `max_results == 0` across vector, radius, text, hybrid, find-similar, rerank, and BM25 queries alongside `NBASE_ERR_NOT_FOUND`, `NBASE_ERR_DIM_MISMATCH`, quantizer buffer size validation (`NBASE_ERR_INVALID_ARG`), and `NaN`/`INFINITY` vector/radius guards (`NBASE_ERR_INVALID_VECTOR` / `NBASE_ERR_INVALID_ARG`).
 - **C11 Index `search_batch_filtered` & `search_radius_batch` Boundary Tests (`tests/test_clustered.c`, `tests/test_ivfpq.c`, `tests/test_lsh.c`)**:

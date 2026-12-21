@@ -2829,6 +2829,99 @@ static void test_http_server_similar_max_distance(void) {
   ASSERT_EQ_I64(r.status, 404);
   free(r.body);
 
+  /* 4. Additional GET/POST /api/vectors/:id/similar & POST /api/search/similar boundaries */
+  const char *bad_get_similar[] = {
+      "/api/vectors/1/similar?k=0",
+      "/api/vectors/1/similar?k=10001",
+      "/api/vectors/1/similar?k=abc",
+      "/api/vectors/1/similar?maxDistance=",
+      "/api/vectors/1/similar?maxDistance=Infinity",
+      "/api/vectors/1/similar?maxDistance=-Infinity",
+      "/api/vectors/1/similar?maxDistance=1e40",
+  };
+  for (size_t i = 0; i < sizeof(bad_get_similar) / sizeof(bad_get_similar[0]); i++) {
+    ASSERT_TRUE(http_req(port, "GET", bad_get_similar[i], NULL, NULL, &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/999/similar?k=4&maxDistance=0.3", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/1/similar?k=4&maxDistance=-0.5", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/1/similar?k=4&maxDistance=0", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  const char *bad_post_similar_single[] = {
+      "{bad",
+      "[1]",
+      "{\"k\":0}",
+      "{\"k\":10001}",
+      "{\"k\":1.5}",
+      "{\"filters\":[{\"bad\":1}]}",
+      "{\"maxDistance\":null}",
+  };
+  for (size_t i = 0; i < sizeof(bad_post_similar_single) / sizeof(bad_post_similar_single[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/1/similar", NULL, bad_post_similar_single[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/vectors/999/similar", NULL, "{\"k\":4,\"maxDistance\":0.3}", &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/vectors/1/similar", NULL, "{\"k\":4,\"maxDistance\":-0.5}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  const char *bad_post_similar_batch[] = {
+      "{bad",
+      "[1]",
+      "{\"ids\":[1],\"k\":0}",
+      "{\"ids\":[1],\"k\":10001}",
+      "{\"ids\":[1],\"k\":1.5}",
+      "{\"ids\":[1],\"threads\":1.5}",
+      "{\"ids\":[1],\"filters\":[{\"bad\":1}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_post_similar_batch) / sizeof(bad_post_similar_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/search/similar", NULL, bad_post_similar_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/similar", NULL, "{\"ids\":[1,5],\"k\":4,\"maxDistance\":0.3,\"threads\":0}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":2") != NULL && strstr(r.body, "\"id\":4") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/similar", NULL, "{\"ids\":[1,5],\"k\":4,\"maxDistance\":0.3,\"threads\":64}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":2") != NULL && strstr(r.body, "\"id\":4") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/search/similar", NULL, "{\"ids\":[1,5],\"k\":4,\"maxDistance\":-0.5}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[[],[]]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/search/similar", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }
