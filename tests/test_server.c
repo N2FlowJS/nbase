@@ -3162,6 +3162,131 @@ static void test_http_server_include_flags_toggles_and_validation(void) {
   nbase_close(db);
 }
 
+static void test_http_server_import_export_edge_cases(void) {
+  nbase_config_t cfg = nbase_config_default(3U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+
+  http_resp_t r;
+  /* 1. Export on empty DB (GET and POST unfiltered / filtered) returns 200 with empty NDJSON body. */
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/export", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_EQ_U64(r.body_len, 0ULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/export", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_EQ_U64(r.body_len, 0ULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/vectors/export", NULL, "{\"filters\":{\"env\":\"prod\"}}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_EQ_U64(r.body_len, 0ULL);
+  free(r.body);
+
+  /* 2. Whitespace-only NDJSON import succeeds with imported=0 and keeps DB empty. */
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/import", NULL, "  \r\n\t \n", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"imported\":0") != NULL);
+  free(r.body);
+
+  /* 3. Import validation / preflight rejections must not partially write records. */
+  const struct {
+    const char *path;
+    const char *body;
+    int expected_status;
+  } bad_imports[] = {
+      {"/api/vectors/import?threads=65", "{\"id\":1,\"vector\":[1,0,0]}\n", 400},
+      {"/api/vectors/import?threads=abc", "{\"id\":1,\"vector\":[1,0,0]}\n", 400},
+      {"/api/vectors/import", "[1,2,3]\n", 400},
+      {"/api/vectors/import", "{\"vector\":[1,0,0]}\n", 400},
+      {"/api/vectors/import", "{\"id\":-1,\"vector\":[1,0,0]}\n", 400},
+      {"/api/vectors/import", "{\"id\":1,\"vector\":[1,0,0],\"text\":123}\n", 400},
+      {"/api/vectors/import", "{\"id\":1,\"vector\":[1,0]}\n", 400},
+      {"/api/vectors/import",
+       "{\"id\":1,\"vector\":[1,0,0]}\n"
+       "{\"id\":2,\"vector\":[0,1,0],\"metadata\":{\"nested\":{\"a\":1}}}\n",
+       400},
+      {"/api/vectors/import",
+       "{\"id\":1,\"vector\":[1,0,0]}\n"
+       "{\"id\":1,\"vector\":[0,1,0]}\n",
+       409},
+  };
+  for (size_t i = 0; i < sizeof(bad_imports) / sizeof(bad_imports[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", bad_imports[i].path, NULL, bad_imports[i].body, &r));
+    ASSERT_EQ_I64(r.status, bad_imports[i].expected_status);
+    free(r.body);
+  }
+  uint64_t cnt = 99ULL;
+  ASSERT_STATUS(nbase_count(db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  /* 4. Valid threaded import + non-upsert conflict against existing ID leaves DB intact. */
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/vectors/import?threads=2",
+      NULL,
+      "{\"id\":10,\"vector\":[1,0,0],\"metadata\":{\"env\":\"prod\"}}\n"
+      "{\"id\":20,\"vector\":[0,1,0],\"metadata\":{\"env\":\"dev\"}}\n",
+      &r));
+  ASSERT_EQ_I64(r.status, 201);
+  ASSERT_TRUE(strstr(r.body, "\"imported\":2") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/vectors/import",
+      NULL,
+      "{\"id\":99,\"vector\":[0,0,1]}\n"
+      "{\"id\":10,\"vector\":[1,0,0]}\n",
+      &r));
+  ASSERT_EQ_I64(r.status, 409);
+  free(r.body);
+  ASSERT_TRUE(!nbase_contains(db, 99ULL));
+  ASSERT_STATUS(nbase_count(db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 2ULL);
+
+  /* 5. Populated export 0-match filter/ids & validation errors (400). */
+  const char *zero_exports[] = {
+      "{\"filters\":{\"env\":\"staging\"}}",
+      "{\"ids\":[999,1000]}",
+      "{\"ids\":[20],\"filters\":{\"env\":\"prod\"}}",
+  };
+  for (size_t i = 0; i < sizeof(zero_exports) / sizeof(zero_exports[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/export", NULL, zero_exports[i], &r));
+    ASSERT_EQ_I64(r.status, 200);
+    ASSERT_EQ_U64(r.body_len, 0ULL);
+    free(r.body);
+  }
+
+  const char *bad_exports[] = {
+      "{bad",
+      "[1,2]",
+      "{\"includeVectors\":\"yes\"}",
+      "{\"includeMetadata\":123}",
+      "{\"includeText\":\"bad\"}",
+  };
+  for (size_t i = 0; i < sizeof(bad_exports) / sizeof(bad_exports[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/export", NULL, bad_exports[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_concurrent_clients_tsan);
@@ -3190,4 +3315,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_search_metadata_pagination);
   RUN_TEST(test_http_server_meta_prefix_suffix_filters);
   RUN_TEST(test_http_server_include_flags_toggles_and_validation);
+  RUN_TEST(test_http_server_import_export_edge_cases);
 }

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `POST /api/vectors/import` & `GET/POST /api/vectors/export` Edge-Case Tests (`tests/test_server.c`)**:
+  - Added `test_http_server_import_export_edge_cases` covering empty-DB NDJSON exports, zero-match metadata filters and ID intersections, `400` validation for invalid `include*` flags and export JSON bodies, whitespace-only imports, invalid `?threads` / NDJSON lines / metadata schema / dimension mismatches, and `409` duplicate/existing ID conflicts without partial writes.
 - **C++17 `Database::open_wal` Replay & Checkpoint Tests (`tests/test_cpp.cpp`)**:
   - Expanded `test_database_raii_crud_search_meta_text_and_wal` to exercise uncheckpointed `upsert_batch`, `set_meta_batch`, `set_text_batch`, and `delete_by_filter` across `Database::open_wal` crash/reopen replay, and verified `wal_checkpoint` resets `wal.nbw` to its 64-byte header while persisting replayed vectors, metadata, and searchable text across subsequent `open_wal`.
 - **C++17 `ClusteredDatabase`, `IvfPq` & `Lsh` Boundary Tests (`tests/test_cpp.cpp`)**:
