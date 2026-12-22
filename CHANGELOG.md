@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Batch & Radius Search Integration Tests (`tests/test_nbased.py`)**:
+  - Added `test_batch_and_radius_search_endpoints` exercising parallel `POST /api/search/batch`, `/api/search/radius`, `/api/search/radius/batch`, `/api/search/text/batch`, and `/api/search/hybrid/batch` (both packed vector+text queries and mixed text-only fallback) with `threads`, `filters`, `maxDistance`, `skipCache`, and `include*` flags on a live `nbased` daemon.
 - **Expanded `nbase-cli` 64-Bit Boundary Query, Graph, Filter & Export/Import Round-Trip Coverage (`tests/test_cli.py`)**:
   - Added `test_uint64_boundary_queries_export_import_and_graph` verifying IDs `0` and `18446744073709551615` (`UINT64_MAX`) across `count --filter`, `search-meta`, `search-text`, `search-hybrid`, `rerank` (`diversity` and `weighted`), filtered `relationships` and `communities`, filtered NDJSON `export` -> bare numeric `import` round-trips, and `delete-by-filter`.
 - **Expanded `nbased` Upsert, Text, Hybrid & Graph Integration Tests (`tests/test_nbased.py`)**:

@@ -1098,6 +1098,200 @@ class NbasedIntegrationTests(unittest.TestCase):
                 verify_queries(port2)
                 self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
 
+    def test_batch_and_radius_search_endpoints(self) -> None:
+        args = [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--dim",
+            "3",
+            "--metric",
+            "euclidean",
+            "--workers",
+            "2",
+            "--cache-size",
+            "16",
+        ]
+        with NbasedProcess(args) as daemon:
+            port = daemon.wait_ready()
+
+            code, _, added = request_json(
+                port,
+                "POST",
+                "/api/vectors",
+                payload={
+                    "vectors": [
+                        {
+                            "id": 1,
+                            "vector": [1.0, 0.0, 0.0],
+                            "metadata": {"ns": "a", "tier": 1},
+                            "text": "fast consensus raft",
+                        },
+                        {
+                            "id": 2,
+                            "vector": [0.9, 0.1, 0.0],
+                            "metadata": {"ns": "a", "tier": 2},
+                            "text": "paxos replication log",
+                        },
+                        {
+                            "id": 3,
+                            "vector": [0.0, 1.0, 0.0],
+                            "metadata": {"ns": "b", "tier": 1},
+                            "text": "vector quantizer codebook",
+                        },
+                        {
+                            "id": 4,
+                            "vector": [0.0, 0.0, 1.0],
+                            "metadata": {"ns": "b", "tier": 2},
+                            "text": "hnsw graph traversal",
+                        },
+                    ]
+                },
+            )
+            self.assertIn(code, (200, 201))
+            self.assertTrue(added["success"])
+
+            # Parallel POST /api/search/batch with maxDistance + include flags
+            code, _, sbatch = request_json(
+                port,
+                "POST",
+                "/api/search/batch",
+                payload={
+                    "queries": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    "k": 3,
+                    "maxDistance": 0.5,
+                    "threads": 2,
+                    "includeMetadata": True,
+                    "includeVectors": True,
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual([r["id"] for r in sbatch["results"][0]], [1, 2])
+            self.assertEqual([r["id"] for r in sbatch["results"][1]], [3])
+            self.assertEqual(sbatch["results"][0][0]["metadata"]["ns"], "a")
+            self.assertEqual(sbatch["results"][0][0]["text"], "fast consensus raft")
+            self.assertEqual(sbatch["results"][0][0]["vector"], [1.0, 0.0, 0.0])
+
+            # Filtered POST /api/search/batch restricts candidates to ns=a
+            code, _, fbatch = request_json(
+                port,
+                "POST",
+                "/api/search/batch",
+                payload={
+                    "queries": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    "k": 3,
+                    "maxDistance": 0.5,
+                    "threads": 2,
+                    "filters": {"ns": "a"},
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual([r["id"] for r in fbatch["results"][0]], [1, 2])
+            self.assertEqual(fbatch["results"][1], [])
+
+            # POST /api/search/radius with metadata filter and skipCache
+            code, _, srad = request_json(
+                port,
+                "POST",
+                "/api/search/radius",
+                payload={
+                    "query": [1.0, 0.0, 0.0],
+                    "maxDistance": 0.3,
+                    "maxResults": 5,
+                    "skipCache": True,
+                    "includeMetadata": True,
+                    "includeText": False,
+                    "filters": [{"key": "ns", "op": "EQ", "value": "a"}],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(srad["count"], 2)
+            self.assertEqual([r["id"] for r in srad["results"]], [1, 2])
+            self.assertNotIn("text", srad["results"][0])
+
+            # Parallel POST /api/search/radius/batch
+            code, _, rbatch = request_json(
+                port,
+                "POST",
+                "/api/search/radius/batch",
+                payload={
+                    "queries": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                    "maxDistance": 0.3,
+                    "limit": 5,
+                    "threads": 2,
+                    "includeMetadata": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(rbatch["queryCount"], 2)
+            self.assertEqual([r["id"] for r in rbatch["results"][0]], [1, 2])
+            self.assertEqual([r["id"] for r in rbatch["results"][1]], [4])
+
+            # Parallel POST /api/search/text/batch with metadata filter
+            code, _, tbatch = request_json(
+                port,
+                "POST",
+                "/api/search/text/batch",
+                payload={
+                    "queries": ["consensus raft", "graph traversal"],
+                    "k": 2,
+                    "threads": 2,
+                    "filters": {"ns": "a"},
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(tbatch["queryCount"], 2)
+            self.assertEqual(tbatch["results"][0][0]["id"], 1)
+            self.assertEqual(tbatch["results"][0][0]["text"], "fast consensus raft")
+            self.assertEqual(tbatch["results"][1], [])
+
+            # Parallel POST /api/search/hybrid/batch (packed vectors & mixed text-only fallback)
+            code, _, hbatch = request_json(
+                port,
+                "POST",
+                "/api/search/hybrid/batch",
+                payload={
+                    "queries": [
+                        {"query": [1.0, 0.0, 0.0], "text": "consensus"},
+                        {"query": [0.0, 0.0, 1.0], "text": "graph"},
+                    ],
+                    "k": 2,
+                    "alpha": 0.5,
+                    "rrfK": 60,
+                    "threads": 2,
+                    "includeMetadata": True,
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(hbatch["queryCount"], 2)
+            self.assertEqual(hbatch["results"][0][0]["id"], 1)
+            self.assertEqual(hbatch["results"][1][0]["id"], 4)
+            self.assertEqual(hbatch["results"][1][0]["metadata"]["ns"], "b")
+
+            code, _, hmixed = request_json(
+                port,
+                "POST",
+                "/api/search/hybrid/batch",
+                payload={
+                    "queries": [
+                        {"query": [1.0, 0.0, 0.0], "text": "raft"},
+                        {"text": "quantizer codebook"},
+                    ],
+                    "k": 2,
+                    "threads": 2,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(hmixed["queryCount"], 2)
+            self.assertEqual(hmixed["results"][0][0]["id"], 1)
+            self.assertEqual(hmixed["results"][1][0]["id"], 3)
+
+            self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
