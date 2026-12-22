@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Automated `nbase-cli` CTest Suite (`tests/test_cli.py`, `CMakeLists.txt`)**:
+  - Added a dependency-free Python `unittest` suite exercising `nbase-cli` across `version`, `init`, `info`, vector CRUD & patching (`add`, `upsert`, `patch`, `patch-batch`, `get`, `get-batch`, `exists`, `list`, `count`, `delete`, `delete-batch`, `delete-by-filter`), metadata & text batch commands, vector/text/hybrid/metadata search, `find-similar`, graph analytics, `distance`, `rerank`, NDJSON `import`/`export`, `compact`/`rebuild`, and usage/validation error exit codes.
+  - Registered `cli_suite` in `CMakeLists.txt` when `NBASE_BUILD_APPS=ON` and Python 3.10+ is available.
 - **HTTP `/api/vectors` List, Upsert/Get, Count, Exists & Batch Metadata/Text Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_upsert_and_get_batch`, `test_http_server_list_vectors_and_radius_search`, `test_http_server_count_and_resource_crud`, and `test_http_server_attr_batch_get_and_include_defaults` to cover `GET /api/vectors` `offset`/`limit` bounds and defaults, `/api/vectors/upsert` & `/api/vectors/get` payload/dimension/flag validation, `/api/vectors/count` & `/api/vectors/exists` empty/zero-match/malformed bodies, and `POST`/`PATCH`/`DELETE` batch metadata and text validation plus `405` method routing.
 - **HTTP `/api/vectors/:id`, `/api/vectors/patch`, `/api/distance` & `/api/rerank` Boundary Tests (`tests/test_server.c`)**:

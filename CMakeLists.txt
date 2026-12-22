@@ -140,12 +140,22 @@ if(NBASE_BUILD_TESTS)
     add_test(NAME nbase_cpp_suite COMMAND test_nbase_cpp)
   endif()
 
-  if(NOT NBASE_ENABLE_SANITIZERS AND NOT NBASE_ENABLE_TSAN)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.10")
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.10")
+    if(NOT NBASE_ENABLE_SANITIZERS AND NOT NBASE_ENABLE_TSAN)
       add_test(
         NAME docker_backup_suite
         COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/docker/tests -v
+      )
+    endif()
+    if(NBASE_BUILD_APPS)
+      add_test(
+        NAME cli_suite
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py
+      )
+      set_tests_properties(
+        cli_suite
+        PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>"
       )
     endif()
   endif()

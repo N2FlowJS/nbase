@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Dependency-free integration tests for the nbase-cli binary."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+def find_cli_binary() -> str:
+    env_bin = os.environ.get("NBASE_CLI_BIN")
+    if env_bin:
+        return env_bin
+    repo_root = Path(__file__).resolve().parent.parent
+    candidates = [
+        Path("/tmp/nbase-auto/nbase-cli"),
+        Path("/tmp/nbase-release/nbase-cli"),
+        repo_root / "build" / "nbase-cli",
+    ]
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    raise RuntimeError(
+        "nbase-cli binary not found; set NBASE_CLI_BIN or build nbase_cli first"
+    )
+
+
+class NBaseCliTests(unittest.TestCase):
+    cli_bin: str = ""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.cli_bin = find_cli_binary()
+
+    def run_cli(
+        self,
+        *args: str,
+        stdin_text: str | None = None,
+        expect_ok: bool = True,
+    ) -> subprocess.CompletedProcess[str]:
+        proc = subprocess.run(
+            [self.cli_bin, *args],
+            input=stdin_text,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if expect_ok and proc.returncode != 0:
+            self.fail(
+                f"nbase-cli {' '.join(args)} failed (rc={proc.returncode})\n"
+                f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+            )
+        return proc
+
+    def run_json(self, *args: str, stdin_text: str | None = None) -> dict:
+        proc = self.run_cli(*args, stdin_text=stdin_text, expect_ok=True)
+        try:
+            return json.loads(proc.stdout)
+        except json.JSONDecodeError as exc:
+            self.fail(f"Expected JSON output from {args}, got:\n{proc.stdout}\n({exc})")
+
+    def test_version_and_usage_errors(self) -> None:
+        res = self.run_cli("version")
+        self.assertIn("nbase-cli ", res.stdout)
+        self.assertIn("simd:", res.stdout)
+
+        bad_invocations = [
+            (),
+            ("unknown-command",),
+            ("init", "/tmp/unused", "--dim", "0"),
+            ("init", "/tmp/unused", "--metric", "bogus"),
+            ("init", "/tmp/unused"),
+            ("distance", "cosine", "1,0"),
+        ]
+        for argv in bad_invocations:
+            proc = self.run_cli(*argv, expect_ok=False)
+            self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
+            self.assertTrue(proc.stderr.strip(), msg=f"empty stderr for {argv}")
+
+    def test_crud_meta_text_and_search_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-crud-") as tmp:
+            db_dir = str(Path(tmp) / "db")
+
+            self.run_cli("init", db_dir, "--dim", "3", "--metric", "euclidean")
+            info = self.run_json("info", db_dir)
+            self.assertEqual(info["dim"], 3)
+            self.assertEqual(info["metric"], "euclidean")
+            self.assertEqual(info["active_vectors"], 0)
+
+            # Single add, upsert, get, delete
+            self.run_cli("add", db_dir, "1", "1,0,0")
+            self.run_cli("upsert", db_dir, "1", "1,0,0")
+            self.run_cli("add", db_dir, "2", "0,1,0")
+            self.run_cli("add", db_dir, "3", "0,0,1")
+
+            rec = self.run_cli("get", db_dir, "1").stdout.strip()
+            self.assertEqual(rec, "1,0,0")
+
+            # Invalid add duplicate fails with exit 1
+            dup = self.run_cli("add", db_dir, "1", "1,0,0", expect_ok=False)
+            self.assertEqual(dup.returncode, 1)
+
+            # Metadata single + merge + batch + delete
+            self.run_cli("set-meta", db_dir, "1", '{"category":"books","score":10}')
+            self.run_cli("set-meta", db_dir, "1", '{"verified":true}', "--update")
+            meta1 = self.run_json("get-meta", db_dir, "1")
+            self.assertEqual(
+                meta1,
+                {"category": "books", "score": 10, "verified": True},
+            )
+
+            self.run_cli(
+                "set-meta-batch",
+                db_dir,
+                "-",
+                "--update",
+                stdin_text='{"id":2,"metadata":{"category":"music","score":20}}\n'
+                '{"id":3,"metadata":{"category":"books","score":5}}\n',
+            )
+            mbatch = self.run_json("get-meta-batch", db_dir, "1,2,99")
+            self.assertEqual(len(mbatch), 3)
+            self.assertTrue(mbatch[0]["found"])
+            self.assertFalse(mbatch[2]["found"])
+
+            # Text single + batch
+            self.run_cli("set-text", db_dir, "1", "vector database guide")
+            self.run_cli(
+                "set-text-batch",
+                db_dir,
+                "-",
+                stdin_text='{"id":2,"text":"audio retrieval handbook"}\n'
+                '{"id":3,"text":"graph database notes"}\n',
+            )
+            txt1 = self.run_cli("get-text", db_dir, "1").stdout.strip()
+            self.assertEqual(txt1, "vector database guide")
+
+            tbatch = self.run_json("get-text-batch", db_dir, "1,3,99")
+            self.assertTrue(tbatch[0]["found"])
+            self.assertEqual(tbatch[1]["text"], "graph database notes")
+            self.assertFalse(tbatch[2]["found"])
+
+            # Exists, list, get-batch, count
+            ex = self.run_json("exists", db_dir, "1,2,999")
+            self.assertEqual(ex["existingCount"], 2)
+
+            listed = self.run_json(
+                "list",
+                db_dir,
+                "--offset",
+                "1",
+                "--limit",
+                "2",
+                "--include-vectors",
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual(listed["total"], 3)
+            self.assertEqual(listed["count"], 2)
+            self.assertIn("vector", listed["results"][0])
+            self.assertIn("metadata", listed["results"][0])
+
+            gb = self.run_json(
+                "get-batch", db_dir, "1,99", "--no-vectors", "--include-meta", "--include-text"
+            )
+            self.assertTrue(gb["results"][0]["found"])
+            self.assertFalse(gb["results"][1]["found"])
+            self.assertNotIn("vector", gb["results"][0])
+            self.assertEqual(gb["results"][0]["text"], "vector database guide")
+
+            cnt_all = self.run_json("count", db_dir)
+            self.assertEqual(cnt_all["count"], 3)
+            cnt_books = self.run_json("count", db_dir, "--filter", '{"category":"books"}')
+            self.assertEqual(cnt_books["count"], 2)
+
+            # Search: vector, batch, metadata, text, hybrid, find-similar, graph, distance, rerank
+            svec = self.run_json(
+                "search",
+                db_dir,
+                "1,0,0",
+                "--k",
+                "2",
+                "--filter",
+                '{"category":"books"}',
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual(svec["count"], 2)
+            self.assertEqual(svec["results"][0]["id"], 1)
+            self.assertEqual(svec["results"][0]["metadata"]["category"], "books")
+
+            sb = self.run_json(
+                "search-batch",
+                db_dir,
+                "-",
+                "--k",
+                "1",
+                "--threads",
+                "2",
+                stdin_text='{"query":[1,0,0]}\n{"query":[0,1,0]}\n',
+            )
+            self.assertEqual(sb["results"][0][0]["id"], 1)
+            self.assertEqual(sb["results"][1][0]["id"], 2)
+
+            smeta = self.run_json(
+                "search-meta",
+                db_dir,
+                "--filter",
+                '[{"key":"score","op":"gte","value":10}]',
+                "--include-meta",
+            )
+            self.assertEqual(smeta["count"], 2)
+
+            stext = self.run_json(
+                "search-text", db_dir, "database", "--k", "3", "--include-text"
+            )
+            self.assertGreaterEqual(stext["count"], 2)
+
+            stext_b = self.run_json(
+                "search-text-batch",
+                db_dir,
+                "-",
+                "--k",
+                "1",
+                "--threads",
+                "2",
+                stdin_text='{"query":"audio"}\n{"query":"graph"}\n',
+            )
+            self.assertEqual(stext_b["results"][0][0]["id"], 2)
+            self.assertEqual(stext_b["results"][1][0]["id"], 3)
+
+            shybrid = self.run_json(
+                "search-hybrid",
+                db_dir,
+                "1,0,0",
+                "database",
+                "--k",
+                "2",
+                "--alpha",
+                "0.6",
+                "--rrf-k",
+                "60",
+                "--include-text",
+            )
+            self.assertEqual(shybrid["count"], 2)
+            self.assertEqual(shybrid["results"][0]["id"], 1)
+
+            shybrid_b = self.run_json(
+                "search-hybrid-batch",
+                db_dir,
+                "-",
+                "--k",
+                "1",
+                stdin_text='{"query":[0,1,0],"text":"audio"}\n',
+            )
+            self.assertEqual(shybrid_b["results"][0][0]["id"], 2)
+
+            sim = self.run_json("find-similar", db_dir, "1", "--k", "2", "--exact", "--json")
+            self.assertEqual(sim["count"], 2)
+            sim_b = self.run_json("find-similar-batch", db_dir, "1,2", "--k", "1")
+            self.assertEqual(sim_b["queryCount"], 2)
+            self.assertEqual(len(sim_b["results"]), 2)
+
+            rels = self.run_json("relationships", db_dir, "--k", "2", "--max-distance", "2.0")
+            self.assertGreater(rels["count"], 0)
+            comms = self.run_json("communities", db_dir, "--k", "2", "--max-distance", "2.0")
+            self.assertEqual(comms["community_count"], 1)
+
+            dists = self.run_json("distance", "euclidean", "0,0,0", "3,4,0", "1,0,0")
+            self.assertEqual(dists["distances"], [5, 1])
+
+            rr = self.run_json("rerank", db_dir, "standard", "2:0.5,1:0.1", "--k", "2")
+            self.assertEqual([r["id"] for r in rr["results"]], [1, 2])
+
+            # Patch single & patch-batch
+            self.run_cli(
+                "patch",
+                db_dir,
+                "3",
+                "--meta",
+                '{"category":"articles"}',
+                "--replace-meta",
+                "--text",
+                "patched text",
+            )
+            self.run_cli(
+                "patch-batch",
+                db_dir,
+                "-",
+                stdin_text='{"id":2,"metadata":{"patched":true},"text":null}\n',
+            )
+            self.assertTrue(self.run_json("get-meta", db_dir, "2")["patched"])
+            self.assertFalse(self.run_json("get-text-batch", db_dir, "2")[0]["found"])
+
+            # Delete meta/text & vectors
+            self.run_cli("delete-meta", db_dir, "3")
+            self.run_cli("delete-text", db_dir, "3")
+            self.run_cli("delete-meta-batch", db_dir, "1,3")
+            self.run_cli("delete-text-batch", db_dir, "1,3")
+            self.run_cli("delete", db_dir, "2")
+            self.run_cli("delete-batch", db_dir, "3")
+            self.assertEqual(self.run_json("count", db_dir)["count"], 1)
+
+    def test_import_export_filter_delete_and_maintenance(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-io-") as tmp:
+            db_dir = str(Path(tmp) / "db")
+            ndjson_in = Path(tmp) / "seed.ndjson"
+            ndjson_out = Path(tmp) / "export.ndjson"
+
+            self.run_cli("init", db_dir, "--dim", "3", "--metric", "cosine")
+            ndjson_in.write_text(
+                "\n".join(
+                    [
+                        '{"id":10,"vector":[1,0,0],"metadata":{"env":"prod"},"text":"alpha"}',
+                        '{"id":20,"vector":[0,1,0],"metadata":{"env":"dev"},"text":"beta"}',
+                        '{"id":30,"vector":[0,0,1],"metadata":{"env":"prod"},"text":"gamma"}',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            self.run_cli("import", db_dir, str(ndjson_in), "--threads", "2")
+            # Upsert update via stdin
+            self.run_cli(
+                "import",
+                db_dir,
+                "-",
+                "--upsert",
+                stdin_text='{"id":20,"vector":[0,1,0],"metadata":{"env":"staging"},"text":"beta2"}\n',
+            )
+
+            # Export filtered subset to file without vectors
+            self.run_cli(
+                "export",
+                db_dir,
+                str(ndjson_out),
+                "--filter",
+                '{"env":"prod"}',
+                "--ids",
+                "10,20,30",
+                "--no-vectors",
+            )
+            rows = [json.loads(line) for line in ndjson_out.read_text(encoding="utf-8").splitlines() if line]
+            self.assertEqual({r["id"] for r in rows}, {10, 30})
+            for row in rows:
+                self.assertNotIn("vector", row)
+                self.assertEqual(row["metadata"]["env"], "prod")
+
+            # Delete by filter then compact & rebuild
+            del_res = self.run_json("delete-by-filter", db_dir, "--filter", '{"env":"prod"}')
+            self.assertEqual(del_res["deleted"], 2)
+
+            self.run_cli("compact", db_dir)
+            self.run_cli("rebuild", db_dir, "--threads", "2")
+
+            info = self.run_json("info", db_dir)
+            self.assertEqual(info["active_vectors"], 1)
+            self.assertEqual(info["tombstones"], 0)
+
+            # Invalid NDJSON input fails cleanly
+            bad_imp = self.run_cli("import", db_dir, "-", stdin_text="{bad\n", expect_ok=False)
+            self.assertEqual(bad_imp.returncode, 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
