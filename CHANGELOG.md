@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **nbase Studio UI & Layout Polish (`studio/style.css`, `studio/index.html`, `studio/auth.js`)**:
+  - Added padding (`17px`), vertical spacing (`margin: 15px 0`), and a balanced 4-column responsive grid (`minmax(185px, 1fr)`) to the Overview Prometheus metrics card (`.metrics-panel`), plus mobile `max-width: 480px` padding.
+  - Fixed sidebar vertical overflow on `800px`-height viewports (`overflow-y: auto` and tightened section margins), hid inactive auth account buttons (`#topbar-account-btn`, `#open-account-modal`) when no auth gateway is active (`/auth/me` 404 or `auth_enabled: false`), and removed stale auth modal copy.
+  - Fixed invalid `\"` HTML attribute escaping in JSON `placeholder` attributes across search, batch, graph, vector, bulk-edit, and API explorer forms.
+  - Aligned `<select>` and `<input>` controls across forms and modals, gave the Vectors toolbar search box a usable minimum width (`220px`), fixed `<details>` summary chevron positioning, aligned `.api-submit-row` buttons, and removed extra bottom padding below footer bars on `.vectors-panel` and `.health-panel`.
 - **Expanded `nbase-cli` Coverage for `checkpoint`, `rerank`, `distance` & `export` (`tests/test_cli.py`)**:
   - Expanded `tests/test_cli.py` to verify `checkpoint` WAL creation/64-byte header reset (`wal.nbw`), `rerank diversity` (`--lambda`) & `weighted` (`--weights`) modes plus malformed option/candidate errors, all 7 `distance` metrics (`euclidean`, `squared_euclidean`, `cosine`, `inner_product`/`dot`, `manhattan`, `chebyshev`, `hamming`) and dimension mismatches, and `export` to stdout (`-`) with `--no-meta`/`--no-text` and zero-match filters.
 - **C++17 Rerank & Graph Analytics Boundary Tests (`tests/test_cpp.cpp`)**:

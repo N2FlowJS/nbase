@@ -16,6 +16,13 @@
 
   sanitizeTunnelUrls();
 
+  function setAuthControlsVisible(visible) {
+    const topBtn = $('topbar-account-btn');
+    const menuBtn = $('open-account-modal');
+    if (topBtn) topBtn.hidden = !visible;
+    if (menuBtn) menuBtn.hidden = !visible;
+  }
+
   function setLocked(locked) {
     const screen = $('auth-screen');
     if (screen) screen.hidden = !locked;
@@ -37,6 +44,7 @@
 
   async function checkAuth() {
     if (!/^https?:$/i.test(window.location.protocol)) {
+      setAuthControlsVisible(false);
       setLocked(false);
       return;
     }
@@ -44,18 +52,26 @@
       const res = await fetch('/auth/me', { credentials: 'include' });
       if (res.status === 404) {
         // Running behind a static/nginx server without auth gateway
+        setAuthControlsVisible(false);
         setLocked(false);
         return;
       }
       const data = await res.json();
-      if (!data.auth_enabled || data.authenticated) {
+      if (!data.auth_enabled) {
+        setAuthControlsVisible(false);
+        updateUserDisplay(data);
+        setLocked(false);
+      } else if (data.authenticated) {
+        setAuthControlsVisible(true);
         updateUserDisplay(data);
         setLocked(false);
       } else {
+        setAuthControlsVisible(true);
         setLocked(true);
         setTimeout(() => $('auth-login-user')?.focus(), 50);
       }
     } catch {
+      setAuthControlsVisible(false);
       setLocked(false);
     }
   }

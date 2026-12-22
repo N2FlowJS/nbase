@@ -36,8 +36,8 @@
 .similar-group-heading:first-child{margin-top:0}
 .advanced-check{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:2px;font-size:9px;color:#777985}
 .advanced-controls .advanced-check input{display:inline-block;width:auto;height:auto;margin:0}
-.metrics-panel{margin-top:15px}
-.metrics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding-top:12px}
+.metrics-panel{padding:17px;margin:15px 0}
+.metrics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(185px,1fr));gap:10px;padding-top:12px}
 .metrics-cell{display:flex;flex-direction:column;gap:3px;padding:9px 10px;background:#fcfcfd;border:1px solid #f0eff4;border-radius:6px}
 .metrics-cell span{font:700 8px 'DM Sans';letter-spacing:.7px;color:#93949e;text-transform:uppercase}
 .metrics-cell strong{font:600 15px 'DM Sans';color:#3c3d47}
@@ -112,9 +112,7 @@ body.multipage-ready .studio-page{display:none!important}
 body.multipage-ready .studio-page.page-active{display:block!important}
 body.multipage-ready .single-page-split{display:block;margin-bottom:0}
 body.multipage-ready .single-page-split>.studio-page.page-active{margin-bottom:15px}
-body.multipage-ready .vectors-panel.page-active,
 body.multipage-ready .search-panel.page-active,
-body.multipage-ready .health-panel.page-active,
 body.multipage-ready .endpoint-panel.page-active{padding-bottom:16px}
 body.drawer-lock{overflow:hidden}
 .topbar-left{display:flex;align-items:center;gap:10px;min-width:0}
@@ -276,3 +274,47 @@ body.auth-locked .app-shell,body.auth-locked .mobile-bottom-nav{filter:blur(4px)
   font-size:12px;
 }
 .auth-submit{width:100%;height:42px;justify-content:center;margin-top:16px;font-size:13px}
+
+/* === Studio Polish: Sidebar Fit, Form Control Alignment & Table/Filter Refinements === */
+.sidebar{overflow-y:auto;padding:20px 16px 14px}
+.workspace-label{margin:22px 8px 8px}
+.nav-label{margin:20px 8px 7px}
+.secondary-label{margin-top:18px}
+.sidebar-tip{margin:12px 3px 12px}
+.table-search{flex:1 1 240px;min-width:220px}
+th{text-align:left}
+.page-size-label{display:inline-flex;align-items:center;gap:5px}
+.page-size-label select{
+  display:inline-block;
+  margin:0;
+  height:22px;
+  padding:0 4px;
+  line-height:normal;
+  vertical-align:middle;
+}
+.form-row,.batch-toolbar,.tool-grid,.api-request-line{align-items:end}
+.field-label{line-height:1.25}
+.field-label small{font-size:inherit;line-height:1}
+.field-group input,.batch-toolbar input,.tool-grid input,.api-request-line input,.advanced-controls input{
+  display:block;
+  margin:0;
+  line-height:normal;
+}
+.field-group select,.batch-toolbar select,.tool-grid select,
+.api-request-line select,.advanced-controls select,
+.bulk-edit-modal select,.api-modal #api-preset,.profile-controls select{
+  display:inline-block;
+  vertical-align:top;
+  margin:0;
+  line-height:normal;
+  cursor:pointer;
+}
+.advanced-controls input,.advanced-controls select{margin-top:4px}
+.api-modal #api-preset,.bulk-edit-modal select{margin:5px 0 12px}
+.filter-details summary{position:relative;padding-right:18px}
+.filter-details summary:after{float:none;position:absolute;right:0;top:50%;margin:0;transform:translateY(-50%)}
+.filter-details[open] summary:after{transform:translateY(-50%) rotate(180deg)}
+.api-submit-row{display:flex;align-items:center;gap:8px;margin-top:12px}
+.api-submit-row .search-submit{margin-top:0;flex:1}
+.api-submit-row .toolbar-button{height:32px;white-space:nowrap}
+@media(max-width:480px){.metrics-panel{padding:13px}}
