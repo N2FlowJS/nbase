@@ -351,6 +351,91 @@ class NbasedIntegrationTests(unittest.TestCase):
                 rc2 = daemon2.stop(signal.SIGTERM)
                 self.assertEqual(rc2, 0, msg=daemon2.stderr)
 
+    def test_bad_data_dir_startup_errors(self) -> None:
+        nbased = find_nbased_bin()
+        with tempfile.TemporaryDirectory(prefix="nbased-bad-") as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+
+            # Passing a regular file instead of a directory fails WAL initialization
+            file_as_dir = tmp_path / "not-a-dir"
+            file_as_dir.write_text("occupied\n", encoding="utf-8")
+            res1 = subprocess.run(
+                [nbased, "--port", "0", "--dim", "3", "--data-dir", str(file_as_dir)],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+            )
+            self.assertEqual(res1.returncode, 1)
+            self.assertIn("Failed to initialize WAL DB", res1.stderr)
+
+            # Corrupt existing vectors.nbv inside data-dir fails startup cleanly
+            corrupt_dir = tmp_path / "corrupt-db"
+            corrupt_dir.mkdir()
+            (corrupt_dir / "vectors.nbv").write_bytes(b"BADHDR")
+            res2 = subprocess.run(
+                [nbased, "--port", "0", "--dim", "3", "--data-dir", str(corrupt_dir)],
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+            )
+            self.assertEqual(res2.returncode, 1)
+            self.assertIn("Failed to open DB", res2.stderr)
+
+    def test_env_config_body_limit_and_rate_limit(self) -> None:
+        env_cfg = {
+            "NBASE_HOST": "127.0.0.1",
+            "NBASE_PORT": "0",
+            "NBASE_DIM": "4",
+            "NBASE_METRIC": "inner_product",
+            "NBASE_WORKERS": "1",
+            "NBASE_CACHE_SIZE": "8",
+            "NBASE_MAX_BODY_BYTES": "128",
+            "NBASE_MAX_RESPONSE_BYTES": "65536",
+            "NBASE_API_KEY": "env-secret",
+            "NBASE_RATE_LIMIT": "2",
+            "NBASE_CORS_ORIGIN": "https://env.local",
+        }
+        auth_hdr = {"Authorization": "Bearer env-secret"}
+
+        with NbasedProcess([], env=env_cfg) as daemon:
+            port = daemon.wait_ready()
+            self.assertIn("workers=1, dim=4, active=0,", daemon.banner)
+
+            code, headers, stats = request_json(port, "GET", "/stats", headers=auth_hdr)
+            self.assertEqual(code, 200)
+            self.assertEqual(stats["dim"], 4)
+            self.assertEqual(stats["metric"], "inner_product")
+            self.assertEqual(stats["cache_capacity"], 8)
+            self.assertEqual(headers.get("access-control-allow-origin"), "https://env.local")
+
+            # Body larger than NBASE_MAX_BODY_BYTES=128 returns 413 without breaking subsequent calls
+            oversized = {"vectors": [{"id": 1, "vector": [1.0, 0.0, 0.0, 0.0], "text": "x" * 200}]}
+            code, _, err_body = request_json(
+                port, "POST", "/api/vectors", payload=oversized, headers=auth_hdr
+            )
+            self.assertEqual(code, 413)
+            self.assertIsInstance(err_body, dict)
+
+            small = {"vectors": [{"id": 1, "vector": [1.0, 0.0, 0.0, 0.0]}]}
+            code, _, ok_body = request_json(
+                port, "POST", "/api/vectors", payload=small, headers=auth_hdr
+            )
+            self.assertIn(code, (200, 201))
+            self.assertTrue(ok_body["success"])
+
+            # Exceeding NBASE_RATE_LIMIT=2 req/s on /api/* triggers 429 while /health stays 200
+            statuses = []
+            for _ in range(6):
+                st_code, _, _ = request_json(port, "GET", "/api/vectors/count", headers=auth_hdr)
+                statuses.append(st_code)
+            self.assertIn(429, statuses, msg=f"expected at least one 429, got {statuses}")
+
+            h_code, _, health = request_json(port, "GET", "/health")
+            self.assertEqual(h_code, 200)
+            self.assertEqual(health["status"], "ok")
+
+            self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
