@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **nbase Studio API Explorer NDJSON Import Bodies (`studio/app.js`)**:
+  - Updated the API explorer to accept multi-line NDJSON JSON-object bodies for `POST /api/vectors/import`, validating each line without duplicate keys and sending `Content-Type: application/x-ndjson`, while keeping single-document JSON validation for other endpoints.
+  - Relabeled the body field to `NDJSON BODY` with an NDJSON placeholder when the import endpoint is selected, and updated the Import NDJSON preset to show two records.
 - **Expanded `nbased` Admin Maintenance Tests (`tests/test_nbased.py`)**:
   - Added `test_admin_endpoints_with_wal_and_inmemory` verifying `POST /api/admin/{save,checkpoint}` `400` errors on in-memory daemons without `--data-dir`, and exercising live `/api/admin/cache` resize/clear, `/api/admin/compact` tombstone reclamation, `/api/admin/rebuild`, and `/api/admin/{checkpoint,save}` WAL compaction back to 64 bytes.
 - **`nbase-cli` Uncheckpointed WAL Replay & Crash Recovery Tests (`tests/test_cli.py`, `CMakeLists.txt`)**:

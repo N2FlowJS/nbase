@@ -77,7 +77,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
 - Instance-health card with engine version, SIMD backend, HNSW state and level, p50 search latency, total storage slots, tombstone count, HNSW live/deleted node counts, and storage mode (`Memory-mapped` or `In-memory`), refreshed every 30 seconds.
-- Interactive API playground covering the endpoint surface, including `HEAD` existence checks for `/health`, vectors, per-ID metadata, and per-ID text, plus per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
+- Interactive API playground covering the endpoint surface, including `HEAD` existence checks for `/health`, vectors, per-ID metadata, and per-ID text, plus per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, multi-line NDJSON import bodies (`Content-Type: application/x-ndjson`), export, and query-cache configuration.
 - Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
 
 Studio splits export and batch-search requests when the server response limit requires it. Exports and **Select all** scoped to a metadata filter collect matching IDs page by page through `POST /api/search/metadata`, so the filter is applied by the server rather than the browser; exports then request those IDs as NDJSON chunks. Bulk operations retry rate-limited requests and split requests rejected for size when the operation supports it.

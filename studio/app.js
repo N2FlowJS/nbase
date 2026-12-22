@@ -1319,7 +1319,7 @@
     'put-vector': ['PUT', '/api/vectors/1', '{\n  "vector": [],\n  "metadata": {},\n  "text": ""\n}'],
     'patch-vector': ['PATCH', '/api/vectors/1', '{\n  "metadata": {"category": "example"},\n  "text": "updated text"\n}'],
     'delete-vector': ['DELETE', '/api/vectors/1', ''],
-    'import': ['POST', '/api/vectors/import?threads=4', '{"id": "1", "vector": [], "metadata": {}, "text": ""}'],
+    'import': ['POST', '/api/vectors/import?threads=4', '{"id": "1", "vector": [], "metadata": {}, "text": ""}\n{"id": "2", "vector": [], "metadata": {}, "text": ""}'],
     'export': ['POST', '/api/vectors/export', '{\n  "includeVectors": true,\n  "includeMetadata": true,\n  "includeText": true\n}'],
     'export-get': ['GET', '/api/vectors/export', ''],
     'vector-search': ['POST', '/api/search', '{\n  "query": [],\n  "k": 5,\n  "includeMetadata": true\n}'],
@@ -1350,7 +1350,22 @@
     syncApiBodyVisibility(); openModal('api-explorer-modal');
   }
   function closeApiExplorer() { closeModal('api-explorer-modal'); }
-  function syncApiBodyVisibility() { const show = $('#api-method').value !== 'GET' && $('#api-method').value !== 'HEAD'; $('#api-body').hidden = !show; $('#api-body-label').hidden = !show; }
+  function isImportApiPath(method, path) { if (method !== 'POST') return false; try { return new URL(path, 'http://localhost').pathname === '/api/vectors/import'; } catch { return false; } }
+  function validateNdjsonBody(raw) {
+    let lineNumber = 0;
+    for (const line of raw.split(/\r?\n/)) {
+      lineNumber++; const trimmed = line.trim(); if (!trimmed) continue;
+      let parsed;
+      try { rejectDuplicateJsonKeys(trimmed); parsed = JSON.parse(trimmed); } catch { throw new Error(`NDJSON line ${lineNumber} must be valid JSON without duplicate object keys.`); }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(`NDJSON line ${lineNumber} must be a JSON object.`);
+    }
+  }
+  function syncApiBodyVisibility() {
+    const method = $('#api-method').value; const show = method !== 'GET' && method !== 'HEAD'; const ndjson = isImportApiPath(method, $('#api-path').value.trim());
+    $('#api-body').hidden = !show; $('#api-body-label').hidden = !show;
+    $('#api-body-label').innerHTML = `${ndjson ? 'NDJSON BODY' : 'JSON BODY'} <span>OPTIONAL</span>`;
+    $('#api-body').placeholder = ndjson ? '{"id": "1", "vector": [...]}\n{"id": "2", "vector": [...]}' : '{"query": [...], "k": 5}';
+  }
   function setExplorerResponse(text, isJson = false) {
     state.apiResponseRaw = text || '(empty response)'; state.apiResponsePretty = false;
     $('#api-response').textContent = state.apiResponseRaw; $('#api-response-pretty').hidden = !isJson;
@@ -1367,15 +1382,19 @@
       targetUrl = new URL(path, serverUrl);
       if (!['http:', 'https:'].includes(serverUrl.protocol) || targetUrl.origin !== serverUrl.origin) throw new Error('Path must stay on the connected server.');
     } catch (error) { toast(error.message || 'Connection URL is invalid.'); return; }
-    let body;
-    if (rawBody && method !== 'GET' && method !== 'HEAD') { try { parseUserJson(rawBody); body = rawBody; } catch { toast('Request body must be valid JSON without duplicate object keys.'); return; } }
+    let body; let requestContentType = 'application/json';
+    if (rawBody && method !== 'GET' && method !== 'HEAD') {
+      if (isImportApiPath(method, targetUrl.pathname)) {
+        try { validateNdjsonBody(rawBody); body = rawBody; requestContentType = 'application/x-ndjson'; } catch (error) { toast(error.message); return; }
+      } else { try { parseUserJson(rawBody); body = rawBody; } catch { toast('Request body must be valid JSON without duplicate object keys.'); return; } }
+    }
     const request = ++state.apiExplorerRequest;
     state.apiExplorerController?.abort();
     const controller = new AbortController(); state.apiExplorerController = controller;
     const button = $('#api-send'); const cancelButton = $('#api-cancel'); button.disabled = true; cancelButton.hidden = false; cancelButton.disabled = false; $('#api-response-status').textContent = 'Request in progress'; $('#api-response-status').className = ''; $('#api-response-pretty').hidden = true;
     const started = performance.now();
     try {
-      const headers = { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(state.key ? { Authorization: `Bearer ${state.key}` } : {}) };
+      const headers = { ...(body ? { 'Content-Type': requestContentType } : {}), ...(state.key ? { Authorization: `Bearer ${state.key}` } : {}) };
       const response = await fetch(targetUrl, { method, headers, redirect: 'error', signal: controller.signal, ...(body ? { body } : {}) });
       if (generation !== state.connectionGeneration || request !== state.apiExplorerRequest) return;
       const contentType = response.headers.get('content-type') || ''; const elapsed = (performance.now() - started).toFixed(0);
@@ -2009,7 +2028,7 @@
       catch { toast('This response is not valid JSON and cannot be formatted.'); return; } }
     $('#api-response-pretty').setAttribute('aria-pressed', String(state.apiResponsePretty));
   });
-  $('#open-api-explorer').addEventListener('click', () => openApiExplorer()); $('#close-api-explorer').addEventListener('click', closeApiExplorer); $('#api-method').addEventListener('change', syncApiBodyVisibility); $('#api-preset').addEventListener('change', applyApiPreset); $('#api-explorer-form').addEventListener('submit', sendApiExplorerRequest);
+  $('#open-api-explorer').addEventListener('click', () => openApiExplorer()); $('#close-api-explorer').addEventListener('click', closeApiExplorer); $('#api-method').addEventListener('change', syncApiBodyVisibility); $('#api-path').addEventListener('input', syncApiBodyVisibility); $('#api-preset').addEventListener('change', applyApiPreset); $('#api-explorer-form').addEventListener('submit', sendApiExplorerRequest);
   $('#add-vector-button').addEventListener('click', () => openVectorModal()); $('#close-vector-modal').addEventListener('click', closeVectorModal); $('#cancel-vector').addEventListener('click', closeVectorModal);
   $('#vector-form').addEventListener('submit', async (event) => {
     event.preventDefault();
