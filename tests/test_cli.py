@@ -424,25 +424,70 @@ class NBaseCliTests(unittest.TestCase):
                 proc = self.run_cli(*argv, expect_ok=False)
                 self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
 
-            # Patch single & patch-batch
-            self.run_cli(
+            # Patch single & patch-batch (vector, replace-meta, clear flags, validation errors)
+            patch_res = self.run_json(
                 "patch",
                 db_dir,
                 "3",
+                "--vector",
+                "0,0.5,0.5",
                 "--meta",
-                '{"category":"articles"}',
+                '{"category":"articles","draft":true}',
                 "--replace-meta",
                 "--text",
                 "patched text",
             )
+            self.assertTrue(patch_res["patched"])
+            self.assertEqual(self.run_cli("get", db_dir, "3").stdout.strip(), "0,0.5,0.5")
+
+            # --replace-meta '{}' clears metadata; repeated --clear-meta / --clear-text are safe
+            self.run_cli("patch", db_dir, "3", "--meta", "{}", "--replace-meta")
+            self.assertEqual(self.run_json("get-meta", db_dir, "3"), {})
+            self.run_cli("patch", db_dir, "3", "--clear-meta", "--clear-text")
+            self.run_cli("patch", db_dir, "3", "--clear-meta", "--clear-text")
+            self.assertFalse(self.run_json("get-text-batch", db_dir, "3")[0]["found"])
+            self.run_cli("patch", db_dir, "3", "--text", "restored text")
+
+            bad_patch = [
+                ("patch", db_dir, "3"),
+                ("patch", db_dir, "abc", "--clear-meta"),
+                ("patch", db_dir, "999", "--clear-meta"),
+                ("patch", db_dir, "3", "--text", "x", "--clear-text"),
+                ("patch", db_dir, "3", "--meta", '{"a":1}', "--clear-meta"),
+                ("patch", db_dir, "3", "--replace-meta"),
+                ("patch", db_dir, "3", "--meta", "{bad"),
+                ("patch", db_dir, "3", "--meta", "[]"),
+                ("patch", db_dir, "3", "--vector", "1,0"),
+            ]
+            for argv in bad_patch:
+                proc = self.run_cli(*argv, expect_ok=False)
+                self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
+
             self.run_cli(
                 "patch-batch",
                 db_dir,
                 "-",
-                stdin_text='{"id":2,"metadata":{"patched":true},"text":null}\n',
+                stdin_text='{"id":2,"vector":[0.25,0.75,0],"metadata":{"patched":true},"text":null}\n',
             )
+            self.assertEqual(self.run_cli("get", db_dir, "2").stdout.strip(), "0.25,0.75,0")
             self.assertTrue(self.run_json("get-meta", db_dir, "2")["patched"])
             self.assertFalse(self.run_json("get-text-batch", db_dir, "2")[0]["found"])
+
+            # Invalid patch-batch records fail pre-validation without applying earlier lines
+            bad_patch_batches = [
+                '{"id":2,"metadata":{"partial":false}}\n{"id":999,"text":"missing"}\n',
+                '{"id":2}\n',
+                '{"id":2,"vector":[1,0]}\n',
+                '{"id":2,"vector":[1,"nan",0]}\n',
+                '{"id":2,"metadata":"not-an-object"}\n',
+                '{"id":2,"text":123}\n',
+            ]
+            for batch_stdin in bad_patch_batches:
+                proc = self.run_cli(
+                    "patch-batch", db_dir, "-", stdin_text=batch_stdin, expect_ok=False
+                )
+                self.assertEqual(proc.returncode, 1, msg=f"stdin={batch_stdin!r}")
+            self.assertNotIn("partial", self.run_json("get-meta", db_dir, "2"))
 
             # Delete meta/text & vectors
             self.run_cli("delete-meta", db_dir, "3")
