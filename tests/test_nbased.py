@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import signal
+import socket
 import subprocess
 import tempfile
 import threading
@@ -496,6 +497,74 @@ class NbasedIntegrationTests(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertIsInstance(small_ndjson, dict)
             self.assertEqual(small_ndjson["id"], 1)
+
+            self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
+    def test_cors_validation_metrics_405_and_malformed_http(self) -> None:
+        nbased = find_nbased_bin()
+        for bad_origin in (
+            "https://a.local,https://b.local",
+            "https://bad origin.local",
+            "https://" + ("a" * 510),
+        ):
+            with self.subTest(bad_origin=bad_origin):
+                res = subprocess.run(
+                    [nbased, "--port", "0", "--dim", "3", "--cors-origin", bad_origin],
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                )
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.strip())
+
+        args = ["--host", "127.0.0.1", "--port", "0", "--dim", "3", "--workers", "2"]
+        with NbasedProcess(args) as daemon:
+            port = daemon.wait_ready()
+
+            # Without --cors-origin, Access-Control-Allow-Origin is omitted
+            code, hdrs, _ = request_json(port, "GET", "/health")
+            self.assertEqual(code, 200)
+            self.assertNotIn("access-control-allow-origin", hdrs)
+
+            # HEAD /health -> 200 empty body; unsupported methods -> 405
+            code, _, head_body = request_json(port, "HEAD", "/health")
+            self.assertEqual(code, 200)
+            self.assertEqual(head_body, {})
+
+            for method, path in (("POST", "/health"), ("GET", "/api/vectors/patch")):
+                code, _, err = request_json(port, method, path)
+                self.assertEqual(code, 405)
+                self.assertIn("method not allowed", err["error"])
+
+            # Malformed HTTP request over raw socket does not wedge the server
+            with socket.create_connection(("127.0.0.1", port), timeout=5.0) as sock:
+                sock.sendall(b"NOT_HTTP\r\n\r\n")
+                raw_reply = sock.recv(4096)
+            self.assertIn(b"400 Bad Request", raw_reply)
+
+            # Keep-Alive reuse + Prometheus /metrics check
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            try:
+                conn.request(
+                    "POST",
+                    "/api/vectors",
+                    body=json.dumps({"vectors": [{"id": 7, "vector": [1.0, 0.0, 0.0]}]}),
+                    headers={"Content-Type": "application/json"},
+                )
+                post_resp = conn.getresponse()
+                _ = post_resp.read()
+                self.assertIn(post_resp.status, (200, 201))
+
+                conn.request("GET", "/metrics")
+                m_resp = conn.getresponse()
+                m_text = m_resp.read().decode("utf-8")
+                self.assertEqual(m_resp.status, 200)
+                self.assertIn("nbase_requests_total ", m_text)
+                self.assertIn("nbase_vectors_active 1\n", m_text)
+                self.assertIn("nbase_memory_bytes ", m_text)
+                self.assertIn("nbase_keepalive_requests_total ", m_text)
+            finally:
+                conn.close()
 
             self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
 
