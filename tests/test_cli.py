@@ -1001,6 +1001,152 @@ class NBaseCliTests(unittest.TestCase):
             self.assertFalse(gt3[0]["found"])
             self.assertFalse(gt3[1]["found"])
 
+    def test_uint64_boundary_queries_export_import_and_graph(self) -> None:
+        u64_max = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-u64q-") as tmp:
+            tmp_path = Path(tmp)
+            db_dir = str(tmp_path / "db")
+            self.run_cli("init", db_dir, "--dim", "3", "--metric", "cosine")
+
+            self.run_cli("add", db_dir, "0", "1,0,0")
+            self.run_cli("add", db_dir, u64_max, "0.98,0.198997,0")
+            self.run_cli("add", db_dir, "42", "0,0,1")
+
+            self.run_cli("set-meta", db_dir, "0", '{"group":"edge","boost":2.0}')
+            self.run_cli("set-meta", db_dir, u64_max, '{"group":"edge","boost":1.0}')
+            self.run_cli("set-meta", db_dir, "42", '{"group":"other","boost":0.5}')
+
+            self.run_cli("set-text", db_dir, "0", "boundary zero consensus")
+            self.run_cli("set-text", db_dir, u64_max, "boundary max consensus")
+            self.run_cli("set-text", db_dir, "42", "outlier unrelated topic")
+
+            cnt_edge = self.run_json(
+                "count", db_dir, "--filter", '[{"key":"group","op":"eq","value":"edge"}]'
+            )
+            self.assertEqual(cnt_edge["count"], 2)
+
+            smeta = self.run_json(
+                "search-meta",
+                db_dir,
+                "--filter",
+                '{"group":"edge"}',
+                "--offset",
+                "0",
+                "--limit",
+                "10",
+                "--include-vectors",
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual(smeta["total"], 2)
+            self.assertEqual({r["id"] for r in smeta["results"]}, {0, u64_max_int})
+
+            stxt = self.run_json(
+                "search-text",
+                db_dir,
+                "boundary consensus",
+                "--k",
+                "5",
+                "--filter",
+                '{"group":"edge"}',
+                "--json",
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual({r["id"] for r in stxt["results"]}, {0, u64_max_int})
+
+            shyb = self.run_json(
+                "search-hybrid",
+                db_dir,
+                "1,0,0",
+                "consensus",
+                "--k",
+                "5",
+                "--filter",
+                '{"group":"edge"}',
+                "--json",
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual(shyb["results"][0]["id"], 0)
+            self.assertEqual({r["id"] for r in shyb["results"]}, {0, u64_max_int})
+
+            rr_div = self.run_json(
+                "rerank",
+                db_dir,
+                "diversity",
+                f"0:0.1,{u64_max}:0.2,42:0.9",
+                "--k",
+                "2",
+                "--lambda",
+                "0.7",
+            )
+            self.assertEqual(rr_div["results"][0]["id"], 0)
+            self.assertEqual(len(rr_div["results"]), 2)
+
+            rr_wt = self.run_json(
+                "rerank",
+                db_dir,
+                "weighted",
+                f"{u64_max}:0.2,0:0.1",
+                "--k",
+                "2",
+                "--weights",
+                '{"boost":1.0}',
+            )
+            self.assertEqual({r["id"] for r in rr_wt["results"]}, {0, u64_max_int})
+
+            rels = self.run_json(
+                "relationships",
+                db_dir,
+                "--k",
+                "1",
+                "--max-distance",
+                "0.25",
+                "--filter",
+                '{"group":"edge"}',
+            )
+            self.assertEqual(
+                {frozenset((e["src"], e["dst"])) for e in rels["edges"]},
+                {frozenset((0, u64_max_int))},
+            )
+
+            comms = self.run_json(
+                "communities",
+                db_dir,
+                "--k",
+                "1",
+                "--max-distance",
+                "0.25",
+                "--filter",
+                '{"group":"edge"}',
+            )
+            self.assertEqual(comms["community_count"], 1)
+            self.assertEqual({c["id"] for c in comms["communities"]}, {0, u64_max_int})
+
+            # Export filtered records (with bare numeric uint64 IDs) and round-trip into fresh DB
+            export_path = tmp_path / "edge_export.ndjson"
+            self.run_cli("export", db_dir, str(export_path), "--filter", '{"group":"edge"}')
+            exported_text = export_path.read_text(encoding="utf-8")
+            self.assertIn(f'"id":{u64_max}', exported_text)
+            exported_rows = [json.loads(ln) for ln in exported_text.splitlines() if ln.strip()]
+            self.assertEqual({r["id"] for r in exported_rows}, {0, u64_max_int})
+
+            db2_dir = str(tmp_path / "db2")
+            self.run_cli("init", db2_dir, "--dim", "3", "--metric", "cosine")
+            self.run_cli("import", db2_dir, str(export_path))
+            self.assertEqual(self.run_json("count", db2_dir)["count"], 2)
+            self.assertEqual(self.run_cli("get-text", db2_dir, u64_max).stdout.strip(), "boundary max consensus")
+            self.assertEqual(self.run_json("get-meta", db2_dir, "0")["group"], "edge")
+
+            del_flt = self.run_json("delete-by-filter", db_dir, "--filter", '{"group":"edge"}')
+            self.assertEqual(del_flt["deleted"], 2)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 1)
+            self.assertEqual(self.run_cli("get", db_dir, "0", expect_ok=False).returncode, 1)
+            self.assertEqual(self.run_cli("get", db_dir, u64_max, expect_ok=False).returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

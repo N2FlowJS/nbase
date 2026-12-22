@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` 64-Bit Boundary Query, Graph, Filter & Export/Import Round-Trip Coverage (`tests/test_cli.py`)**:
+  - Added `test_uint64_boundary_queries_export_import_and_graph` verifying IDs `0` and `18446744073709551615` (`UINT64_MAX`) across `count --filter`, `search-meta`, `search-text`, `search-hybrid`, `rerank` (`diversity` and `weighted`), filtered `relationships` and `communities`, filtered NDJSON `export` -> bare numeric `import` round-trips, and `delete-by-filter`.
 - **Expanded `nbased` Upsert, Text, Hybrid & Graph Integration Tests (`tests/test_nbased.py`)**:
   - Added `test_upsert_text_hybrid_graph_and_wal_restart_persistence` verifying `POST /api/vectors/upsert` (create + overwrite), filtered `POST /api/search/text`, RRF `POST /api/search/hybrid`, k-NN `POST /api/search/relationships`, and filtered/unfiltered `POST /api/search/communities` across two clusters before and after `nbased` WAL restart.
 - **Fixed `nbase-cli` High-Bit `uint64_t` JSON Number Parsing & Added Boundary Batch Tests (`apps/nbase_cli.c`, `tests/test_cli.py`)**:
