@@ -76,6 +76,7 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - Vector, radius, text, and hybrid batch search with metadata filters and advanced options (search mode, `efSearch`, `skipCache`, distance metric, maximum distance for vector/radius batches, hybrid `rrfK`, optional metadata and searchable text in results for all batch modes, and optional vectors in results). Text and hybrid batches enable searchable text by default, and the toggle is honoured for every batch mode.
 - k-NN relationship and community analytics.
 - Rolling latency and query-cache telemetry, plus a live `GET /metrics` panel with Prometheus counters and gauges.
+- Instance-health card with engine version, SIMD backend, HNSW state and level, p50 search latency, total storage slots, tombstone count, HNSW live/deleted node counts, and storage mode (`Memory-mapped` or `In-memory`), refreshed every 30 seconds.
 - Interactive API playground covering the endpoint surface, including `HEAD` existence checks for `/health`, vectors, per-ID metadata, and per-ID text, plus per-ID metadata and text operations, similar-by-ID, bulk metadata/text writes, batch search, export, and query-cache configuration.
 - Maintenance actions: save, WAL checkpoint, compaction, HNSW rebuild, and query-cache configuration.
 

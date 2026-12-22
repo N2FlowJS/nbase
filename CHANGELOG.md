@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **nbase Studio Overview Storage Health (`studio/index.html`, `studio/app.js`)**:
+  - Expanded the Overview instance-health card to show `/stats` total slots, tombstones, HNSW live/deleted node counts, and storage mode (`Memory-mapped` or `In-memory`) alongside engine version, SIMD backend, HNSW state, and p50 latency, with all fields resetting to `—` when the instance is unreachable.
 - **Expanded `nbased` CORS, Method Routing, `/metrics` & Malformed HTTP Tests (`tests/test_nbased.py`)**:
   - Expanded `tests/test_nbased.py` to test startup rejection for invalid `--cors-origin` values (comma-separated, whitespace, >512 bytes), omission of `Access-Control-Allow-Origin` when unconfigured, `HEAD /health` (`200` empty), `405` method routing (`POST /health`, `GET /api/vectors/patch`), recovery after raw-socket malformed HTTP (`400 Bad Request`), and Keep-Alive connection reuse with Prometheus `GET /metrics` exposition output.
 - **Expanded `nbase-cli` Read/Distance Error & Long UTF-8 Round-Trip Coverage (`tests/test_cli.py`)**:

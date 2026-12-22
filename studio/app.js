@@ -366,7 +366,7 @@
     if (task.cancelled) throw new Error(`Cancelled after ${formatNumber(task.completed)} ${task.unit}.`);
   }
   function setConnection(online, label = '') { const dot = $('#connection-dot'); dot.className = `status-dot ${online ? 'online' : 'offline'}`; $('#connection-label').textContent = label || (online ? 'Connected' : 'Disconnected'); $('#health-pill').classList.toggle('offline', !online); $('#health-pill').querySelector('span').textContent = online ? 'Operational' : 'Unavailable'; }
-  function showConnectionError(error) { setConnection(false, 'Connection failed'); $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}<br><button class="text-button" data-open-settings="true">Check connection settings ${icon('arrow-right', 'icon icon-xs')}</button></td></tr>`; $('#last-updated').textContent = 'Could not reach instance'; }
+  function showConnectionError(error) { setConnection(false, 'Connection failed'); ['health-version', 'health-simd', 'health-hnsw', 'health-latency', 'health-total-slots', 'health-tombstones', 'health-hnsw-nodes', 'health-storage'].forEach((id) => { $(`#${id}`).textContent = '—'; }); $('#vector-rows').innerHTML = `<tr class="empty-row"><td colspan="6">${escapeHtml(error.message)}<br><button class="text-button" data-open-settings="true">Check connection settings ${icon('arrow-right', 'icon icon-xs')}</button></td></tr>`; $('#last-updated').textContent = 'Could not reach instance'; }
   function resetServerView() {
     state.connectionGeneration++; state.overviewRequest++; state.vectorRequest++; state.searchRequest++; state.graphRequest++; state.batchRequest++; state.apiExplorerRequest++; state.editRequest++; state.toolRequest++;
     state.apiExplorerController?.abort(); state.apiExplorerController = null;
@@ -377,7 +377,7 @@
     $('#api-send').disabled = false; $('#api-send').innerHTML = 'Send request <kbd>↵</kbd>'; $('#api-cancel').hidden = true; $('#api-cancel').disabled = false;
     $('#search-submit').innerHTML = `${icon('search', 'icon icon-sm')} ${searchButtonLabel(state.searchMode)} <kbd>↵</kbd>`;
     $('#batch-run').innerHTML = `${icon('batch', 'icon icon-sm')} Run batch <kbd>⌘ ↵</kbd>`; $('#graph-run').innerHTML = `Analyze graph ${icon('arrow-right', 'icon icon-xs')}`;
-    ['stat-vectors', 'stat-dim', 'stat-metric', 'stat-memory', 'stat-text', 'nav-vector-count', 'health-version', 'health-simd', 'health-hnsw', 'health-latency', 'telemetry-p50', 'telemetry-p95', 'telemetry-p99', 'telemetry-cache-hits', 'telemetry-cache-misses', 'telemetry-cache-entries', 'telemetry-cache-capacity', 'telemetry-memory'].forEach((selector) => { $(`#${selector}`).textContent = '—'; });
+    ['stat-vectors', 'stat-dim', 'stat-metric', 'stat-memory', 'stat-text', 'nav-vector-count', 'health-version', 'health-simd', 'health-hnsw', 'health-latency', 'health-total-slots', 'health-tombstones', 'health-hnsw-nodes', 'health-storage', 'telemetry-p50', 'telemetry-p95', 'telemetry-p99', 'telemetry-cache-hits', 'telemetry-cache-misses', 'telemetry-cache-entries', 'telemetry-cache-capacity', 'telemetry-memory'].forEach((selector) => { $(`#${selector}`).textContent = '—'; });
     $('#cache-hit-rate').textContent = '—'; $('#cache-rate-bar').style.width = '0%'; $('#cache-summary').textContent = '—'; $('#latency-chart').innerHTML = '<text x="300" y="76" text-anchor="middle">Waiting for latency samples…</text>';
     state.metrics = null; $('#metrics-grid').innerHTML = '<span class="metrics-placeholder">Waiting for the first scrape…</span>';
     $('#search-pager').hidden = true; state.searchOffset = 0; state.searchTotal = 0; $('#metadata-offset').value = '0';
@@ -404,6 +404,9 @@
       $('#stat-text').textContent = formatNumber(stats.text_docs); $('#nav-vector-count').textContent = formatNumber(stats.active_vectors);
       $('#cache-capacity').value = String(stats.cache_capacity ?? 0); $('#cache-summary').textContent = `${formatNumber(stats.cache_entries)} cached · ${formatNumber(stats.cache_hits)} hits · ${formatNumber(stats.cache_misses)} misses`;
       $('#health-version').textContent = health.version || '—'; $('#health-simd').textContent = health.simd || '—'; $('#health-hnsw').textContent = stats.hnsw_enabled ? `Enabled · level ${stats.hnsw_max_level}` : 'Disabled';
+      $('#health-total-slots').textContent = formatNumber(stats.total_slots); $('#health-tombstones').textContent = formatNumber(stats.tombstones);
+      $('#health-hnsw-nodes').textContent = stats.hnsw_enabled ? `${formatNumber(stats.hnsw_active_nodes)} live · ${formatNumber(stats.hnsw_deleted_nodes)} deleted` : 'Disabled';
+      $('#health-storage').textContent = stats.mmap_backed ? 'Memory-mapped' : 'In-memory';
       const latency = Number(stats.search_p50_us || 0); $('#health-latency').textContent = latency ? `${latency < 1000 ? `${latency} μs` : `${(latency / 1000).toFixed(1)} ms`} p50` : 'No samples yet';
       $('#query-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#distance-dim-hint').textContent = `· ${stats.dim} dimensions`; $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
       loadMetrics(request);
