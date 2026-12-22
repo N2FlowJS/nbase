@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Admin Maintenance Tests (`tests/test_nbased.py`)**:
+  - Added `test_admin_endpoints_with_wal_and_inmemory` verifying `POST /api/admin/{save,checkpoint}` `400` errors on in-memory daemons without `--data-dir`, and exercising live `/api/admin/cache` resize/clear, `/api/admin/compact` tombstone reclamation, `/api/admin/rebuild`, and `/api/admin/{checkpoint,save}` WAL compaction back to 64 bytes.
 - **`nbase-cli` Uncheckpointed WAL Replay & Crash Recovery Tests (`tests/test_cli.py`, `CMakeLists.txt`)**:
   - Added `test_uncheckpointed_wal_replay_and_checkpoint` in `tests/test_cli.py` (passing `NBASED_BIN` to `cli_suite` in `CMakeLists.txt`) to verify `nbase-cli` (`info`, `count`, `search`, `get-meta`, `get-text`, `relationships`, `communities`, `rerank`) safely replays uncheckpointed `wal.nbw` entries written by `nbased` prior to a `SIGKILL` crash without truncating the log, and that `checkpoint` compacts `wal.nbw` back to 64 bytes while preserving all data.
 - **Expanded `nbase-cli` Batch Search & `find-similar-batch` Coverage (`tests/test_cli.py`)**:

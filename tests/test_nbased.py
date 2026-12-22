@@ -568,6 +568,113 @@ class NbasedIntegrationTests(unittest.TestCase):
 
             self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
 
+    def test_admin_endpoints_with_wal_and_inmemory(self) -> None:
+        # In-memory daemon without --data-dir rejects /api/admin/save and /checkpoint with 400
+        with NbasedProcess(["--host", "127.0.0.1", "--port", "0", "--dim", "3", "--workers", "1"]) as mem_daemon:
+            mem_port = mem_daemon.wait_ready()
+            for path in ("/api/admin/save", "/api/admin/checkpoint"):
+                code, _, err = request_json(mem_port, "POST", path)
+                self.assertEqual(code, 400, msg=f"{path} -> {err}")
+            self.assertEqual(mem_daemon.stop(signal.SIGTERM), 0, msg=mem_daemon.stderr)
+
+        # WAL-backed daemon with cache exercises cache resize/clear, compact, rebuild, checkpoint, save
+        with tempfile.TemporaryDirectory(prefix="nbased-admin-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "2",
+                "--cache-size",
+                "8",
+                "--data-dir",
+                str(data_dir),
+            ]
+            with NbasedProcess(args) as daemon:
+                port = daemon.wait_ready()
+
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors",
+                    payload={
+                        "vectors": [
+                            {"id": 1, "vector": [1.0, 0.0, 0.0]},
+                            {"id": 2, "vector": [0.0, 1.0, 0.0]},
+                            {"id": 3, "vector": [0.0, 0.0, 1.0]},
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+
+                code, _, _ = request_json(port, "POST", "/api/vectors/delete", payload={"ids": [2]})
+                self.assertEqual(code, 200)
+
+                for _ in range(2):
+                    code, _, sres = request_json(
+                        port, "POST", "/api/search", payload={"query": [1.0, 0.0, 0.0], "k": 2}
+                    )
+                    self.assertEqual(code, 200)
+                    self.assertEqual(sres["results"][0]["id"], 1)
+
+                code, _, st1 = request_json(port, "GET", "/stats")
+                self.assertEqual(code, 200)
+                self.assertEqual(st1["active_vectors"], 2)
+                self.assertEqual(st1["tombstones"], 1)
+                self.assertEqual(st1["cache_entries"], 1)
+                self.assertGreaterEqual(st1["cache_hits"], 1)
+
+                code, _, cache_res = request_json(
+                    port, "POST", "/api/admin/cache", payload={"max_entries": 4, "clear": True}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(cache_res["cache_capacity"], 4)
+                self.assertEqual(cache_res["cache_entries"], 0)
+
+                code, _, cmp_res = request_json(port, "POST", "/api/admin/compact")
+                self.assertEqual(code, 200)
+                self.assertTrue(cmp_res["success"])
+
+                code, _, st2 = request_json(port, "GET", "/stats")
+                self.assertEqual(code, 200)
+                self.assertEqual(st2["tombstones"], 0)
+                self.assertEqual(st2["total_slots"], 2)
+
+                code, _, reb_res = request_json(port, "POST", "/api/admin/rebuild")
+                self.assertEqual(code, 200)
+                self.assertTrue(reb_res["success"])
+
+                wal_path = data_dir / "wal.nbw"
+                self.assertGreater(wal_path.stat().st_size, 64)
+
+                code, _, ck_res = request_json(port, "POST", "/api/admin/checkpoint")
+                self.assertEqual(code, 200)
+                self.assertTrue(ck_res["success"])
+                self.assertEqual(wal_path.stat().st_size, 64)
+
+                # Write another vector then persist via /api/admin/save
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors",
+                    payload={"vectors": [{"id": 4, "vector": [0.7, 0.7, 0.0]}]},
+                )
+                self.assertIn(code, (200, 201))
+                self.assertGreater(wal_path.stat().st_size, 64)
+
+                code, _, sv_res = request_json(port, "POST", "/api/admin/save")
+                self.assertEqual(code, 200)
+                self.assertTrue(sv_res["success"])
+                self.assertEqual(wal_path.stat().st_size, 64)
+
+                self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
