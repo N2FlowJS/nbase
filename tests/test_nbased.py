@@ -1292,6 +1292,227 @@ class NbasedIntegrationTests(unittest.TestCase):
 
             self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
 
+    def test_subresource_attr_endpoints_and_wal_restart(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbased-sub-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "2",
+                "--data-dir",
+                str(data_dir),
+            ]
+
+            with NbasedProcess(args) as daemon1:
+                port1 = daemon1.wait_ready()
+
+                # Create vectors via PUT /api/vectors/:id
+                code, _, p10 = request_json(
+                    port1,
+                    "PUT",
+                    "/api/vectors/10",
+                    payload={
+                        "vector": [1.0, 0.0, 0.0],
+                        "metadata": {"role": "primary", "v": 1},
+                        "text": "ten initial text",
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(p10["success"])
+
+                code, _, _ = request_json(
+                    port1,
+                    "PUT",
+                    "/api/vectors/20",
+                    payload={"vector": [0.98, 0.198997, 0.0]},
+                )
+                self.assertIn(code, (200, 201))
+
+                code, _, _ = request_json(
+                    port1,
+                    "PUT",
+                    "/api/vectors/30",
+                    payload={"vector": [0.0, 0.0, 1.0]},
+                )
+                self.assertIn(code, (200, 201))
+
+                # HEAD and /exists probes
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/10")[0], 200)
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/999")[0], 404)
+                code, _, ex10 = request_json(port1, "GET", "/api/vectors/10/exists")
+                self.assertEqual(code, 200)
+                self.assertTrue(ex10["exists"])
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/10/metadata")[0], 200)
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/10/text")[0], 200)
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/20/text")[0], 404)
+
+                # Batch metadata set/update/get and batch text set/get/delete
+                code, _, _ = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors/metadata",
+                    payload={
+                        "items": [
+                            {"id": 10, "metadata": {"role": "replaced", "v": 2}},
+                            {"id": 20, "metadata": {"role": "secondary", "v": 2}},
+                        ]
+                    },
+                )
+                self.assertEqual(code, 200)
+
+                code, _, _ = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/metadata",
+                    payload={
+                        "items": [
+                            {"id": 20, "metadata": {"stage": "beta"}},
+                            {"id": 30, "metadata": {"role": "ephemeral"}},
+                        ]
+                    },
+                )
+                self.assertEqual(code, 200)
+
+                code, _, mget = request_json(
+                    port1, "POST", "/api/vectors/metadata/get", payload={"ids": [10, 20, 999]}
+                )
+                self.assertEqual(code, 200)
+                m_by_id = {r["id"]: r for r in mget["results"]}
+                self.assertEqual(m_by_id[10]["metadata"], {"role": "replaced", "v": 2})
+                self.assertEqual(m_by_id[20]["metadata"], {"role": "secondary", "v": 2, "stage": "beta"})
+                self.assertFalse(m_by_id[999]["found"])
+
+                code, _, _ = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors/text",
+                    payload={
+                        "items": [
+                            {"id": 20, "text": "twenty batch text"},
+                            {"id": 30, "text": "thirty batch text"},
+                        ]
+                    },
+                )
+                self.assertEqual(code, 200)
+                code, _, tget = request_json(
+                    port1, "POST", "/api/vectors/text/get", payload={"ids": [10, 20, 30]}
+                )
+                self.assertEqual(code, 200)
+                t_by_id = {r["id"]: r for r in tget["results"]}
+                self.assertEqual(t_by_id[20]["text"], "twenty batch text")
+                self.assertEqual(t_by_id[30]["text"], "thirty batch text")
+
+                code, _, _ = request_json(
+                    port1, "DELETE", "/api/vectors/text", payload={"ids": [20]}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/20/text")[0], 404)
+
+                # Sub-resource :id updates (PATCH /api/vectors/:id, PUT/PATCH /metadata, PUT/DELETE /text)
+                code, _, _ = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/10",
+                    payload={"metadata": {"extra": "kept"}, "text": "ten patched text"},
+                )
+                self.assertEqual(code, 200)
+
+                code, _, _ = request_json(
+                    port1,
+                    "PUT",
+                    "/api/vectors/20/metadata",
+                    payload={"metadata": {"role": "clean", "v": 3}},
+                )
+                self.assertEqual(code, 200)
+                code, _, _ = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/20/metadata",
+                    payload={"metadata": {"pinned": True}},
+                )
+                self.assertEqual(code, 200)
+                code, _, m20 = request_json(port1, "GET", "/api/vectors/20/metadata")
+                self.assertEqual(code, 200)
+                self.assertEqual(m20["metadata"], {"role": "clean", "v": 3, "pinned": True})
+
+                code, _, _ = request_json(
+                    port1,
+                    "PUT",
+                    "/api/vectors/30/text",
+                    payload={"text": "thirty single put text"},
+                )
+                self.assertEqual(code, 200)
+                code, _, t30 = request_json(port1, "GET", "/api/vectors/30/text")
+                self.assertEqual(code, 200)
+                self.assertEqual(t30["text"], "thirty single put text")
+                self.assertEqual(
+                    request_json(port1, "DELETE", "/api/vectors/30/metadata")[0], 200
+                )
+                self.assertEqual(
+                    request_json(port1, "DELETE", "/api/vectors/30/text")[0], 200
+                )
+
+                # POST /api/vectors/:id/similar
+                code, _, sim10 = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors/10/similar",
+                    payload={"k": 2, "maxDistance": 0.25, "includeMetadata": True, "includeText": True},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(sim10["count"], 1)
+                self.assertEqual(sim10["results"][0]["id"], 20)
+                self.assertEqual(sim10["results"][0]["metadata"]["pinned"], True)
+                self.assertIsNone(sim10["results"][0]["text"])
+
+                # Delete id 30 via DELETE /api/vectors/:id
+                self.assertEqual(request_json(port1, "DELETE", "/api/vectors/30")[0], 200)
+                self.assertEqual(request_json(port1, "HEAD", "/api/vectors/30")[0], 404)
+
+                self.assertEqual(daemon1.stop(signal.SIGTERM), 0, msg=daemon1.stderr)
+
+            # Restart daemon and verify all sub-resource and attr mutations persisted
+            with NbasedProcess(args) as daemon2:
+                port2 = daemon2.wait_ready()
+
+                self.assertEqual(request_json(port2, "HEAD", "/api/vectors/30")[0], 404)
+                self.assertEqual(request_json(port2, "HEAD", "/api/vectors/20/text")[0], 404)
+
+                code, _, v10 = request_json(
+                    port2,
+                    "GET",
+                    "/api/vectors/10?includeVector=true&includeMetadata=true&includeText=true",
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(
+                    v10["metadata"], {"role": "replaced", "v": 2, "extra": "kept"}
+                )
+                self.assertEqual(v10["text"], "ten patched text")
+
+                code, _, mget2 = request_json(
+                    port2, "POST", "/api/vectors/metadata/get", payload={"ids": [20]}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(
+                    mget2["results"][0]["metadata"], {"role": "clean", "v": 3, "pinned": True}
+                )
+
+                code, _, sim10_after = request_json(
+                    port2, "GET", "/api/vectors/10/similar?k=2&maxDistance=0.25&includeMetadata=true"
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(sim10_after["results"][0]["id"], 20)
+                self.assertEqual(sim10_after["results"][0]["metadata"]["role"], "clean")
+
+                self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

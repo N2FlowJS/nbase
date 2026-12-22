@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Sub-Resource & Attribute Endpoint Tests (`tests/test_nbased.py`)**:
+  - Added `test_subresource_attr_endpoints_and_wal_restart` exercising `PUT/PATCH/HEAD/DELETE /api/vectors/:id`, `GET /api/vectors/:id/exists`, `GET/POST /api/vectors/:id/similar`, `HEAD/GET/PUT/PATCH/DELETE /api/vectors/:id/{metadata,text}`, and batch `/api/vectors/{metadata,text}{,/get}` endpoints along with post-restart WAL state verification.
 - **Expanded `nbased` Batch & Radius Search Integration Tests (`tests/test_nbased.py`)**:
   - Added `test_batch_and_radius_search_endpoints` exercising parallel `POST /api/search/batch`, `/api/search/radius`, `/api/search/radius/batch`, `/api/search/text/batch`, and `/api/search/hybrid/batch` (both packed vector+text queries and mixed text-only fallback) with `threads`, `filters`, `maxDistance`, `skipCache`, and `include*` flags on a live `nbased` daemon.
 - **Expanded `nbase-cli` 64-Bit Boundary Query, Graph, Filter & Export/Import Round-Trip Coverage (`tests/test_cli.py`)**:
