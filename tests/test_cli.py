@@ -498,6 +498,43 @@ class NBaseCliTests(unittest.TestCase):
             self.run_cli("delete-batch", db_dir, "3")
             self.assertEqual(self.run_json("count", db_dir)["count"], 1)
 
+            # Long (>600-byte) UTF-8 metadata and text round-trip with JSON-escaped characters
+            long_text = (
+                "Tìm kiếm ngữ nghĩa tiếng Việt & 日本語テキスト with \"quotes\" and \\backslash\\ "
+                + ("nbase-utf8-" * 60)
+            )
+            long_meta = json.dumps({"note": long_text, "tag": "utf8\\edge"}, ensure_ascii=False)
+            self.run_cli("set-meta", db_dir, "1", long_meta)
+            self.run_cli("set-text", db_dir, "1", long_text)
+            self.assertEqual(self.run_json("get-meta", db_dir, "1")["note"], long_text)
+            self.assertEqual(self.run_json("get-meta-batch", db_dir, "1")[0]["metadata"]["tag"], "utf8\\edge")
+            self.assertEqual(self.run_cli("get-text", db_dir, "1").stdout.rstrip("\n"), long_text)
+            self.assertEqual(self.run_json("get-text-batch", db_dir, "1")[0]["text"], long_text)
+
+            # Invalid read/exists/distance invocations exit 1 with stderr diagnostics
+            bad_reads_and_dists = [
+                ("get", db_dir, "999"),
+                ("get", db_dir, "not-an-id"),
+                ("get-batch", db_dir, "1", "--unknown-flag"),
+                ("get-batch", db_dir, "1,bad"),
+                ("get-meta", db_dir, "999"),
+                ("get-meta", db_dir, "not-an-id"),
+                ("get-meta-batch", db_dir, "1,bad"),
+                ("get-text", db_dir, "999"),
+                ("get-text", db_dir, "not-an-id"),
+                ("get-text-batch", db_dir, "1,bad"),
+                ("exists", db_dir, ""),
+                ("exists", db_dir, "1,bad"),
+                ("distance", "bogus", "1,0,0", "1,0,0"),
+                ("distance", "euclidean", "1,nan,0", "1,0,0"),
+                ("distance", "euclidean", "1,0,0", "1,inf,0"),
+                ("distance", "euclidean", "1,0,0", "1,x,0"),
+            ]
+            for argv in bad_reads_and_dists:
+                proc = self.run_cli(*argv, expect_ok=False)
+                self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
+                self.assertTrue(proc.stderr.strip(), msg=f"empty stderr for {argv}")
+
     def test_import_export_filter_delete_and_maintenance(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nbase-cli-io-") as tmp:
             db_dir = str(Path(tmp) / "db")

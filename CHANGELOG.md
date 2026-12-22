@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` Read/Distance Error & Long UTF-8 Round-Trip Coverage (`tests/test_cli.py`)**:
+  - Expanded `tests/test_cli.py` to test >600-byte UTF-8 metadata and full-text round-trips with quotes and backslashes across `set-meta`, `get-meta`, `get-meta-batch`, `set-text`, `get-text`, and `get-text-batch`, plus exit-`1` error handling for invalid IDs, flags, non-finite vectors, and metrics on `get`, `get-batch`, `get-meta`, `get-meta-batch`, `get-text`, `get-text-batch`, `exists`, and `distance`.
 - **Expanded `nbased` Response Limit Export Tests (`tests/test_nbased.py`)**:
   - Expanded `tests/test_nbased.py` to test `--max-response-bytes 0` startup rejection, HTTP `413` enforcement on oversized `GET`/`POST /api/vectors/export` payloads under `--max-response-bytes 128`, and `200` NDJSON success for bounded single-record exports without text/metadata.
 - **Expanded `nbase-cli` `patch` & `patch-batch` Boundary Coverage (`tests/test_cli.py`)**:
