@@ -3,12 +3,16 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 from pathlib import Path
+import re
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 
@@ -702,6 +706,127 @@ class NBaseCliTests(unittest.TestCase):
             ):
                 bad_proc = self.run_cli(*bad_argv, stdin_text=bad_stdin, expect_ok=False)
                 self.assertEqual(bad_proc.returncode, 1, msg=f"args={bad_argv}")
+
+    def test_uncheckpointed_wal_replay_and_checkpoint(self) -> None:
+        env_nbased = os.environ.get("NBASED_BIN")
+        nbased_path = Path(env_nbased) if env_nbased else Path(self.cli_bin).with_name("nbased")
+        if not (nbased_path.is_file() and os.access(nbased_path, os.X_OK)):
+            self.skipTest("nbased binary not found alongside nbase-cli")
+
+        listen_re = re.compile(r"listening on http://[^:]+:(\d+)\s")
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-wal-") as tmp:
+            db_dir = str(Path(tmp) / "db")
+            proc = subprocess.Popen(
+                [
+                    str(nbased_path),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "0",
+                    "--dim",
+                    "3",
+                    "--metric",
+                    "cosine",
+                    "--workers",
+                    "1",
+                    "--data-dir",
+                    db_dir,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            port: int | None = None
+            ready = threading.Event()
+
+            def read_stdout() -> None:
+                nonlocal port
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    m = listen_re.search(line)
+                    if m and port is None:
+                        port = int(m.group(1))
+                        ready.set()
+
+            reader = threading.Thread(target=read_stdout, daemon=True)
+            reader.start()
+            try:
+                self.assertTrue(ready.wait(timeout=10.0), msg="nbased did not become ready")
+                assert port is not None
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                try:
+                    payload = json.dumps(
+                        {
+                            "vectors": [
+                                {
+                                    "id": 501,
+                                    "vector": [1.0, 0.0, 0.0],
+                                    "metadata": {"stage": "wal"},
+                                    "text": "wal replay alpha",
+                                },
+                                {
+                                    "id": 502,
+                                    "vector": [0.8, 0.6, 0.0],
+                                    "metadata": {"stage": "wal"},
+                                    "text": "wal replay beta",
+                                },
+                            ]
+                        }
+                    )
+                    conn.request(
+                        "POST",
+                        "/api/vectors",
+                        body=payload,
+                        headers={"Content-Type": "application/json"},
+                    )
+                    resp = conn.getresponse()
+                    _ = resp.read()
+                    self.assertIn(resp.status, (200, 201))
+                finally:
+                    conn.close()
+
+                # Simulate sudden crash before WAL checkpoint
+                proc.send_signal(signal.SIGKILL)
+                proc.wait(timeout=5.0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+                reader.join(timeout=2.0)
+
+            wal_path = Path(db_dir) / "wal.nbw"
+            self.assertTrue(wal_path.is_file())
+            uncheckpointed_size = wal_path.stat().st_size
+            self.assertGreater(uncheckpointed_size, 64)
+
+            # Read/query CLI commands replay uncheckpointed WAL without truncating it
+            self.assertEqual(self.run_json("info", db_dir)["active_vectors"], 2)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 2)
+            srch = self.run_json(
+                "search", db_dir, "1,0,0", "--k", "2", "--include-meta", "--include-text"
+            )
+            self.assertEqual(srch["results"][0]["id"], 501)
+            self.assertEqual(srch["results"][0]["metadata"]["stage"], "wal")
+            self.assertEqual(self.run_json("get-meta", db_dir, "501")["stage"], "wal")
+            self.assertEqual(self.run_cli("get-text", db_dir, "501").stdout.strip(), "wal replay alpha")
+            self.assertEqual(self.run_json("relationships", db_dir, "--k", "1")["count"], 1)
+            self.assertEqual(self.run_json("communities", db_dir, "--k", "1")["community_count"], 1)
+            self.assertEqual(
+                [r["id"] for r in self.run_json("rerank", db_dir, "standard", "502:0.5,501:0.1", "--k", "2")["results"]],
+                [501, 502],
+            )
+            self.assertEqual(wal_path.stat().st_size, uncheckpointed_size)
+
+            # Explicit CLI checkpoint truncates WAL to its 64-byte header and retains all data
+            self.run_cli("checkpoint", db_dir)
+            self.assertEqual(wal_path.stat().st_size, 64)
+            self.assertEqual(self.run_json("info", db_dir)["active_vectors"], 2)
+            self.assertEqual(self.run_cli("get-text", db_dir, "501").stdout.strip(), "wal replay alpha")
 
 
 if __name__ == "__main__":

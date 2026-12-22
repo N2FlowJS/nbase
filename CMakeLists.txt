@@ -155,7 +155,7 @@ if(NBASE_BUILD_TESTS)
       )
       set_tests_properties(
         cli_suite
-        PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>"
+        PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>;NBASED_BIN=$<TARGET_FILE:nbased>"
       )
       add_test(
         NAME nbased_suite

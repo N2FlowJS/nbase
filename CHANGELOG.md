@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **`nbase-cli` Uncheckpointed WAL Replay & Crash Recovery Tests (`tests/test_cli.py`, `CMakeLists.txt`)**:
+  - Added `test_uncheckpointed_wal_replay_and_checkpoint` in `tests/test_cli.py` (passing `NBASED_BIN` to `cli_suite` in `CMakeLists.txt`) to verify `nbase-cli` (`info`, `count`, `search`, `get-meta`, `get-text`, `relationships`, `communities`, `rerank`) safely replays uncheckpointed `wal.nbw` entries written by `nbased` prior to a `SIGKILL` crash without truncating the log, and that `checkpoint` compacts `wal.nbw` back to 64 bytes while preserving all data.
 - **Expanded `nbase-cli` Batch Search & `find-similar-batch` Coverage (`tests/test_cli.py`)**:
   - Expanded `tests/test_cli.py` to test empty/whitespace NDJSON inputs (`queryCount == 0`), `--max-distance` & `--include-*` flags across `search-batch` and `find-similar-batch`, mixed vector+text queries on `search-hybrid-batch`, mid-stream malformed NDJSON/dimension-mismatch error cleanup, invalid `--k`/`--threads`/`--alpha`/`--rrf-k`/`--max-distance` options, missing batch files, and missing source IDs in `find-similar-batch`.
 - **nbase Studio Overview Storage Health (`studio/index.html`, `studio/app.js`)**:
