@@ -256,6 +256,27 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(sb["results"][0][0]["id"], 1)
             self.assertEqual(sb["results"][1][0]["id"], 2)
 
+            sb_rad = self.run_json(
+                "search-batch",
+                db_dir,
+                "-",
+                "--k",
+                "2",
+                "--max-distance",
+                "0.5",
+                "--include-vectors",
+                "--include-meta",
+                "--include-text",
+                stdin_text='{"query":[1,0,0]}\n',
+            )
+            self.assertEqual(len(sb_rad["results"][0]), 1)
+            self.assertEqual(sb_rad["results"][0][0]["id"], 1)
+            self.assertIn("vector", sb_rad["results"][0][0])
+            self.assertIn("text", sb_rad["results"][0][0])
+
+            sb_empty = self.run_json("search-batch", db_dir, "-", stdin_text="\n  \n")
+            self.assertEqual(sb_empty, {"queryCount": 0, "results": []})
+
             smeta = self.run_json(
                 "search-meta",
                 db_dir,
@@ -298,6 +319,8 @@ class NBaseCliTests(unittest.TestCase):
             )
             self.assertEqual(stext_b["results"][0][0]["id"], 2)
             self.assertEqual(stext_b["results"][1][0]["id"], 3)
+            stext_b_empty = self.run_json("search-text-batch", db_dir, "-", stdin_text="   \n")
+            self.assertEqual(stext_b_empty, {"queryCount": 0, "results": []})
 
             shybrid = self.run_json(
                 "search-hybrid",
@@ -335,6 +358,44 @@ class NBaseCliTests(unittest.TestCase):
             )
             self.assertEqual(shybrid_b["results"][0][0]["id"], 2)
 
+            shybrid_b_mixed = self.run_json(
+                "search-hybrid-batch",
+                db_dir,
+                "-",
+                "--k",
+                "1",
+                "--include-meta",
+                "--include-text",
+                stdin_text='{"query":[1,0,0],"text":"vector"}\n{"text":"audio"}\n',
+            )
+            self.assertEqual(shybrid_b_mixed["results"][0][0]["id"], 1)
+            self.assertEqual(shybrid_b_mixed["results"][1][0]["id"], 2)
+            self.assertIn("metadata", shybrid_b_mixed["results"][0][0])
+            self.assertIn("text", shybrid_b_mixed["results"][1][0])
+
+            shybrid_b_empty = self.run_json("search-hybrid-batch", db_dir, "-", stdin_text="\n")
+            self.assertEqual(shybrid_b_empty, {"queryCount": 0, "results": []})
+
+            # Batch search error paths (mid-stream bad NDJSON, bad flags, missing query file)
+            bad_batch_searches = [
+                (("search-batch", db_dir, "-", "--k", "0"), '{"query":[1,0,0]}\n'),
+                (("search-batch", db_dir, "-", "--threads", "65"), '{"query":[1,0,0]}\n'),
+                (("search-batch", db_dir, "-", "--max-distance", "nan"), '{"query":[1,0,0]}\n'),
+                (("search-batch", db_dir, str(Path(tmp) / "no-such.ndjson")), None),
+                (("search-batch", db_dir, "-"), '{"query":[1,0,0]}\n{"query":[1,0]}\n'),
+                (("search-batch", db_dir, "-"), '{"query":[1,0,0]}\n{bad\n'),
+                (("search-text-batch", db_dir, "-", "--threads", "65"), '{"query":"ok"}\n'),
+                (("search-text-batch", db_dir, "-"), '"ok"\n{"bad":1}\n'),
+                (("search-hybrid-batch", db_dir, "-", "--alpha", "1.5"), '{"text":"ok"}\n'),
+                (("search-hybrid-batch", db_dir, "-", "--rrf-k", "0"), '{"text":"ok"}\n'),
+                (("search-hybrid-batch", db_dir, "-"), '{"query":[1,0,0],"text":"ok"}\n{}\n'),
+                (("search-hybrid-batch", db_dir, "-"), '{"query":[1,0],"text":"ok"}\n'),
+            ]
+            for bad_argv, bad_stdin in bad_batch_searches:
+                proc = self.run_cli(*bad_argv, stdin_text=bad_stdin, expect_ok=False)
+                self.assertEqual(proc.returncode, 1, msg=f"args={bad_argv}")
+                self.assertTrue(proc.stderr.strip(), msg=f"empty stderr for {bad_argv}")
+
             sim = self.run_json("find-similar", db_dir, "1", "--k", "2", "--exact", "--json")
             self.assertEqual(sim["count"], 2)
             sim_plain = self.run_cli(
@@ -344,6 +405,21 @@ class NBaseCliTests(unittest.TestCase):
             sim_b = self.run_json("find-similar-batch", db_dir, "1,2", "--k", "1")
             self.assertEqual(sim_b["queryCount"], 2)
             self.assertEqual(len(sim_b["results"]), 2)
+            sim_b_rad = self.run_json(
+                "find-similar-batch",
+                db_dir,
+                "1",
+                "--max-distance",
+                "1.5",
+                "--include-meta",
+                "--include-text",
+            )
+            self.assertEqual(sim_b_rad["queryCount"], 1)
+            self.assertEqual(sim_b_rad["results"][0][0]["id"], 2)
+            self.assertEqual(
+                self.run_cli("find-similar-batch", db_dir, "1,999", "--k", "1", expect_ok=False).returncode,
+                1,
+            )
 
             rels = self.run_json("relationships", db_dir, "--k", "2", "--max-distance", "2.0")
             self.assertGreater(rels["count"], 0)

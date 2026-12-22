@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` Batch Search & `find-similar-batch` Coverage (`tests/test_cli.py`)**:
+  - Expanded `tests/test_cli.py` to test empty/whitespace NDJSON inputs (`queryCount == 0`), `--max-distance` & `--include-*` flags across `search-batch` and `find-similar-batch`, mixed vector+text queries on `search-hybrid-batch`, mid-stream malformed NDJSON/dimension-mismatch error cleanup, invalid `--k`/`--threads`/`--alpha`/`--rrf-k`/`--max-distance` options, missing batch files, and missing source IDs in `find-similar-batch`.
 - **nbase Studio Overview Storage Health (`studio/index.html`, `studio/app.js`)**:
   - Expanded the Overview instance-health card to show `/stats` total slots, tombstones, HNSW live/deleted node counts, and storage mode (`Memory-mapped` or `In-memory`) alongside engine version, SIMD backend, HNSW state, and p50 latency, with all fields resetting to `—` when the instance is unreachable.
 - **Expanded `nbased` CORS, Method Routing, `/metrics` & Malformed HTTP Tests (`tests/test_nbased.py`)**:
