@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `/api/vectors/:id`, `/api/vectors/patch`, `/api/distance` & `/api/rerank` Boundary Tests (`tests/test_server.c`)**:
+  - Expanded `test_http_server_post_similar_and_distance`, `test_http_server_rerank_endpoint`, `test_http_server_patch_vector_head_subresources_and_export_ids`, and `test_http_server_patch_batch_and_text_get_edges` to cover invalid `:id` segments, `405` method routing on `/api/vectors/:id`, dimension/schema/JSON validation on `PUT`/`PATCH` single and batch updates, empty/malformed `/api/distance` arrays, and `method`/`k`/`lambda`/`weights`/`candidates` boundary validation on `/api/rerank`.
 - **HTTP `/api/search/metadata`, `/api/search/relationships` & `/api/search/communities` Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_batch_meta_text_and_filtered_graph` and `test_http_server_search_metadata_pagination` to cover `limit` (`0`, `10001`, `1.5`), `kNeighbors` (`0`, `1001`, `1.5`), invalid `maxDistance` / `filters` / `includeMetadata` / JSON payloads (`400`), non-`POST` route handling (`404`), default `{}` / empty-body handling, and zero-match filtered relationships (`"count":0,"edges":[]`).
 - **HTTP `/api/search/text/batch` & `/api/search/hybrid/batch` Boundary Tests (`tests/test_server.c`)**:

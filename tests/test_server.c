@@ -1406,6 +1406,27 @@ static void test_http_server_post_similar_and_distance(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
+  const char *bad_distance_reqs[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"query\":[1,0,0]}",
+      "{\"query\":\"bad\",\"vectors\":[]}",
+      "{\"query\":[1,0,0],\"vectors\":[123]}",
+      "{\"query\":[1,0,0],\"metric\":123,\"vectors\":[[1,0,0]]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_distance_reqs) / sizeof(bad_distance_reqs[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/distance", NULL, bad_distance_reqs[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/distance", NULL, "{\"query\":[1,0,0],\"vectors\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL && strstr(r.body, "\"distances\":[]") != NULL);
+  free(r.body);
+
   ASSERT_TRUE(http_req(port, "GET", "/api/distance", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 405);
   free(r.body);
@@ -1623,6 +1644,49 @@ static void test_http_server_rerank_endpoint(void) {
       "{\"lambda\":1.5,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
       &r));
   ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  const char *bad_rerank_reqs[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"method\":\"invalid\",\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"method\":123,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"k\":0,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"k\":10001,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"k\":1.5,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"lambda\":-0.1,\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"lambda\":\"bad\",\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"weights\":\"bad\",\"candidates\":[{\"id\":1,\"distance\":0.1}]}",
+      "{\"candidates\":[{\"distance\":0.1}]}",
+      "{\"candidates\":[{\"id\":1,\"distance\":\"bad\"}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_rerank_reqs) / sizeof(bad_rerank_reqs[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/rerank", NULL, bad_rerank_reqs[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/rerank",
+      NULL,
+      "{\"lambda\":0.0,\"candidates\":[{\"id\":1,\"distance\":0.1},{\"id\":2,\"distance\":0.2}]}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":2") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/rerank",
+      NULL,
+      "{\"lambda\":1.0,\"candidates\":[{\"id\":1,\"distance\":0.1},{\"id\":2,\"distance\":0.2}]}",
+      &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":2") != NULL);
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "GET", "/api/rerank", NULL, NULL, &r));
@@ -1960,6 +2024,35 @@ static void test_http_server_patch_vector_head_subresources_and_export_ids(void)
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "PATCH", "/api/vectors/10", NULL, "{\"text\":123}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/abc", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "PUT", "/api/vectors/-1", NULL, "{\"vector\":[1,0,0]}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "PATCH", "/api/vectors/abc", NULL, "{\"text\":\"x\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/vectors/abc", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/10", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "PUT", "/api/vectors/10", NULL, "{bad", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "PUT", "/api/vectors/10", NULL, "{\"vector\":[1,0]}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "PATCH", "/api/vectors/10", NULL, "{\"vector\":[1,0]}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(
+      http_req(port, "PATCH", "/api/vectors/10", NULL, "{\"metadata\":{\"nested\":{\"a\":1}}}", &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
@@ -2406,6 +2499,19 @@ static void test_http_server_patch_batch_and_text_get_edges(void) {
       &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
+
+  const char *bad_patch_batch[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"items\":[{\"id\":10,\"text\":123}]}",
+      "{\"items\":[{\"id\":10,\"metadata\":{\"nested\":{\"a\":1}}}]}",
+  };
+  for (size_t i = 0; i < sizeof(bad_patch_batch) / sizeof(bad_patch_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "PATCH", "/api/vectors/patch", NULL, bad_patch_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
 
   /* Atomic validation: 2nd item missing ID -> 404 and 1st item remains untouched. */
   ASSERT_TRUE(http_req(
