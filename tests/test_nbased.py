@@ -925,6 +925,179 @@ class NbasedIntegrationTests(unittest.TestCase):
 
                 self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
 
+    def test_upsert_text_hybrid_graph_and_wal_restart_persistence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbased-graph-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "2",
+                "--data-dir",
+                str(data_dir),
+            ]
+
+            def verify_queries(port: int) -> None:
+                code, _, txt_res = request_json(
+                    port,
+                    "POST",
+                    "/api/search/text",
+                    payload={
+                        "query": "paxos consensus",
+                        "k": 5,
+                        "includeMetadata": True,
+                        "includeText": True,
+                        "filters": {"group": "sys"},
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertGreaterEqual(txt_res["count"], 1)
+                self.assertEqual(txt_res["results"][0]["id"], 2)
+                self.assertEqual(txt_res["results"][0]["metadata"]["group"], "sys")
+                self.assertIn("paxos", txt_res["results"][0]["text"])
+                for row in txt_res["results"]:
+                    self.assertEqual(row["metadata"]["group"], "sys")
+
+                code, _, hyb_res = request_json(
+                    port,
+                    "POST",
+                    "/api/search/hybrid",
+                    payload={
+                        "query": [0.99, 0.141067, 0.0],
+                        "text": "raft consensus",
+                        "k": 3,
+                        "alpha": 0.5,
+                        "rrfK": 60,
+                        "includeMetadata": True,
+                        "includeText": True,
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(hyb_res["count"], 3)
+                top_two = {hyb_res["results"][0]["id"], hyb_res["results"][1]["id"]}
+                self.assertEqual(top_two, {1, 2})
+                self.assertEqual(hyb_res["results"][0]["id"], 1)
+                self.assertEqual(hyb_res["results"][0]["metadata"]["tier"], 1)
+                self.assertIn("raft", hyb_res["results"][0]["text"])
+
+                code, _, rel_res = request_json(
+                    port,
+                    "POST",
+                    "/api/search/relationships",
+                    payload={"kNeighbors": 1, "maxDistance": 0.25},
+                )
+                self.assertEqual(code, 200)
+                self.assertGreaterEqual(rel_res["count"], 2)
+                edge_pairs = {frozenset((e["src"], e["dst"])) for e in rel_res["edges"]}
+                self.assertEqual(edge_pairs, {frozenset((1, 2)), frozenset((3, 4))})
+                for e in rel_res["edges"]:
+                    self.assertLess(e["weight"], 0.25)
+
+                code, _, comm_res = request_json(
+                    port,
+                    "POST",
+                    "/api/search/communities",
+                    payload={"kNeighbors": 1, "maxDistance": 0.25},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(comm_res["community_count"], 2)
+                comm_map = {c["id"]: c["community"] for c in comm_res["communities"]}
+                self.assertEqual(set(comm_map.keys()), {1, 2, 3, 4})
+                self.assertEqual(comm_map[1], comm_map[2])
+                self.assertEqual(comm_map[3], comm_map[4])
+                self.assertNotEqual(comm_map[1], comm_map[3])
+
+                code, _, sys_comm = request_json(
+                    port,
+                    "POST",
+                    "/api/search/communities",
+                    payload={
+                        "kNeighbors": 1,
+                        "maxDistance": 0.25,
+                        "filters": [{"key": "group", "op": "EQ", "value": "sys"}],
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(sys_comm["community_count"], 1)
+                self.assertEqual({c["id"] for c in sys_comm["communities"]}, {1, 2})
+
+            with NbasedProcess(args) as daemon1:
+                port1 = daemon1.wait_ready()
+
+                # First upsert creates ids 1, 2, 3 across two distinct clusters
+                code, _, up1 = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors/upsert",
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 1,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"group": "sys", "tier": 1},
+                                "text": "distributed raft consensus protocol",
+                            },
+                            {
+                                "id": 2,
+                                "vector": [0.98, 0.198997, 0.0],
+                                "metadata": {"group": "sys", "tier": 2},
+                                "text": "temporary consensus draft",
+                            },
+                            {
+                                "id": 3,
+                                "vector": [0.0, 0.0, 1.0],
+                                "metadata": {"group": "ml", "tier": 1},
+                                "text": "neural vector quantization index",
+                            },
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(up1["success"])
+
+                # Second upsert overwrites id 2 text/metadata and inserts id 4
+                code, _, up2 = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors/upsert",
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 2,
+                                "vector": [0.98, 0.198997, 0.0],
+                                "metadata": {"group": "sys", "tier": 2},
+                                "text": "distributed paxos consensus state machine",
+                            },
+                            {
+                                "id": 4,
+                                "vector": [0.0, 0.198997, 0.98],
+                                "metadata": {"group": "ml", "tier": 2},
+                                "text": "vector quantization hnsw graph",
+                            },
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(up2["success"])
+
+                verify_queries(port1)
+                self.assertEqual(daemon1.stop(signal.SIGTERM), 0, msg=daemon1.stderr)
+
+            # Restart daemon and verify WAL-persisted text, hybrid, and graph results match
+            with NbasedProcess(args) as daemon2:
+                port2 = daemon2.wait_ready()
+                code, _, stats2 = request_json(port2, "GET", "/stats")
+                self.assertEqual(code, 200)
+                self.assertEqual(stats2["active_vectors"], 4)
+                verify_queries(port2)
+                self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

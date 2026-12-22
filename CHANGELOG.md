@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Upsert, Text, Hybrid & Graph Integration Tests (`tests/test_nbased.py`)**:
+  - Added `test_upsert_text_hybrid_graph_and_wal_restart_persistence` verifying `POST /api/vectors/upsert` (create + overwrite), filtered `POST /api/search/text`, RRF `POST /api/search/hybrid`, k-NN `POST /api/search/relationships`, and filtered/unfiltered `POST /api/search/communities` across two clusters before and after `nbased` WAL restart.
 - **Fixed `nbase-cli` High-Bit `uint64_t` JSON Number Parsing & Added Boundary Batch Tests (`apps/nbase_cli.c`, `tests/test_cli.py`)**:
   - Updated `parse_json_u64_val` in `apps/nbase_cli.c` to accept `nbase_json_t::is_uint64` numeric values (`(INT64_MAX, UINT64_MAX]`), fixing NDJSON parsing of bare numeric IDs such as `18446744073709551615` (`UINT64_MAX`) across `import`, `patch-batch`, `set-meta-batch`, `set-text-batch`, and `rerank` (aligning with `http_server.c`'s `parse_json_u64`).
   - Added `test_uint64_boundary_batch_commands` in `tests/test_cli.py` verifying `0` and `18446744073709551615` (both bare integer and string JSON IDs) across `upsert`, `set-meta-batch` (including `--update`), `set-text-batch`, `get-meta-batch`, `get-text-batch`, `patch-batch`, `delete-meta-batch`, and `delete-text-batch`, plus exit-`1` overflow rejection for `18446744073709551616` across NDJSON and CSV batch commands.
