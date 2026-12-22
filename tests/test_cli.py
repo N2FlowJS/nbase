@@ -273,8 +273,50 @@ class NBaseCliTests(unittest.TestCase):
             dists = self.run_json("distance", "euclidean", "0,0,0", "3,4,0", "1,0,0")
             self.assertEqual(dists["distances"], [5, 1])
 
+            for metric, expected in (
+                ("squared_euclidean", 16.0),
+                ("cosine", 0.4),
+                ("inner_product", -9.0),
+                ("dot", -9.0),
+                ("manhattan", 4.0),
+                ("chebyshev", 4.0),
+                ("hamming", 1.0),
+            ):
+                dres = self.run_json("distance", metric, "3,0,0", "3,4,0")
+                self.assertEqual(dres["dimension"], 3)
+                self.assertAlmostEqual(dres["distances"][0], expected, places=5, msg=metric)
+
             rr = self.run_json("rerank", db_dir, "standard", "2:0.5,1:0.1", "--k", "2")
             self.assertEqual([r["id"] for r in rr["results"]], [1, 2])
+            rr_div = self.run_json(
+                "rerank", db_dir, "diversity", "1:0.1,2:0.2,3:0.3", "--k", "2", "--lambda", "0.5"
+            )
+            self.assertEqual(rr_div["method"], "diversity")
+            self.assertEqual(rr_div["count"], 2)
+            rr_w = self.run_json(
+                "rerank",
+                db_dir,
+                "weighted",
+                "1:0.2,2:0.2",
+                "--k",
+                "2",
+                "--weights",
+                '{"score":0.1}',
+            )
+            self.assertEqual(rr_w["method"], "weighted")
+            self.assertEqual(rr_w["results"][0]["id"], 2)
+
+            bad_rerank = [
+                ("rerank", db_dir, "bogus", "1:0.1"),
+                ("rerank", db_dir, "diversity", "1:0.1", "--lambda", "1.5"),
+                ("rerank", db_dir, "weighted", "1:0.1", "--weights", "{bad"),
+                ("rerank", db_dir, "weighted", "1:0.1", "--weights", '{"x":"nan"}'),
+                ("rerank", db_dir, "standard", "1:0.1,"),
+                ("rerank", db_dir, "standard", "999:0.1"),
+            ]
+            for argv in bad_rerank:
+                proc = self.run_cli(*argv, expect_ok=False)
+                self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
 
             # Patch single & patch-batch
             self.run_cli(
@@ -351,20 +393,47 @@ class NBaseCliTests(unittest.TestCase):
                 self.assertNotIn("vector", row)
                 self.assertEqual(row["metadata"]["env"], "prod")
 
-            # Delete by filter then compact & rebuild
+            # Delete by filter then compact, rebuild, and WAL checkpoint
             del_res = self.run_json("delete-by-filter", db_dir, "--filter", '{"env":"prod"}')
             self.assertEqual(del_res["deleted"], 2)
 
+            # Export to stdout with --no-meta / --no-text and zero-match filter
+            stdout_exp = self.run_cli(
+                "export", db_dir, "-", "--no-meta", "--no-text"
+            ).stdout.splitlines()
+            self.assertEqual(len(stdout_exp), 1)
+            only_row = json.loads(stdout_exp[0])
+            self.assertEqual(only_row["id"], 20)
+            self.assertIn("vector", only_row)
+            self.assertNotIn("metadata", only_row)
+            self.assertNotIn("text", only_row)
+
+            zero_exp = self.run_cli(
+                "export", db_dir, "-", "--filter", '{"env":"missing"}'
+            ).stdout.strip()
+            self.assertEqual(zero_exp, "")
+
             self.run_cli("compact", db_dir)
             self.run_cli("rebuild", db_dir, "--threads", "2")
+            self.run_cli("checkpoint", db_dir)
+            wal_path = Path(db_dir) / "wal.nbw"
+            self.assertTrue(wal_path.is_file())
+            self.assertEqual(wal_path.stat().st_size, 64)
 
             info = self.run_json("info", db_dir)
             self.assertEqual(info["active_vectors"], 1)
             self.assertEqual(info["tombstones"], 0)
 
-            # Invalid NDJSON input fails cleanly
-            bad_imp = self.run_cli("import", db_dir, "-", stdin_text="{bad\n", expect_ok=False)
-            self.assertEqual(bad_imp.returncode, 1)
+            # Invalid NDJSON / checkpoint / export / distance invocations fail cleanly
+            for bad_argv, bad_stdin in (
+                (("import", db_dir, "-"), "{bad\n"),
+                (("checkpoint", str(Path(tmp) / "missing-db")), None),
+                (("export", db_dir, "-", "--filter", "{bad"), None),
+                (("export", db_dir, "-", "--ids", "bad"), None),
+                (("distance", "euclidean", "1,0", "1,0,0"), None),
+            ):
+                bad_proc = self.run_cli(*bad_argv, stdin_text=bad_stdin, expect_ok=False)
+                self.assertEqual(bad_proc.returncode, 1, msg=f"args={bad_argv}")
 
 
 if __name__ == "__main__":

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` Coverage for `checkpoint`, `rerank`, `distance` & `export` (`tests/test_cli.py`)**:
+  - Expanded `tests/test_cli.py` to verify `checkpoint` WAL creation/64-byte header reset (`wal.nbw`), `rerank diversity` (`--lambda`) & `weighted` (`--weights`) modes plus malformed option/candidate errors, all 7 `distance` metrics (`euclidean`, `squared_euclidean`, `cosine`, `inner_product`/`dot`, `manhattan`, `chebyshev`, `hamming`) and dimension mismatches, and `export` to stdout (`-`) with `--no-meta`/`--no-text` and zero-match filters.
 - **C++17 Rerank & Graph Analytics Boundary Tests (`tests/test_cpp.cpp`)**:
   - Expanded `test_database_raii_crud_search_meta_text_and_wal`, `test_partitioned_database`, and `test_edge_cases_empty_dim_zero_and_moved_from` to cover `rerank_mmr`, `rerank_weighted`, `extract_relationships` (including metadata filters, negative `max_distance`, `k_neighbors == 0`, and `NaN` distance guards), `Database::extract_communities` (empty `ids`, isolated nodes with empty `edges`, `nullptr` community count), non-finite/out-of-range parameters, and moved-from handle `NBASE_ERR_INVALID_ARG` errors.
 - **HTTP `/api/admin/*`, `/stats`, `/metrics` & `/health` Boundary Tests (`tests/test_server.c`)**:
