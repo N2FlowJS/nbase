@@ -828,6 +828,77 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(self.run_json("info", db_dir)["active_vectors"], 2)
             self.assertEqual(self.run_cli("get-text", db_dir, "501").stdout.strip(), "wal replay alpha")
 
+    def test_uint64_boundary_ids_lifecycle(self) -> None:
+        u64_max = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+        u64_overflow = "18446744073709551616"
+
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-u64-") as tmp:
+            db_dir = str(Path(tmp) / "db")
+            self.run_cli("init", db_dir, "--dim", "3", "--metric", "euclidean")
+
+            self.run_cli("add", db_dir, "0", "1,0,0")
+            self.run_cli("add", db_dir, u64_max, "0,1,0")
+            self.assertEqual(self.run_cli("get", db_dir, "0").stdout.strip(), "1,0,0")
+            self.assertEqual(self.run_cli("get", db_dir, u64_max).stdout.strip(), "0,1,0")
+
+            # Overflow uint64 rejected across single-ID and CSV-list commands
+            for bad_argv in (
+                ("add", db_dir, u64_overflow, "0,0,1"),
+                ("get", db_dir, u64_overflow),
+                ("exists", db_dir, f"0,{u64_overflow}"),
+            ):
+                self.assertEqual(self.run_cli(*bad_argv, expect_ok=False).returncode, 1)
+
+            self.run_cli("set-meta", db_dir, "0", '{"edge":"zero"}')
+            self.run_cli("set-meta", db_dir, u64_max, '{"edge":"max"}')
+            self.run_cli("set-text", db_dir, "0", "zero boundary text")
+            self.run_cli("set-text", db_dir, u64_max, "max boundary text")
+
+            self.assertEqual(self.run_json("get-meta", db_dir, "0")["edge"], "zero")
+            self.assertEqual(self.run_json("get-meta", db_dir, u64_max)["edge"], "max")
+            self.assertEqual(self.run_cli("get-text", db_dir, "0").stdout.strip(), "zero boundary text")
+            self.assertEqual(self.run_cli("get-text", db_dir, u64_max).stdout.strip(), "max boundary text")
+
+            ex = self.run_json("exists", db_dir, f"0,{u64_max},42")
+            self.assertEqual(ex["existingCount"], 2)
+            gb = self.run_json("get-batch", db_dir, f"0,{u64_max}", "--include-meta", "--include-text")
+            self.assertEqual([r["id"] for r in gb["results"]], [0, u64_max_int])
+            self.assertEqual(gb["results"][0]["metadata"]["edge"], "zero")
+            self.assertEqual(gb["results"][1]["text"], "max boundary text")
+
+            listed = self.run_json("list", db_dir, "--limit", "10")
+            self.assertEqual(set(listed["ids"]), {0, u64_max_int})
+
+            self.run_cli("patch", db_dir, u64_max, "--vector", "0,0.5,0.5", "--text", "max patched")
+            self.assertEqual(self.run_cli("get", db_dir, u64_max).stdout.strip(), "0,0.5,0.5")
+
+            srch = self.run_json("search", db_dir, "0,0.5,0.5", "--k", "2", "--include-meta")
+            self.assertEqual(srch["results"][0]["id"], u64_max_int)
+            sim = self.run_json("find-similar", db_dir, "0", "--k", "2", "--json")
+            self.assertEqual(sim["results"][0]["id"], u64_max_int)
+            sim_b = self.run_json("find-similar-batch", db_dir, f"0,{u64_max}", "--k", "1")
+            self.assertEqual(sim_b["results"][0][0]["id"], u64_max_int)
+            self.assertEqual(sim_b["results"][1][0]["id"], 0)
+
+            exp_lines = self.run_cli("export", db_dir, "-", "--ids", f"0,{u64_max}").stdout.splitlines()
+            exp_rows = [json.loads(line) for line in exp_lines if line.strip()]
+            self.assertEqual({r["id"] for r in exp_rows}, {0, u64_max_int})
+
+            # Import via string-encoded uint64 IDs in --upsert mode
+            self.run_cli(
+                "import",
+                db_dir,
+                "-",
+                "--upsert",
+                stdin_text=f'{{"id":"{u64_max}","vector":[0,1,0],"metadata":{{"edge":"reimported"}}}}\n',
+            )
+            self.assertEqual(self.run_json("get-meta", db_dir, u64_max)["edge"], "reimported")
+
+            self.run_cli("delete-batch", db_dir, f"0,{u64_max}")
+            self.run_cli("compact", db_dir)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

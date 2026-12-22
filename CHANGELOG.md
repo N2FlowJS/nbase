@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` 64-Bit Boundary ID Coverage (`tests/test_cli.py`)**:
+  - Added `test_uint64_boundary_ids_lifecycle` verifying `0` and `18446744073709551615` (`UINT64_MAX`) across `add`, `get`, `exists`, `get-batch`, `list`, `set/get-meta`, `set/get-text`, `patch`, `search`, `find-similar`, `find-similar-batch`, `export --ids`, string-ID `import --upsert`, `delete-batch`, and `compact`, plus exit-`1` rejection of `18446744073709551616` overflow IDs.
 - **nbase Studio API Explorer NDJSON Import Bodies (`studio/app.js`)**:
   - Updated the API explorer to accept multi-line NDJSON JSON-object bodies for `POST /api/vectors/import`, validating each line without duplicate keys and sending `Content-Type: application/x-ndjson`, while keeping single-document JSON validation for other endpoints.
   - Relabeled the body field to `NDJSON BODY` with an NDJSON placeholder when the import endpoint is selected, and updated the Import NDJSON preset to show two records.
