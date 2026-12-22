@@ -72,15 +72,38 @@ class NBaseCliTests(unittest.TestCase):
         bad_invocations = [
             (),
             ("unknown-command",),
+            ("init",),
             ("init", "/tmp/unused", "--dim", "0"),
+            ("init", "/tmp/unused", "--dim"),
+            ("init", "/tmp/unused", "--metric"),
             ("init", "/tmp/unused", "--metric", "bogus"),
             ("init", "/tmp/unused"),
+            ("info",),
+            ("count",),
+            ("list",),
+            ("search",),
+            ("search-meta",),
+            ("find-similar",),
+            ("relationships",),
+            ("communities",),
+            ("import",),
+            ("export",),
             ("distance", "cosine", "1,0"),
         ]
         for argv in bad_invocations:
             proc = self.run_cli(*argv, expect_ok=False)
             self.assertEqual(proc.returncode, 1, msg=f"args={argv}")
             self.assertTrue(proc.stderr.strip(), msg=f"empty stderr for {argv}")
+
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-init-") as tmp:
+            nohnsw_dir = str(Path(tmp) / "nohnsw")
+            self.run_cli("init", nohnsw_dir, "--dim", "4", "--metric", "cosine", "--no-hnsw")
+            info = self.run_json("info", nohnsw_dir)
+            self.assertEqual(info["dim"], 4)
+            self.assertEqual(info["metric"], "cosine")
+            self.assertFalse(info["hnsw_enabled"])
+            self.assertEqual(self.run_json("communities", nohnsw_dir)["community_count"], 0)
+            self.assertEqual(self.run_json("relationships", nohnsw_dir)["count"], 0)
 
     def test_crud_meta_text_and_search_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory(prefix="nbase-cli-crud-") as tmp:
@@ -163,6 +186,14 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(listed["count"], 2)
             self.assertIn("vector", listed["results"][0])
             self.assertIn("metadata", listed["results"][0])
+            listed_empty = self.run_json("list", db_dir, "--offset", "99", "--limit", "5")
+            self.assertEqual(listed_empty["count"], 0)
+            self.assertEqual(listed_empty["ids"], [])
+            self.assertNotIn("results", listed_empty)
+            listed_empty_inc = self.run_json(
+                "list", db_dir, "--offset", "99", "--limit", "5", "--include-meta"
+            )
+            self.assertEqual(listed_empty_inc["results"], [])
 
             gb = self.run_json(
                 "get-batch", db_dir, "1,99", "--no-vectors", "--include-meta", "--include-text"
@@ -193,6 +224,25 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(svec["results"][0]["id"], 1)
             self.assertEqual(svec["results"][0]["metadata"]["category"], "books")
 
+            # Plain-text search, --max-distance (hit & zero-hit), --ef, and --metric override
+            svec_plain = self.run_cli(
+                "search", db_dir, "1,0,0", "--k", "1", "--ef", "32", "--exact"
+            ).stdout.strip().splitlines()
+            self.assertEqual(len(svec_plain), 1)
+            self.assertEqual(svec_plain[0].split()[0], "1")
+
+            svec_rad_hit = self.run_json(
+                "search", db_dir, "1,0,0", "--max-distance", "0.5", "--metric", "cosine", "--json"
+            )
+            self.assertEqual(svec_rad_hit["count"], 1)
+            self.assertEqual(svec_rad_hit["results"][0]["id"], 1)
+
+            svec_rad_empty = self.run_json(
+                "search", db_dir, "1,0,0", "--max-distance", "-0.1", "--json"
+            )
+            self.assertEqual(svec_rad_empty["count"], 0)
+            self.assertEqual(svec_rad_empty["results"], [])
+
             sb = self.run_json(
                 "search-batch",
                 db_dir,
@@ -211,9 +261,25 @@ class NBaseCliTests(unittest.TestCase):
                 db_dir,
                 "--filter",
                 '[{"key":"score","op":"gte","value":10}]',
+                "--offset",
+                "1",
+                "--limit",
+                "1",
+                "--include-vectors",
                 "--include-meta",
+                "--include-text",
             )
-            self.assertEqual(smeta["count"], 2)
+            self.assertEqual(smeta["total"], 2)
+            self.assertEqual(smeta["count"], 1)
+            self.assertIn("vector", smeta["results"][0])
+            self.assertIn("text", smeta["results"][0])
+
+            smeta_tail = self.run_json("search-meta", db_dir, "--offset", "50", "--limit", "5")
+            self.assertEqual(smeta_tail["results"], [])
+            self.assertEqual(
+                self.run_cli("search-meta", db_dir, "--limit", "0", expect_ok=False).returncode,
+                1,
+            )
 
             stext = self.run_json(
                 "search-text", db_dir, "database", "--k", "3", "--include-text"
@@ -247,6 +313,16 @@ class NBaseCliTests(unittest.TestCase):
                 "--include-text",
             )
             self.assertEqual(shybrid["count"], 2)
+
+            shybrid_text_only = self.run_json(
+                "search-hybrid", db_dir, "-", "audio", "--k", "1", "--json"
+            )
+            self.assertEqual(shybrid_text_only["results"][0]["id"], 2)
+            shybrid_plain = self.run_cli(
+                "search-hybrid", db_dir, "1,0,0", "database", "--k", "1"
+            ).stdout.strip().splitlines()
+            self.assertEqual(len(shybrid_plain), 1)
+            self.assertEqual(shybrid_plain[0].split()[0], "1")
             self.assertEqual(shybrid["results"][0]["id"], 1)
 
             shybrid_b = self.run_json(
@@ -261,14 +337,44 @@ class NBaseCliTests(unittest.TestCase):
 
             sim = self.run_json("find-similar", db_dir, "1", "--k", "2", "--exact", "--json")
             self.assertEqual(sim["count"], 2)
+            sim_plain = self.run_cli(
+                "find-similar", db_dir, "1", "--k", "1", "--max-distance", "2.0"
+            ).stdout.strip().splitlines()
+            self.assertEqual(len(sim_plain), 1)
             sim_b = self.run_json("find-similar-batch", db_dir, "1,2", "--k", "1")
             self.assertEqual(sim_b["queryCount"], 2)
             self.assertEqual(len(sim_b["results"]), 2)
 
             rels = self.run_json("relationships", db_dir, "--k", "2", "--max-distance", "2.0")
             self.assertGreater(rels["count"], 0)
+            rels_flt = self.run_json(
+                "relationships",
+                db_dir,
+                "--k",
+                "2",
+                "--max-distance",
+                "2.0",
+                "--filter",
+                '{"category":"books"}',
+            )
+            self.assertEqual(rels_flt["count"], 1)
+            self.assertEqual(
+                {rels_flt["edges"][0]["src"], rels_flt["edges"][0]["dst"]},
+                {1, 3},
+            )
             comms = self.run_json("communities", db_dir, "--k", "2", "--max-distance", "2.0")
             self.assertEqual(comms["community_count"], 1)
+            comms_flt = self.run_json(
+                "communities",
+                db_dir,
+                "--k",
+                "2",
+                "--max-distance",
+                "2.0",
+                "--filter",
+                '{"category":"books"}',
+            )
+            self.assertEqual(comms_flt["community_count"], 1)
 
             dists = self.run_json("distance", "euclidean", "0,0,0", "3,4,0", "1,0,0")
             self.assertEqual(dists["distances"], [5, 1])
@@ -424,9 +530,13 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(info["active_vectors"], 1)
             self.assertEqual(info["tombstones"], 0)
 
-            # Invalid NDJSON / checkpoint / export / distance invocations fail cleanly
+            # Invalid NDJSON / duplicate import / dim mismatch / checkpoint / export / distance
             for bad_argv, bad_stdin in (
                 (("import", db_dir, "-"), "{bad\n"),
+                (("import", db_dir, "-"), '{"id":20,"vector":[0,1,0]}\n'),
+                (("import", db_dir, "-"), '{"id":99,"vector":[1,0]}\n'),
+                (("import", db_dir, "-", "--threads", "65"), ""),
+                (("info", str(Path(tmp) / "missing-db")), None),
                 (("checkpoint", str(Path(tmp) / "missing-db")), None),
                 (("export", db_dir, "-", "--filter", "{bad"), None),
                 (("export", db_dir, "-", "--ids", "bad"), None),

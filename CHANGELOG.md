@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbase-cli` Edge & Flag Coverage (`tests/test_cli.py`)**:
+  - Expanded `tests/test_cli.py` to test `init --no-hnsw`, missing required subcommand/flag arguments, empty-DB `relationships`/`communities` and `--filter`, plain-text vs `--json` output across `search`, `find-similar`, and `search-hybrid` (including vector `"-"` text-only mode), `--max-distance`/`--metric`/`--ef` flags, `search-meta` pagination/bounds, and `import` duplicate-ID/dimension-mismatch/`--threads` error exits.
 - **Daemon Integration Test Suite (`tests/test_nbased.py`, `CMakeLists.txt`)**:
   - Added automated CTest integration target `nbased_suite` covering `nbased` CLI flags (`--help`, `--version`, invalid flags/env error exits), ephemeral `--port 0` startup, `/health` and Bearer-protected `/stats`, CORS preflight headers, vector CRUD and search with `--data-dir`, `SIGTERM` graceful WAL checkpoint shutdown, and persistence verification across daemon restarts.
 - **C++17 Metadata Query & Iteration Boundary Tests (`tests/test_cpp.cpp`)**:
