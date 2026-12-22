@@ -938,6 +938,36 @@ static void test_http_server_upsert_and_get_batch(void) {
   ASSERT_TRUE(strstr(r.body, "\"text\":\"gamma doc\"") != NULL);
   free(r.body);
 
+  /* Upsert and batch-get boundary validation */
+  const char *bad_upsert[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"vectors\":[]}",
+      "{\"id\":1,\"vector\":[1,0]}",
+      "{\"id\":\"abc\",\"vector\":[1,0,0]}"};
+  for (size_t i = 0U; i < sizeof(bad_upsert) / sizeof(bad_upsert[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/upsert", NULL, bad_upsert[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  const char *bad_get[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"ids\":[]}",
+      "{\"ids\":\"bad\"}",
+      "{\"ids\":[\"abc\"]}",
+      "{\"ids\":[-1]}",
+      "{\"ids\":[1],\"includeVectors\":\"yes\"}",
+      "{\"ids\":[1],\"includeMetadata\":1}"};
+  for (size_t i = 0U; i < sizeof(bad_get) / sizeof(bad_get[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/get", NULL, bad_get[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }
@@ -984,6 +1014,40 @@ static void test_http_server_list_vectors_and_radius_search(void) {
   ASSERT_TRUE(strstr(r.body, "\"ids\":[20,30]") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"slot\":\"b\"") != NULL);
   free(r.body);
+
+  /* List boundary checks: defaults, past-end offset, includeText, invalid offset/limit */
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"offset\":0") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"limit\":50") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":4") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors?offset=999&limit=10", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"ids\":[]") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors?limit=1&includeText=true", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":1") != NULL);
+  free(r.body);
+
+  const char *bad_list_paths[] = {
+      "/api/vectors?offset=abc",
+      "/api/vectors?offset=-1",
+      "/api/vectors?limit=0",
+      "/api/vectors?limit=10001",
+      "/api/vectors?limit=abc"};
+  for (size_t i = 0U; i < sizeof(bad_list_paths) / sizeof(bad_list_paths[0]); i++) {
+    ASSERT_TRUE(http_req(port, "GET", bad_list_paths[i], NULL, NULL, &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
 
   ASSERT_TRUE(http_req(
       port,
@@ -1248,6 +1312,89 @@ static void test_http_server_count_and_resource_crud(void) {
   ASSERT_TRUE(http_req(port, "DELETE", "/api/vectors/count", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 405);
   free(r.body);
+
+  /* Count boundary checks: empty/default body, zero-match filter, malformed JSON */
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/count", NULL, "", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":3") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/count", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":3") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(
+      port, "POST", "/api/vectors/count", NULL, "{\"filters\":{\"env\":\"none\"}}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/count", NULL, "{bad", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/count", NULL, "[1]", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  /* POST /api/vectors/exists boundary checks */
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/exists", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/exists", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\":0") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  const char *bad_exists[] = {"{bad", "[1]", "{}", "{\"ids\":\"bad\"}", "{\"ids\":[\"abc\"]}"};
+  for (size_t i = 0U; i < sizeof(bad_exists) / sizeof(bad_exists[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/exists", NULL, bad_exists[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  /* Batch metadata & text write boundary checks */
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/metadata", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  const char *bad_meta_batch[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"items\":[]}",
+      "{\"mode\":\"bad\",\"items\":[{\"id\":1,\"metadata\":{\"a\":1}}]}",
+      "{\"mode\":123,\"items\":[{\"id\":1,\"metadata\":{\"a\":1}}]}",
+      "{\"items\":[\"bad\"]}",
+      "{\"items\":[{\"id\":\"abc\",\"metadata\":{\"a\":1}}]}",
+      "{\"items\":[{\"id\":1,\"metadata\":123}]}",
+      "{\"items\":[{\"id\":1,\"metadata\":{\"nested\":{\"a\":1}}}]}"};
+  for (size_t i = 0U; i < sizeof(bad_meta_batch) / sizeof(bad_meta_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/metadata", NULL, bad_meta_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/text", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  const char *bad_text_batch[] = {
+      "{bad",
+      "[1]",
+      "{}",
+      "{\"items\":[]}",
+      "{\"items\":[\"bad\"]}",
+      "{\"items\":[{\"id\":1,\"text\":123}]}",
+      "{\"items\":[{\"id\":\"abc\",\"text\":\"x\"}]}"};
+  for (size_t i = 0U; i < sizeof(bad_text_batch) / sizeof(bad_text_batch[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/vectors/text", NULL, bad_text_batch[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
 
   /* GET/PUT/PATCH/DELETE /api/vectors/:id/metadata */
   ASSERT_TRUE(http_req(port, "GET", "/api/vectors/1/metadata", NULL, NULL, &r));
@@ -2448,6 +2595,54 @@ static void test_http_server_attr_batch_get_and_include_defaults(void) {
       port, "POST", "/api/vectors/get", NULL, "{\"ids\":[10],\"includeText\":\"bad\"}", &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
+
+  /* Additional boundary checks for metadata/text batch get & delete endpoints */
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/text/get", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"results\":[]") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/metadata/delete", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/text/delete", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/metadata/delete", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"deleted\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/vectors/metadata", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"deleted\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/vectors/text/delete", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"deleted\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/vectors/text", NULL, "{\"ids\":[]}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"deleted\":0") != NULL);
+  free(r.body);
+
+  const char *bad_attr_ids[] = {"{bad", "[1]", "{}", "{\"ids\":[\"abc\"]}"};
+  const char *attr_endpoints[] = {
+      "/api/vectors/metadata/get",
+      "/api/vectors/text/get",
+      "/api/vectors/metadata/delete",
+      "/api/vectors/text/delete"};
+  for (size_t e = 0U; e < sizeof(attr_endpoints) / sizeof(attr_endpoints[0]); e++) {
+    for (size_t i = 0U; i < sizeof(bad_attr_ids) / sizeof(bad_attr_ids[0]); i++) {
+      ASSERT_TRUE(http_req(port, "POST", attr_endpoints[e], NULL, bad_attr_ids[i], &r));
+      ASSERT_EQ_I64(r.status, 400);
+      free(r.body);
+    }
+  }
 
   nbase_http_server_stop(srv);
   nbase_close(db);
