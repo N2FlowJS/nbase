@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 Rerank & Graph Analytics Boundary Tests (`tests/test_cpp.cpp`)**:
+  - Expanded `test_database_raii_crud_search_meta_text_and_wal`, `test_partitioned_database`, and `test_edge_cases_empty_dim_zero_and_moved_from` to cover `rerank_mmr`, `rerank_weighted`, `extract_relationships` (including metadata filters, negative `max_distance`, `k_neighbors == 0`, and `NaN` distance guards), `Database::extract_communities` (empty `ids`, isolated nodes with empty `edges`, `nullptr` community count), non-finite/out-of-range parameters, and moved-from handle `NBASE_ERR_INVALID_ARG` errors.
 - **HTTP `/api/admin/*`, `/stats`, `/metrics` & `/health` Boundary Tests (`tests/test_server.c`)**:
   - Expanded `test_http_server_crud_search_auth_and_admin` and `test_http_server_weighted_rerank_and_cache` to cover `HEAD /health` (`200` empty body) & `POST /health` (`405`), non-`GET` `/stats`/`/metrics` (`404`), non-`POST` `/api/admin/*` (`404`), `POST /api/admin/save` (`save_dir == NULL` -> `400`, WAL checkpoint and non-WAL `nbase_save` fallback -> `200`), `POST /api/admin/checkpoint` without WAL (`400`), `POST /api/admin/rebuild`, and `/api/admin/cache` empty/`{}` defaults plus malformed/range/type `400` validation.
 - **Automated `nbase-cli` CTest Suite (`tests/test_cli.py`, `CMakeLists.txt`)**:

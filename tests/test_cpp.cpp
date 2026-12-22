@@ -505,6 +505,32 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   CPP_CHECK(db_zhb.size() == 2U && db_zhb[0].empty() && db_zhb[1].empty());
   CPP_CHECK(assigned_db.rerank_mmr(hits, 0U, 0.5f).empty());
   CPP_CHECK(assigned_db.rerank_weighted(hits, rw, 0U).empty());
+  CPP_CHECK(assigned_db.rerank_mmr({}, 2U, 0.5f).empty());
+  CPP_CHECK(assigned_db.rerank_weighted({}, rw, 2U).empty());
+  CPP_CHECK(assigned_db.rerank_weighted(hits, {}, 2U).size() == 2U);
+
+  nbase_meta_cond_t rel_cond = make_str_cond("tag", NBASE_OP_EQ, "beta-prod");
+  nbase_meta_filter_t rel_flt = {&rel_cond, 1U};
+  CPP_CHECK(assigned_db.extract_relationships(2U, 10.0f, &rel_flt).empty());
+  CPP_CHECK(assigned_db.extract_relationships(2U, -1.0f).empty());
+  CPP_CHECK(nbase::Database::extract_communities({}, {}, &comm_count).empty() &&
+            comm_count == 0U);
+  uint32_t iso_count = 0U;
+  std::vector<uint32_t> iso_labels =
+      nbase::Database::extract_communities({1ULL, 2ULL, 3ULL}, {}, &iso_count);
+  CPP_CHECK(iso_labels.size() == 3U && iso_count == 3U);
+  CPP_CHECK(nbase::Database::extract_communities({1ULL, 2ULL}, {}).size() == 2U);
+
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_mmr(hits, 2U, -0.1f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_mmr(hits, 2U, 1.5f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_mmr(hits, 2U, qnan), NBASE_ERR_INVALID_ARG);
+  std::vector<nbase_result_t> bad_cand = {{1ULL, qinf}};
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_mmr(bad_cand, 1U, 0.5f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_weighted(bad_cand, rw, 1U), NBASE_ERR_INVALID_ARG);
+  std::vector<nbase_rerank_weight_t> bad_rw = {{"", 1.0f}};
+  CPP_CHECK_THROWS_STATUS(assigned_db.rerank_weighted(hits, bad_rw, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.extract_relationships(0U, 10.0f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(assigned_db.extract_relationships(2U, qnan), NBASE_ERR_INVALID_ARG);
 
   CPP_CHECK_THROWS_STATUS(assigned_db.get(999ULL, 4U), NBASE_ERR_NOT_FOUND);
   CPP_CHECK_THROWS_STATUS(assigned_db.remove(999ULL), NBASE_ERR_NOT_FOUND);
@@ -755,6 +781,15 @@ bool test_partitioned_database() {
   CPP_CHECK(z_simrbatch.size() == 2U && z_simrbatch[0].empty() && z_simrbatch[1].empty());
   CPP_CHECK(pdb.rerank_mmr(sh, 0U, 0.5f).empty());
   CPP_CHECK(pdb.rerank_weighted(sh, rw, 0U).empty());
+  CPP_CHECK(pdb.rerank_mmr({}, 2U, 0.5f).empty());
+  CPP_CHECK(pdb.rerank_weighted({}, rw, 2U).empty());
+  CPP_CHECK(pdb.rerank_weighted(sh, {}, 2U).size() == 2U);
+  nbase_pdb_search_opts_t rel_opts = nbase_pdb_search_opts_default();
+  rel_opts.search_all_partitions = true;
+  rel_opts.search.meta_filter = &suffix_filter;
+  std::vector<nbase_edge_t> pdb_flt_edges = pdb.extract_relationships(2U, 10.0f, &rel_opts);
+  CPP_CHECK(!pdb_flt_edges.empty());
+  CPP_CHECK(pdb.extract_relationships(2U, -1.0f).empty());
 
   /* NBASE_ERR_NOT_FOUND & invalid-parameter edges */
   const float qnan = std::numeric_limits<float>::quiet_NaN();
@@ -780,6 +815,15 @@ bool test_partitioned_database() {
   CPP_CHECK_THROWS_STATUS(pdb.search_radius_batch(q2, 2U, 4U, qinf, 2U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius(1ULL, qnan, 2U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, qnan, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_mmr(sh, 2U, -0.1f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_mmr(sh, 2U, qnan), NBASE_ERR_INVALID_ARG);
+  std::vector<nbase_result_t> pdb_bad_cand = {{1ULL, qinf}};
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_mmr(pdb_bad_cand, 1U, 0.5f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_weighted(pdb_bad_cand, rw, 1U), NBASE_ERR_INVALID_ARG);
+  std::vector<nbase_rerank_weight_t> pdb_bad_rw = {{"w", qnan}};
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_weighted(sh, pdb_bad_rw, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.extract_relationships(0U, 10.0f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.extract_relationships(2U, qnan), NBASE_ERR_INVALID_ARG);
 
   pdb.delete_text(4ULL);
   CPP_CHECK(pdb.delete_text_batch({7ULL}) == 1U);
@@ -1280,6 +1324,9 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(db.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.search_text_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.search_hybrid_batch({}, dim, {}, 0U, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.rerank_mmr({}, 2U, 0.5f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.rerank_weighted({}, {}, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.extract_relationships(2U, 1.0f), NBASE_ERR_INVALID_ARG);
   db.reset();
 
   /* PartitionedDatabase: dim == 0, empty batches, moved-from */
@@ -1312,6 +1359,9 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(pdb.search_text_batch({}, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.search_hybrid_batch({}, dim, {}, 0U, 3U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.find_similar_radius_batch({}, 1.0f, 3U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_mmr({}, 2U, 0.5f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.rerank_weighted({}, {}, 2U), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.extract_relationships(2U, 1.0f), NBASE_ERR_INVALID_ARG);
   pdb.reset();
 
   /* ClusteredDatabase: dim == 0, empty batches, moved-from */
