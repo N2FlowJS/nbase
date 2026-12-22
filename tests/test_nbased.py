@@ -35,20 +35,17 @@ def find_nbased_bin() -> str:
     )
 
 
-def request_json(
+def request_raw(
     port: int,
     method: str,
     path: str,
-    payload: dict | None = None,
+    body_text: str | None = None,
     headers: dict[str, str] | None = None,
 ) -> tuple[int, dict[str, str], dict | str]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
     try:
         req_headers = dict(headers or {})
-        body_bytes = None
-        if payload is not None:
-            body_bytes = json.dumps(payload).encode("utf-8")
-            req_headers.setdefault("Content-Type", "application/json")
+        body_bytes = body_text.encode("utf-8") if body_text is not None else None
         conn.request(method, path, body=body_bytes, headers=req_headers)
         resp = conn.getresponse()
         raw = resp.read().decode("utf-8", errors="replace")
@@ -60,6 +57,21 @@ def request_json(
         return resp.status, resp_headers, parsed
     finally:
         conn.close()
+
+
+def request_json(
+    port: int,
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict | str]:
+    req_headers = dict(headers or {})
+    body_text = None
+    if payload is not None:
+        body_text = json.dumps(payload)
+        req_headers.setdefault("Content-Type", "application/json")
+    return request_raw(port, method, path, body_text=body_text, headers=req_headers)
 
 
 class NbasedProcess:
@@ -674,6 +686,244 @@ class NbasedIntegrationTests(unittest.TestCase):
                 self.assertEqual(wal_path.stat().st_size, 64)
 
                 self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
+    def test_import_patch_delete_and_wal_restart_persistence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbased-bulk-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "2",
+                "--data-dir",
+                str(data_dir),
+            ]
+            ndjson_hdr = {"Content-Type": "application/x-ndjson"}
+
+            with NbasedProcess(args) as daemon1:
+                port1 = daemon1.wait_ready()
+
+                # Initial NDJSON import creates 3 records -> 201
+                initial_ndjson = "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": 10,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"tag": "keep", "rank": 1},
+                                "text": "initial ten text",
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "id": 20,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"tag": "temp", "rank": 2},
+                                "text": "initial twenty text",
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "id": 30,
+                                "vector": [0.0, 0.0, 1.0],
+                                "metadata": {"tag": "keep", "rank": 3},
+                                "text": "initial thirty text",
+                            }
+                        ),
+                    ]
+                ) + "\n"
+                code, _, imp1 = request_raw(
+                    port1, "POST", "/api/vectors/import", body_text=initial_ndjson, headers=ndjson_hdr
+                )
+                self.assertEqual(code, 201)
+                self.assertTrue(imp1["success"])
+                self.assertEqual(imp1["imported"], 3)
+
+                # Non-upsert import with an existing ID fails atomically with 409 (40 is not added)
+                conflict_ndjson = "\n".join(
+                    [
+                        json.dumps({"id": 40, "vector": [0.6, 0.8, 0.0]}),
+                        json.dumps({"id": 20, "vector": [0.0, 1.0, 0.0]}),
+                    ]
+                )
+                code, _, conflict_err = request_raw(
+                    port1, "POST", "/api/vectors/import", body_text=conflict_ndjson, headers=ndjson_hdr
+                )
+                self.assertEqual(code, 409)
+                self.assertIn("already exist", conflict_err["error"])
+                code, _, cnt_after_409 = request_json(port1, "GET", "/api/vectors/count")
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_after_409["count"], 3)
+
+                # Upsert import replaces 20 and inserts 40 -> 200
+                upsert_ndjson = "\n".join(
+                    [
+                        json.dumps(
+                            {
+                                "id": 20,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"tag": "drop", "rank": 20},
+                                "text": "replaced twenty text",
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "id": 40,
+                                "vector": [0.6, 0.8, 0.0],
+                                "metadata": {"tag": "bye"},
+                                "text": "temporary forty text",
+                            }
+                        ),
+                    ]
+                )
+                code, _, imp2 = request_raw(
+                    port1,
+                    "POST",
+                    "/api/vectors/import?upsert=true&threads=2",
+                    body_text=upsert_ndjson,
+                    headers=ndjson_hdr,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(imp2["imported"], 2)
+
+                # Batch patch pre-validates missing IDs (404) without mutating valid items
+                code, _, patch_err = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/patch",
+                    payload={
+                        "items": [
+                            {"id": 10, "metadata": {"tag": "should_not_apply"}, "replaceMetadata": True},
+                            {"id": 999, "text": "missing"},
+                        ]
+                    },
+                )
+                self.assertEqual(code, 404)
+                self.assertIn("not found", patch_err["error"].lower())
+
+                # Valid batch patch updates metadata/vector/text and clears text via null
+                code, _, patched = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/patch",
+                    payload={
+                        "items": [
+                            {
+                                "id": 10,
+                                "metadata": {"tag": "kept", "rank": 10},
+                                "replaceMetadata": True,
+                                "text": None,
+                            },
+                            {
+                                "id": 30,
+                                "vector": [0.5, 0.5, 0.70710677],
+                                "metadata": {"status": "patched"},
+                                "text": "patched thirty text",
+                            },
+                        ]
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertTrue(patched["success"])
+                self.assertEqual(patched["patched"], 2)
+
+                # Bulk DELETE /api/vectors by ids and by metadata filters
+                code, _, del_ids = request_json(
+                    port1, "DELETE", "/api/vectors", payload={"ids": [40]}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(del_ids["deleted"], 1)
+
+                code, _, del_flt = request_json(
+                    port1,
+                    "DELETE",
+                    "/api/vectors",
+                    payload={"filters": [{"key": "tag", "op": "EQ", "value": "drop"}]},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(del_flt["deleted"], 1)
+
+                # Checkpoint to disk, then perform uncheckpointed patch + import before graceful restart
+                code, _, ck = request_json(port1, "POST", "/api/admin/checkpoint")
+                self.assertEqual(code, 200)
+                self.assertTrue(ck["success"])
+                self.assertEqual((data_dir / "wal.nbw").stat().st_size, 64)
+
+                code, _, patch2 = request_json(
+                    port1,
+                    "PATCH",
+                    "/api/vectors/patch",
+                    payload={"items": [{"id": 10, "metadata": {"extra": 7}}]},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(patch2["patched"], 1)
+
+                code, _, imp3 = request_raw(
+                    port1,
+                    "POST",
+                    "/api/vectors/import",
+                    body_text=json.dumps(
+                        {
+                            "id": 50,
+                            "vector": [0.0, 0.6, 0.8],
+                            "metadata": {"tag": "late"},
+                            "text": "imported after checkpoint",
+                        }
+                    ),
+                    headers=ndjson_hdr,
+                )
+                self.assertEqual(code, 201)
+                self.assertEqual(imp3["imported"], 1)
+                self.assertGreater((data_dir / "wal.nbw").stat().st_size, 64)
+
+                self.assertEqual(daemon1.stop(signal.SIGTERM), 0, msg=daemon1.stderr)
+
+            # Verify persisted state after daemon restart
+            with NbasedProcess(args) as daemon2:
+                port2 = daemon2.wait_ready()
+
+                code, _, stats = request_json(port2, "GET", "/stats")
+                self.assertEqual(code, 200)
+                self.assertEqual(stats["active_vectors"], 3)
+
+                code, _, batch = request_json(
+                    port2,
+                    "POST",
+                    "/api/vectors/get",
+                    payload={
+                        "ids": [10, 20, 30, 40, 50],
+                        "includeVector": True,
+                        "includeMetadata": True,
+                        "includeText": True,
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(batch["foundCount"], 3)
+                by_id = {item["id"]: item for item in batch["results"]}
+
+                self.assertTrue(by_id[10]["found"])
+                self.assertEqual(by_id[10]["metadata"], {"tag": "kept", "rank": 10, "extra": 7})
+                self.assertIsNone(by_id[10]["text"])
+
+                self.assertFalse(by_id[20]["found"])
+                self.assertFalse(by_id[40]["found"])
+
+                self.assertTrue(by_id[30]["found"])
+                self.assertAlmostEqual(by_id[30]["vector"][0], 0.5, places=5)
+                self.assertEqual(by_id[30]["metadata"], {"tag": "keep", "rank": 3, "status": "patched"})
+                self.assertEqual(by_id[30]["text"], "patched thirty text")
+
+                self.assertTrue(by_id[50]["found"])
+                self.assertEqual(by_id[50]["metadata"], {"tag": "late"})
+                self.assertEqual(by_id[50]["text"], "imported after checkpoint")
+
+                self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
 
 
 if __name__ == "__main__":
