@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **HTTP `/api/admin/*`, `/stats`, `/metrics` & `/health` Boundary Tests (`tests/test_server.c`)**:
+  - Expanded `test_http_server_crud_search_auth_and_admin` and `test_http_server_weighted_rerank_and_cache` to cover `HEAD /health` (`200` empty body) & `POST /health` (`405`), non-`GET` `/stats`/`/metrics` (`404`), non-`POST` `/api/admin/*` (`404`), `POST /api/admin/save` (`save_dir == NULL` -> `400`, WAL checkpoint and non-WAL `nbase_save` fallback -> `200`), `POST /api/admin/checkpoint` without WAL (`400`), `POST /api/admin/rebuild`, and `/api/admin/cache` empty/`{}` defaults plus malformed/range/type `400` validation.
 - **Automated `nbase-cli` CTest Suite (`tests/test_cli.py`, `CMakeLists.txt`)**:
   - Added a dependency-free Python `unittest` suite exercising `nbase-cli` across `version`, `init`, `info`, vector CRUD & patching (`add`, `upsert`, `patch`, `patch-batch`, `get`, `get-batch`, `exists`, `list`, `count`, `delete`, `delete-batch`, `delete-by-filter`), metadata & text batch commands, vector/text/hybrid/metadata search, `find-similar`, graph analytics, `distance`, `rerank`, NDJSON `import`/`export`, `compact`/`rebuild`, and usage/validation error exit codes.
   - Registered `cli_suite` in `CMakeLists.txt` when `NBASE_BUILD_APPS=ON` and Python 3.10+ is available.

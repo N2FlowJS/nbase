@@ -177,10 +177,19 @@ static void test_http_server_crud_search_auth_and_admin(void) {
 
   http_resp_t r;
 
-  /* /health is accessible without API key. */
+  /* /health is accessible without API key; HEAD returns empty 200, POST returns 405. */
   ASSERT_TRUE(http_req(port, "GET", "/health", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 200);
   ASSERT_TRUE(strstr(r.body, nbase_version()) != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "HEAD", "/health", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_EQ_U64(r.body_len, 0ULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/health", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 405);
   free(r.body);
 
   /* Protected endpoint requires Bearer token. */
@@ -311,6 +320,29 @@ static void test_http_server_crud_search_auth_and_admin(void) {
   ASSERT_TRUE(http_req(port, "POST", "/api/admin/checkpoint", "secret-token", NULL, &r));
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/save", "secret-token", NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"success\":true") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", "secret-token", NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"success\":true") != NULL);
+  free(r.body);
+
+  const char *admin_post_only[] = {
+      "/api/admin/save",
+      "/api/admin/checkpoint",
+      "/api/admin/compact",
+      "/api/admin/rebuild",
+      "/api/admin/cache",
+  };
+  for (size_t i = 0U; i < sizeof(admin_post_only) / sizeof(admin_post_only[0]); i++) {
+    ASSERT_TRUE(http_req(port, "GET", admin_post_only[i], "secret-token", NULL, &r));
+    ASSERT_EQ_I64(r.status, 404);
+    free(r.body);
+  }
 
   /* v0.5.0 parity endpoints: includeMetadata/includeVectors, /similar, /search/metadata, /search/communities, /metrics */
   ASSERT_TRUE(http_req(port, "GET", "/api/vectors/1?includeVector=false&includeMetadata=true", "secret-token", NULL, &r));
@@ -875,6 +907,62 @@ static void test_http_server_weighted_rerank_and_cache(void) {
   ASSERT_TRUE(strstr(r.body, "\"cache_capacity\":32") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"cache_entries\":0") != NULL);
   free(r.body);
+
+  /* Admin cache defaults (empty / {}) and boundary errors (400) */
+  const char *noop_cache_bodies[] = {"", "{}"};
+  for (size_t i = 0U; i < sizeof(noop_cache_bodies) / sizeof(noop_cache_bodies[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/admin/cache", NULL, noop_cache_bodies[i], &r));
+    ASSERT_EQ_I64(r.status, 200);
+    ASSERT_TRUE(strstr(r.body, "\"cache_capacity\":32") != NULL);
+    free(r.body);
+  }
+
+  const char *bad_cache_bodies[] = {
+      "{bad",
+      "[1]",
+      "{\"max_entries\":-1}",
+      "{\"max_entries\":1.5}",
+      "{\"max_entries\":4294967296}",
+      "{\"max_entries\":\"10\"}",
+      "{\"clear\":\"yes\"}",
+      "{\"clear\":1}",
+  };
+  for (size_t i = 0U; i < sizeof(bad_cache_bodies) / sizeof(bad_cache_bodies[0]); i++) {
+    ASSERT_TRUE(http_req(port, "POST", "/api/admin/cache", NULL, bad_cache_bodies[i], &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
+  /* Non-GET /stats and /metrics -> 404; /api/admin/save without save_dir & /checkpoint without WAL -> 400 */
+  ASSERT_TRUE(http_req(port, "POST", "/stats", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/metrics", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/save", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  ASSERT_TRUE(strstr(r.body, "save_dir is not configured") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/checkpoint", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  /* Fallback nbase_save on /api/admin/save when save_dir is configured without WAL */
+  char no_wal_save_dir[256];
+  ASSERT_TRUE(test_make_tmpdir(no_wal_save_dir, sizeof(no_wal_save_dir)));
+  nbase_http_server_stop(srv);
+  hcfg.save_dir = no_wal_save_dir;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  port = nbase_http_server_port(srv);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/save", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"success\":true") != NULL);
+  free(r.body);
+  test_rm_rf(no_wal_save_dir);
 
   nbase_http_server_stop(srv);
   nbase_close(db);
