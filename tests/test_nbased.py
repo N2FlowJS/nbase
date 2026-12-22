@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""Integration tests for the nbased HTTP/WAL daemon entrypoint."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import pathlib
+import re
+import signal
+import subprocess
+import tempfile
+import threading
+import unittest
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+LISTEN_RE = re.compile(r"listening on http://[^:]+:(\d+)\s+\(([^)]+)\)")
+
+
+def find_nbased_bin() -> str:
+    env_bin = os.environ.get("NBASED_BIN")
+    if env_bin:
+        return env_bin
+    for candidate in (
+        REPO_ROOT / "build" / "nbased",
+        pathlib.Path("/tmp/nbase-auto/nbased"),
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise RuntimeError(
+        "Could not locate nbased binary; set NBASED_BIN or build into ./build"
+    )
+
+
+def request_json(
+    port: int,
+    method: str,
+    path: str,
+    payload: dict | None = None,
+    headers: dict[str, str] | None = None,
+) -> tuple[int, dict[str, str], dict | str]:
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+    try:
+        req_headers = dict(headers or {})
+        body_bytes = None
+        if payload is not None:
+            body_bytes = json.dumps(payload).encode("utf-8")
+            req_headers.setdefault("Content-Type", "application/json")
+        conn.request(method, path, body=body_bytes, headers=req_headers)
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", errors="replace")
+        resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+        try:
+            parsed: dict | str = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            parsed = raw
+        return resp.status, resp_headers, parsed
+    finally:
+        conn.close()
+
+
+class NbasedProcess:
+    """Managed subprocess wrapper for nbased with stdout readiness detection."""
+
+    def __init__(self, args: list[str], env: dict[str, str] | None = None) -> None:
+        merged_env = os.environ.copy()
+        if env:
+            merged_env.update(env)
+        self._proc = subprocess.Popen(
+            [find_nbased_bin(), *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,
+            env=merged_env,
+        )
+        self.stdout_lines: list[str] = []
+        self._stderr_text = ""
+        self._ready_event = threading.Event()
+        self.port: int | None = None
+        self.banner: str = ""
+        self._stdout_thread = threading.Thread(target=self._read_stdout, daemon=True)
+        self._stderr_thread = threading.Thread(target=self._read_stderr, daemon=True)
+        self._stdout_thread.start()
+        self._stderr_thread.start()
+
+    def _read_stdout(self) -> None:
+        assert self._proc.stdout is not None
+        for line in self._proc.stdout:
+            clean = line.rstrip("\r\n")
+            self.stdout_lines.append(clean)
+            if self.port is None:
+                m = LISTEN_RE.search(clean)
+                if m:
+                    self.port = int(m.group(1))
+                    self.banner = clean
+                    self._ready_event.set()
+
+    def _read_stderr(self) -> None:
+        assert self._proc.stderr is not None
+        self._stderr_text = self._proc.stderr.read()
+
+    def wait_ready(self, timeout: float = 10.0) -> int:
+        if not self._ready_event.wait(timeout=timeout):
+            rc = self._proc.poll()
+            raise AssertionError(
+                f"nbased failed to report listening port within {timeout}s "
+                f"(rc={rc}, stdout={self.stdout_lines!r}, stderr={self._stderr_text!r})"
+            )
+        if self._proc.poll() is not None:
+            raise AssertionError(
+                f"nbased exited prematurely with rc={self._proc.returncode} "
+                f"(stderr={self._stderr_text!r})"
+            )
+        assert self.port is not None
+        return self.port
+
+    def stop(self, sig: int = signal.SIGTERM, timeout: float = 10.0) -> int:
+        if self._proc.poll() is None:
+            self._proc.send_signal(sig)
+            try:
+                rc = self._proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5.0)
+                raise AssertionError("nbased did not exit cleanly after SIGTERM")
+        else:
+            rc = self._proc.returncode
+        self._stdout_thread.join(timeout=2.0)
+        self._stderr_thread.join(timeout=2.0)
+        return rc
+
+    def __enter__(self) -> "NbasedProcess":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=5.0)
+        self._stdout_thread.join(timeout=2.0)
+        self._stderr_thread.join(timeout=2.0)
+
+    @property
+    def stderr(self) -> str:
+        return self._stderr_text
+
+
+class NbasedIntegrationTests(unittest.TestCase):
+    def test_help_and_version_flags(self) -> None:
+        nbased = find_nbased_bin()
+        help_res = subprocess.run(
+            [nbased, "--help"], capture_output=True, text=True, timeout=5.0
+        )
+        self.assertEqual(help_res.returncode, 0)
+        self.assertIn("Usage:", help_res.stderr)
+        self.assertIn("--data-dir", help_res.stderr)
+
+        ver_res = subprocess.run(
+            [nbased, "--version"], capture_output=True, text=True, timeout=5.0
+        )
+        self.assertEqual(ver_res.returncode, 0)
+        self.assertRegex(ver_res.stdout.strip(), r"^nbased \d+\.\d+\.\d+ \(simd: .+\)$")
+
+    def test_invalid_flags_and_env_errors(self) -> None:
+        nbased = find_nbased_bin()
+        bad_invocations = [
+            ["--unknown-flag"],
+            ["--port"],
+            ["--port", "70000"],
+            ["--dim", "0"],
+            ["--workers", "0"],
+            ["--metric", "bogus"],
+            ["--max-body-bytes", "0"],
+        ]
+        for args in bad_invocations:
+            with self.subTest(args=args):
+                res = subprocess.run(
+                    [nbased, *args], capture_output=True, text=True, timeout=5.0
+                )
+                self.assertEqual(res.returncode, 1)
+                self.assertTrue(res.stderr.strip())
+
+        bad_env = os.environ.copy()
+        bad_env["NBASE_PORT"] = "not-a-port"
+        env_res = subprocess.run(
+            [nbased], capture_output=True, text=True, timeout=5.0, env=bad_env
+        )
+        self.assertEqual(env_res.returncode, 1)
+        self.assertIn("NBASE_PORT", env_res.stderr)
+
+    def test_http_crud_auth_cors_and_wal_restart_persistence(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="nbased-test-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            common_args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "2",
+                "--cache-size",
+                "16",
+                "--api-key",
+                "test-secret",
+                "--cors-origin",
+                "https://studio.local",
+                "--data-dir",
+                str(data_dir),
+            ]
+            auth_hdr = {"Authorization": "Bearer test-secret"}
+
+            with NbasedProcess(common_args) as daemon1:
+                port1 = daemon1.wait_ready()
+                self.assertIn("dim=3, active=0,", daemon1.banner)
+
+                # Public /health without auth
+                code, headers, health = request_json(port1, "GET", "/health")
+                self.assertEqual(code, 200)
+                self.assertIsInstance(health, dict)
+                self.assertEqual(health["status"], "ok")
+                self.assertIn("version", health)
+                self.assertIn("simd", health)
+                self.assertEqual(
+                    headers.get("access-control-allow-origin"), "https://studio.local"
+                )
+
+                # Preflight OPTIONS succeeds without auth and exposes CORS headers
+                code, pre_headers, _ = request_json(port1, "OPTIONS", "/api/vectors")
+                self.assertEqual(code, 204)
+                self.assertEqual(
+                    pre_headers.get("access-control-allow-origin"),
+                    "https://studio.local",
+                )
+
+                # Protected endpoints reject missing/bad Bearer token
+                code, _, unauth = request_json(port1, "GET", "/stats")
+                self.assertEqual(code, 401)
+                self.assertIsInstance(unauth, dict)
+
+                code, _, stats1 = request_json(
+                    port1, "GET", "/stats", headers=auth_hdr
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(stats1["dim"], 3)
+                self.assertEqual(stats1["metric"], "cosine")
+                self.assertEqual(stats1["cache_capacity"], 16)
+                self.assertEqual(stats1["active_vectors"], 0)
+
+                # Insert vectors with metadata and full-text payload
+                code, _, inserted = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors",
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 101,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"tag": "alpha", "rank": 1},
+                                "text": "nbased daemon persistence alpha",
+                            },
+                            {
+                                "id": 102,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"tag": "beta", "rank": 2},
+                                "text": "nbased daemon persistence beta",
+                            },
+                        ]
+                    },
+                    headers=auth_hdr,
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(inserted["success"])
+
+                # Search returns nearest match first
+                code, _, search_res = request_json(
+                    port1,
+                    "POST",
+                    "/api/search",
+                    payload={
+                        "query": [0.99, 0.01, 0.0],
+                        "k": 2,
+                        "includeMetadata": True,
+                        "includeText": True,
+                    },
+                    headers=auth_hdr,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(search_res["count"], 2)
+                self.assertEqual(search_res["results"][0]["id"], 101)
+                self.assertEqual(
+                    search_res["results"][0]["metadata"]["tag"], "alpha"
+                )
+                self.assertEqual(
+                    search_res["results"][0]["text"],
+                    "nbased daemon persistence alpha",
+                )
+
+                rc1 = daemon1.stop(signal.SIGTERM)
+                self.assertEqual(rc1, 0, msg=daemon1.stderr)
+                self.assertIn("nbased shutting down...", daemon1.stdout_lines)
+
+            nbv_path = data_dir / "vectors.nbv"
+            self.assertTrue(nbv_path.is_file())
+            self.assertGreater(nbv_path.stat().st_size, 0)
+
+            # Restart daemon on existing data_dir and verify WAL replay / state recovery
+            with NbasedProcess(common_args) as daemon2:
+                port2 = daemon2.wait_ready()
+                self.assertIn("dim=3, active=2,", daemon2.banner)
+
+                code, _, stats2 = request_json(
+                    port2, "GET", "/stats", headers=auth_hdr
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(stats2["active_vectors"], 2)
+
+                code, _, fetched = request_json(
+                    port2,
+                    "POST",
+                    "/api/vectors/get",
+                    payload={
+                        "ids": [101, 102],
+                        "includeVector": True,
+                        "includeMetadata": True,
+                        "includeText": True,
+                    },
+                    headers=auth_hdr,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(fetched["foundCount"], 2)
+                by_id = {item["id"]: item for item in fetched["results"]}
+                self.assertTrue(by_id[101]["found"])
+                self.assertEqual(by_id[101]["metadata"]["tag"], "alpha")
+                self.assertEqual(
+                    by_id[101]["text"], "nbased daemon persistence alpha"
+                )
+                self.assertTrue(by_id[102]["found"])
+                self.assertEqual(by_id[102]["metadata"]["rank"], 2)
+
+                rc2 = daemon2.stop(signal.SIGTERM)
+                self.assertEqual(rc2, 0, msg=daemon2.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

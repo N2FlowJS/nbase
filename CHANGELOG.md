@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Daemon Integration Test Suite (`tests/test_nbased.py`, `CMakeLists.txt`)**:
+  - Added automated CTest integration target `nbased_suite` covering `nbased` CLI flags (`--help`, `--version`, invalid flags/env error exits), ephemeral `--port 0` startup, `/health` and Bearer-protected `/stats`, CORS preflight headers, vector CRUD and search with `--data-dir`, `SIGTERM` graceful WAL checkpoint shutdown, and persistence verification across daemon restarts.
 - **C++17 Metadata Query & Iteration Boundary Tests (`tests/test_cpp.cpp`)**:
   - Expanded `test_database_raii_crud_search_meta_text_and_wal`, `test_partitioned_database`, and `test_edge_cases_empty_dim_zero_and_moved_from` to cover `PartitionedDatabase::get_meta` long-string buffer growth (>256 bytes), missing-key/empty-key/missing-ID errors, `foreach_meta` early callback stop & `NBASE_ERR_NOT_FOUND`, `get_all_meta` on vectors without metadata vs missing IDs, `query_meta` `limit == 0`, and moved-from handle `NBASE_ERR_INVALID_ARG` errors across `get_meta`, `foreach_meta`, `get_all_meta`, and `query_meta`.
 - **nbase Studio UI & Layout Polish (`studio/style.css`, `studio/index.html`, `studio/auth.js`)**:

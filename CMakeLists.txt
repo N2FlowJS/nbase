@@ -157,6 +157,14 @@ if(NBASE_BUILD_TESTS)
         cli_suite
         PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>"
       )
+      add_test(
+        NAME nbased_suite
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbased.py
+      )
+      set_tests_properties(
+        nbased_suite
+        PROPERTIES ENVIRONMENT "NBASED_BIN=$<TARGET_FILE:nbased>"
+      )
     endif()
   endif()
 endif()
