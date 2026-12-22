@@ -1513,6 +1513,202 @@ class NbasedIntegrationTests(unittest.TestCase):
 
                 self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
 
+    def test_similar_metadata_distance_and_rerank_endpoints(self) -> None:
+        args = [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--dim",
+            "3",
+            "--metric",
+            "cosine",
+            "--workers",
+            "2",
+        ]
+        with NbasedProcess(args) as daemon:
+            port = daemon.wait_ready()
+
+            code, _, added = request_json(
+                port,
+                "POST",
+                "/api/vectors",
+                payload={
+                    "vectors": [
+                        {
+                            "id": 1,
+                            "vector": [1.0, 0.0, 0.0],
+                            "metadata": {"cat": "a", "boost": 1.0},
+                            "text": "first doc",
+                        },
+                        {
+                            "id": 2,
+                            "vector": [0.98, 0.198997, 0.0],
+                            "metadata": {"cat": "a", "boost": 3.0},
+                            "text": "second doc",
+                        },
+                        {
+                            "id": 3,
+                            "vector": [0.9, 0.43589, 0.0],
+                            "metadata": {"cat": "a", "boost": 0.2},
+                            "text": "third doc",
+                        },
+                        {
+                            "id": 4,
+                            "vector": [0.0, 0.0, 1.0],
+                            "metadata": {"cat": "b", "boost": 5.0},
+                            "text": "fourth doc",
+                        },
+                    ]
+                },
+            )
+            self.assertIn(code, (200, 201))
+            self.assertTrue(added["success"])
+
+            # POST /api/search/similar with threads, maxDistance, and filters
+            code, _, sim = request_json(
+                port,
+                "POST",
+                "/api/search/similar",
+                payload={
+                    "ids": [1, 4],
+                    "k": 2,
+                    "maxDistance": 0.25,
+                    "threads": 2,
+                    "filters": {"cat": "a"},
+                    "includeMetadata": True,
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(sim["count"], 2)
+            self.assertEqual([r["id"] for r in sim["results"][0]], [2, 3])
+            self.assertEqual(sim["results"][0][0]["metadata"]["cat"], "a")
+            self.assertEqual(sim["results"][0][0]["text"], "second doc")
+            self.assertEqual(sim["results"][1], [])
+
+            # Missing source ID returns 404
+            code, _, sim_err = request_json(
+                port, "POST", "/api/search/similar", payload={"ids": [1, 999], "k": 2}
+            )
+            self.assertEqual(code, 404)
+            self.assertIn("not found", sim_err["error"].lower())
+
+            # POST /api/search/metadata pagination + include* flags
+            code, _, mpage = request_json(
+                port,
+                "POST",
+                "/api/search/metadata",
+                payload={
+                    "filters": [{"key": "cat", "op": "EQ", "value": "a"}],
+                    "offset": 1,
+                    "limit": 1,
+                    "includeMetadata": True,
+                    "includeVectors": True,
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(mpage["total"], 3)
+            self.assertEqual(mpage["offset"], 1)
+            self.assertEqual(mpage["limit"], 1)
+            self.assertEqual(mpage["count"], 1)
+            self.assertEqual(len(mpage["results"]), 1)
+            self.assertEqual(mpage["results"][0]["metadata"]["cat"], "a")
+            self.assertEqual(len(mpage["results"][0]["vector"]), 3)
+            self.assertIn("doc", mpage["results"][0]["text"])
+
+            # POST /api/distance works across arbitrary dimensions and metrics
+            code, _, deucl = request_json(
+                port,
+                "POST",
+                "/api/distance",
+                payload={
+                    "metric": "euclidean",
+                    "query": [1.0, 0.0, 0.0, 0.0],
+                    "vectors": [[1.0, 0.0, 0.0, 0.0], [4.0, 4.0, 0.0, 0.0]],
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(deucl["metric"], "euclidean")
+            self.assertEqual(deucl["dimension"], 4)
+            self.assertEqual(deucl["count"], 2)
+            self.assertAlmostEqual(deucl["distances"][0], 0.0, places=5)
+            self.assertAlmostEqual(deucl["distances"][1], 5.0, places=5)
+
+            code, _, dmanh = request_json(
+                port,
+                "POST",
+                "/api/distance",
+                payload={"metric": "manhattan", "query": [1.0, 2.0], "vectors": [[4.0, 6.0]]},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(dmanh["metric"], "manhattan")
+            self.assertAlmostEqual(dmanh["distances"][0], 7.0, places=5)
+
+            # POST /api/rerank across standard, diversity, and weighted modes
+            code, _, rr_std = request_json(
+                port,
+                "POST",
+                "/api/rerank",
+                payload={
+                    "method": "standard",
+                    "k": 2,
+                    "candidates": [{"id": 2, "distance": 0.2}, {"id": 1, "distance": 0.1}],
+                    "includeMetadata": True,
+                    "includeText": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(rr_std["method"], "standard")
+            self.assertEqual([r["id"] for r in rr_std["results"]], [1, 2])
+            self.assertEqual(rr_std["results"][0]["text"], "first doc")
+
+            code, _, rr_div = request_json(
+                port,
+                "POST",
+                "/api/rerank",
+                payload={
+                    "method": "diversity",
+                    "k": 2,
+                    "lambda": 0.5,
+                    "candidates": [
+                        {"id": 1, "distance": 0.1},
+                        {"id": 2, "distance": 0.15},
+                        {"id": 4, "distance": 0.3},
+                    ],
+                    "includeMetadata": False,
+                    "includeVectors": True,
+                    "includeText": False,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(rr_div["method"], "diversity")
+            self.assertEqual(rr_div["count"], 2)
+            self.assertEqual(len(rr_div["results"][0]["vector"]), 3)
+            self.assertNotIn("metadata", rr_div["results"][0])
+            self.assertNotIn("text", rr_div["results"][0])
+
+            code, _, rr_wt = request_json(
+                port,
+                "POST",
+                "/api/rerank",
+                payload={
+                    "method": "weighted",
+                    "k": 2,
+                    "weights": {"boost": 1.0},
+                    "candidates": [{"id": 1, "distance": 0.1}, {"id": 2, "distance": 0.2}],
+                    "includeMetadata": True,
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(rr_wt["method"], "weighted")
+            self.assertEqual(rr_wt["count"], 2)
+            self.assertEqual({r["id"] for r in rr_wt["results"]}, {1, 2})
+            self.assertIn("boost", rr_wt["results"][0]["metadata"])
+
+            self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

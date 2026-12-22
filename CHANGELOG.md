@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Similar, Metadata Scan, Distance & Rerank Tests (`tests/test_nbased.py`)**:
+  - Added `test_similar_metadata_distance_and_rerank_endpoints` verifying `POST /api/search/similar` (`threads`, `maxDistance`, `filters`, `404` missing source ID), paginated `POST /api/search/metadata` (`total`, `offset`, `limit`, `include*`), dimension-independent `POST /api/distance` (`euclidean`, `manhattan`), and `POST /api/rerank` across `standard`, `diversity`, and `weighted` modes on a live `nbased` daemon.
 - **Expanded `nbased` Sub-Resource & Attribute Endpoint Tests (`tests/test_nbased.py`)**:
   - Added `test_subresource_attr_endpoints_and_wal_restart` exercising `PUT/PATCH/HEAD/DELETE /api/vectors/:id`, `GET /api/vectors/:id/exists`, `GET/POST /api/vectors/:id/similar`, `HEAD/GET/PUT/PATCH/DELETE /api/vectors/:id/{metadata,text}`, and batch `/api/vectors/{metadata,text}{,/get}` endpoints along with post-restart WAL state verification.
 - **Expanded `nbased` Batch & Radius Search Integration Tests (`tests/test_nbased.py`)**:
