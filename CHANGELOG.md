@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C++17 Metadata Query & Iteration Boundary Tests (`tests/test_cpp.cpp`)**:
+  - Expanded `test_database_raii_crud_search_meta_text_and_wal`, `test_partitioned_database`, and `test_edge_cases_empty_dim_zero_and_moved_from` to cover `PartitionedDatabase::get_meta` long-string buffer growth (>256 bytes), missing-key/empty-key/missing-ID errors, `foreach_meta` early callback stop & `NBASE_ERR_NOT_FOUND`, `get_all_meta` on vectors without metadata vs missing IDs, `query_meta` `limit == 0`, and moved-from handle `NBASE_ERR_INVALID_ARG` errors across `get_meta`, `foreach_meta`, `get_all_meta`, and `query_meta`.
 - **nbase Studio UI & Layout Polish (`studio/style.css`, `studio/index.html`, `studio/auth.js`)**:
   - Added padding (`17px`), vertical spacing (`margin: 15px 0`), and a balanced 4-column responsive grid (`minmax(185px, 1fr)`) to the Overview Prometheus metrics card (`.metrics-panel`), plus mobile `max-width: 480px` padding.
   - Fixed sidebar vertical overflow on `800px`-height viewports (`overflow-y: auto` and tightened section margins), hid inactive auth account buttons (`#topbar-account-btn`, `#open-account-modal`) when no auth gateway is active (`/auth/me` 404 or `auth_enabled: false`), and removed stale auth modal copy.

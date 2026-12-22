@@ -404,6 +404,9 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   CPP_CHECK(all_meta.size() == 5U);
   CPP_CHECK(assigned_db.get_all_meta(2ULL).empty());
   CPP_CHECK_THROWS_STATUS(assigned_db.get_all_meta(999ULL), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(assigned_db.foreach_meta(999ULL, count_meta_cb, &meta_iter_cnt),
+                          NBASE_ERR_NOT_FOUND);
+  CPP_CHECK(assigned_db.query_meta(nullptr, 0U).empty());
 
   /* Text + BM25 + Hybrid */
   assigned_db.set_text(1ULL, "alpha neural search engine");
@@ -707,17 +710,32 @@ bool test_partitioned_database() {
   std::vector<uint64_t> qpage = pdb.query_meta(&suffix_filter, 1ULL, 2U, &qtotal);
   CPP_CHECK(qtotal == 3ULL && qpage.size() == 2U);
   CPP_CHECK(pdb.query_meta(&suffix_filter, 10U).size() == 3U);
+  CPP_CHECK(pdb.query_meta(&suffix_filter, 0U).empty());
+
+  std::string pdb_long_note(700U, 'p');
+  nbase_meta_field_t f_long = make_str_field("long_note", pdb_long_note.c_str());
+  pdb.update_meta(4ULL, &f_long, 1U);
+  nbase::MetaValue pmv_long = pdb.get_meta(4ULL, "long_note");
+  CPP_CHECK(pmv_long.type == NBASE_META_STRING && pmv_long.str == pdb_long_note);
 
   nbase::MetaValue pmv = pdb.get_meta(1ULL, "grp");
   CPP_CHECK(pmv.type == NBASE_META_STRING && pmv.str == "p1-a");
   nbase::MetaValue pmv_w = pdb.get_meta(1ULL, "w");
   CPP_CHECK(pmv_w.type == NBASE_META_DOUBLE && std::fabs(pmv_w.f64 - 1.5) < 1e-9);
+  CPP_CHECK_THROWS_STATUS(pdb.get_meta(1ULL, "missing_key"), NBASE_ERR_NOT_FOUND);
+  CPP_CHECK_THROWS_STATUS(pdb.get_meta(1ULL, ""), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.get_meta(999ULL, "grp"), NBASE_ERR_NOT_FOUND);
   uint32_t pmeta_cnt = 0U;
   pdb.foreach_meta(4ULL, count_meta_cb, &pmeta_cnt);
-  CPP_CHECK(pmeta_cnt == 2U);
+  CPP_CHECK(pmeta_cnt == 3U);
+  uint32_t pdb_early = 0U;
+  pdb.foreach_meta(4ULL, stop_after_one_cb, &pdb_early);
+  CPP_CHECK(pdb_early == 1U);
+  CPP_CHECK_THROWS_STATUS(pdb.foreach_meta(999ULL, count_meta_cb, &pmeta_cnt), NBASE_ERR_NOT_FOUND);
   CPP_CHECK(pdb.get_all_meta(1ULL).size() == 2U);
+  CPP_CHECK(pdb.get_all_meta(2ULL).empty());
   CPP_CHECK(pdb.get_all_meta(7ULL).size() == 1U);
+  CPP_CHECK_THROWS_STATUS(pdb.get_all_meta(999ULL), NBASE_ERR_NOT_FOUND);
 
   pdb.set_text(1ULL, "partitioned neural vector");
   pdb.set_text_batch({4ULL, 7ULL}, {"partitioned graph search", "neural hybrid engine"});
@@ -1327,6 +1345,10 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(db.rerank_mmr({}, 2U, 0.5f), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.rerank_weighted({}, {}, 2U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(db.extract_relationships(2U, 1.0f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.get_meta(1ULL, "tag"), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.foreach_meta(1ULL, count_meta_cb, &ex), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.get_all_meta(1ULL), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(db.query_meta(nullptr, 5U), NBASE_ERR_INVALID_ARG);
   db.reset();
 
   /* PartitionedDatabase: dim == 0, empty batches, moved-from */
@@ -1362,6 +1384,10 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   CPP_CHECK_THROWS_STATUS(pdb.rerank_mmr({}, 2U, 0.5f), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.rerank_weighted({}, {}, 2U), NBASE_ERR_INVALID_ARG);
   CPP_CHECK_THROWS_STATUS(pdb.extract_relationships(2U, 1.0f), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.get_meta(1ULL, "grp"), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.foreach_meta(1ULL, count_meta_cb, &ex), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.get_all_meta(1ULL), NBASE_ERR_INVALID_ARG);
+  CPP_CHECK_THROWS_STATUS(pdb.query_meta(nullptr, 5U), NBASE_ERR_INVALID_ARG);
   pdb.reset();
 
   /* ClusteredDatabase: dim == 0, empty batches, moved-from */
