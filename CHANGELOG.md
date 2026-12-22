@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Fixed `nbase-cli` High-Bit `uint64_t` JSON Number Parsing & Added Boundary Batch Tests (`apps/nbase_cli.c`, `tests/test_cli.py`)**:
+  - Updated `parse_json_u64_val` in `apps/nbase_cli.c` to accept `nbase_json_t::is_uint64` numeric values (`(INT64_MAX, UINT64_MAX]`), fixing NDJSON parsing of bare numeric IDs such as `18446744073709551615` (`UINT64_MAX`) across `import`, `patch-batch`, `set-meta-batch`, `set-text-batch`, and `rerank` (aligning with `http_server.c`'s `parse_json_u64`).
+  - Added `test_uint64_boundary_batch_commands` in `tests/test_cli.py` verifying `0` and `18446744073709551615` (both bare integer and string JSON IDs) across `upsert`, `set-meta-batch` (including `--update`), `set-text-batch`, `get-meta-batch`, `get-text-batch`, `patch-batch`, `delete-meta-batch`, and `delete-text-batch`, plus exit-`1` overflow rejection for `18446744073709551616` across NDJSON and CSV batch commands.
 - **Expanded `nbased` Bulk Import, Patch, Delete & WAL Persistence Tests (`tests/test_nbased.py`)**:
   - Added `test_import_patch_delete_and_wal_restart_persistence` verifying `POST /api/vectors/import` (`201` create, `409` conflict without partial write, `?upsert=true&threads=2` returning `200`), `PATCH /api/vectors/patch` (`404` pre-validation rollback, metadata replacement/merging, vector updates, and `text: null` clearing), `DELETE /api/vectors` (by `ids` and `filters`), WAL checkpointing, and post-restart state recovery.
 - **Expanded `nbase-cli` 64-Bit Boundary ID Coverage (`tests/test_cli.py`)**:

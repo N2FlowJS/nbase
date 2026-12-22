@@ -300,6 +300,10 @@ static bool parse_json_u64_val(const nbase_json_t *v, uint64_t *out) {
   if (!v) {
     return false;
   }
+  if (v->type == NBASE_JSON_NUMBER && v->is_uint64) {
+    *out = v->u64;
+    return true;
+  }
   if (v->type == NBASE_JSON_NUMBER && v->is_int && v->i64 >= 0) {
     *out = (uint64_t)v->i64;
     return true;

@@ -899,6 +899,108 @@ class NBaseCliTests(unittest.TestCase):
             self.run_cli("compact", db_dir)
             self.assertEqual(self.run_json("count", db_dir)["count"], 0)
 
+    def test_uint64_boundary_batch_commands(self) -> None:
+        u64_max = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+        u64_overflow = "18446744073709551616"
+
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-u64b-") as tmp:
+            tmp_path = Path(tmp)
+            db_dir = str(tmp_path / "db")
+            self.run_cli("init", db_dir, "--dim", "3", "--metric", "cosine")
+
+            self.run_cli("add", db_dir, "0", "1,0,0")
+            self.run_cli("upsert", db_dir, "0", "0.75,0.25,0")
+            self.run_cli("upsert", db_dir, u64_max, "0,1,0")
+            self.assertEqual(self.run_cli("get", db_dir, "0").stdout.strip(), "0.75,0.25,0")
+
+            meta_file = tmp_path / "meta.ndjson"
+            meta_file.write_text(
+                f'{{"id":0,"metadata":{{"edge":"zero","v":1}}}}\n'
+                f'{{"id":"{u64_max}","metadata":{{"edge":"max","v":2}}}}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(self.run_json("set-meta-batch", db_dir, str(meta_file))["set"], 2)
+
+            meta_upd = tmp_path / "meta_upd.ndjson"
+            meta_upd.write_text(
+                f'{{"id":"0","metadata":{{"extra":true}}}}\n'
+                f'{{"id":{u64_max},"metadata":{{"extra":false}}}}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                self.run_json("set-meta-batch", db_dir, str(meta_upd), "--update")["updated"],
+                2,
+            )
+
+            text_file = tmp_path / "text.ndjson"
+            text_file.write_text(
+                f'{{"id":0,"text":"batch zero text"}}\n'
+                f'{{"id":"{u64_max}","text":"batch max text"}}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(self.run_json("set-text-batch", db_dir, str(text_file))["set"], 2)
+
+            gm = self.run_json("get-meta-batch", db_dir, f"0,{u64_max},99")
+            self.assertEqual([r["id"] for r in gm], [0, u64_max_int, 99])
+            self.assertEqual(gm[0]["metadata"], {"edge": "zero", "v": 1, "extra": True})
+            self.assertEqual(gm[1]["metadata"], {"edge": "max", "v": 2, "extra": False})
+            self.assertFalse(gm[2]["found"])
+
+            gt = self.run_json("get-text-batch", db_dir, f"0,{u64_max},99")
+            self.assertEqual([r["id"] for r in gt], [0, u64_max_int, 99])
+            self.assertEqual(gt[0]["text"], "batch zero text")
+            self.assertEqual(gt[1]["text"], "batch max text")
+            self.assertFalse(gt[2]["found"])
+
+            patch_file = tmp_path / "patch.ndjson"
+            patch_file.write_text(
+                f'{{"id":0,"vector":[0.5,0.25,0],"text":"patched zero batch"}}\n'
+                f'{{"id":"{u64_max}","metadata":{{"patched":1}},"text":null}}\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(self.run_json("patch-batch", db_dir, str(patch_file))["patched"], 2)
+            self.assertEqual(self.run_cli("get", db_dir, "0").stdout.strip(), "0.5,0.25,0")
+
+            gm2 = self.run_json("get-meta-batch", db_dir, f"0,{u64_max}")
+            self.assertEqual(gm2[1]["metadata"]["patched"], 1)
+            gt2 = self.run_json("get-text-batch", db_dir, f"0,{u64_max}")
+            self.assertEqual(gt2[0]["text"], "patched zero batch")
+            self.assertFalse(gt2[1]["found"])
+
+            # Overflow rejection across NDJSON (string and bare number) and CSV batch commands
+            ovf_meta = tmp_path / "ovf_meta.ndjson"
+            ovf_meta.write_text(f'{{"id":"{u64_overflow}","metadata":{{"k":1}}}}\n', encoding="utf-8")
+            ovf_text = tmp_path / "ovf_text.ndjson"
+            ovf_text.write_text(f'{{"id":{u64_overflow},"text":"nope"}}\n', encoding="utf-8")
+            ovf_patch = tmp_path / "ovf_patch.ndjson"
+            ovf_patch.write_text(f'{{"id":"{u64_overflow}","text":"nope"}}\n', encoding="utf-8")
+
+            for bad_argv in (
+                ("set-meta-batch", db_dir, str(ovf_meta)),
+                ("set-text-batch", db_dir, str(ovf_text)),
+                ("patch-batch", db_dir, str(ovf_patch)),
+                ("get-meta-batch", db_dir, f"0,{u64_overflow}"),
+                ("get-text-batch", db_dir, f"0,{u64_overflow}"),
+                ("delete-meta-batch", db_dir, f"0,{u64_overflow}"),
+                ("delete-text-batch", db_dir, f"0,{u64_overflow}"),
+            ):
+                self.assertEqual(self.run_cli(*bad_argv, expect_ok=False).returncode, 1)
+
+            self.assertEqual(
+                self.run_json("delete-meta-batch", db_dir, f"0,{u64_max}")["deleted"], 2
+            )
+            self.assertEqual(
+                self.run_json("delete-text-batch", db_dir, f"0,{u64_max}")["deleted"], 1
+            )
+
+            gm3 = self.run_json("get-meta-batch", db_dir, f"0,{u64_max}")
+            self.assertEqual(gm3[0]["metadata"], {})
+            self.assertEqual(gm3[1]["metadata"], {})
+            gt3 = self.run_json("get-text-batch", db_dir, f"0,{u64_max}")
+            self.assertFalse(gt3[0]["found"])
+            self.assertFalse(gt3[1]["found"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
