@@ -177,6 +177,7 @@ class NbasedIntegrationTests(unittest.TestCase):
             ["--workers", "0"],
             ["--metric", "bogus"],
             ["--max-body-bytes", "0"],
+            ["--max-response-bytes", "0"],
         ]
         for args in bad_invocations:
             with self.subTest(args=args):
@@ -433,6 +434,68 @@ class NbasedIntegrationTests(unittest.TestCase):
             h_code, _, health = request_json(port, "GET", "/health")
             self.assertEqual(h_code, 200)
             self.assertEqual(health["status"], "ok")
+
+            self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
+
+    def test_max_response_bytes_export_limit(self) -> None:
+        args = [
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "0",
+            "--dim",
+            "3",
+            "--workers",
+            "1",
+            "--max-response-bytes",
+            "128",
+        ]
+        with NbasedProcess(args) as daemon:
+            port = daemon.wait_ready()
+            code, _, added = request_json(
+                port,
+                "POST",
+                "/api/vectors",
+                payload={
+                    "vectors": [
+                        {
+                            "id": 1,
+                            "vector": [1.0, 0.0, 0.0],
+                            "text": "alpha payload extending export past limit",
+                        },
+                        {
+                            "id": 2,
+                            "vector": [0.0, 1.0, 0.0],
+                            "text": "beta payload extending export past limit",
+                        },
+                    ]
+                },
+            )
+            self.assertIn(code, (200, 201))
+            self.assertTrue(added["success"])
+
+            code, _, get_err = request_json(port, "GET", "/api/vectors/export")
+            self.assertEqual(code, 413)
+            self.assertIn("max_response_bytes", get_err["error"])
+
+            code, _, post_err = request_json(
+                port,
+                "POST",
+                "/api/vectors/export",
+                payload={"ids": [1, 2], "includeText": True},
+            )
+            self.assertEqual(code, 413)
+            self.assertIn("max_response_bytes", post_err["error"])
+
+            code, _, small_ndjson = request_json(
+                port,
+                "POST",
+                "/api/vectors/export",
+                payload={"ids": [1], "includeMetadata": False, "includeText": False},
+            )
+            self.assertEqual(code, 200)
+            self.assertIsInstance(small_ndjson, dict)
+            self.assertEqual(small_ndjson["id"], 1)
 
             self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
 
