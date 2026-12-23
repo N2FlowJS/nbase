@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Live `nbased` End-to-End Backup, Verify & Restore Integration Test (`tests/test_nbased.py`)**:
+  - Added `test_docker_backup_verify_restore_roundtrip_with_wal_crash` running `docker/backup.py`, `docker/verify.py`, and `docker/restore.py` directly against real Bearer-protected `nbased` daemons across an uncheckpointed `wal.nbw` `SIGKILL` crash, `0`/`UINT64_MAX` IDs, preflight conflict abort (`exit 6`), `--upsert` restore, and post-restart WAL verification across Release, ASan/UBSan, and TSan.
 - **C11 `nbase_save()` I/O Fault WAL Preservation Test (`tests/test_wal.c`)**:
   - Added `test_wal_save_io_fault_preserves_uncheckpointed_wal` verifying that simulated `NBASE_ERR_IO` failures during `nbase_save()` (`vectors.nbv.tmp` and mid-save `meta.nbm.tmp`) leave an existing uncheckpointed `wal.nbw` intact on disk for clean recovery, and only truncate `wal.nbw` to 64 bytes after a subsequent save succeeds.
 - **C++17 `Database::open` -> `save` Uncheckpointed WAL Reset Tests (`tests/test_cpp.cpp`)**:

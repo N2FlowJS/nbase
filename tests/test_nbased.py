@@ -11,6 +11,7 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -2026,6 +2027,228 @@ class NbasedIntegrationTests(unittest.TestCase):
                 port2 = daemon2.wait_ready()
                 check_exports(port2)
                 self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
+
+    def test_docker_backup_verify_restore_roundtrip_with_wal_crash(self) -> None:
+        u64_max_str = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+        docker_dir = REPO_ROOT / "docker"
+        backup_script = docker_dir / "backup.py"
+        verify_script = docker_dir / "verify.py"
+        restore_script = docker_dir / "restore.py"
+
+        with tempfile.TemporaryDirectory(prefix="nbase-live-backup-") as tmpdir:
+            tmp_path = pathlib.Path(tmpdir)
+            data1_dir = tmp_path / "data1"
+            data2_dir = tmp_path / "data2"
+            backup_dir = tmp_path / "backups"
+
+            src_key = "src-backup-token"
+            dst_key = "dst-restore-token"
+            src_headers = {"Authorization": f"Bearer {src_key}"}
+            dst_headers = {"Authorization": f"Bearer {dst_key}"}
+
+            src_args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "1",
+                "--api-key",
+                src_key,
+                "--data-dir",
+                str(data1_dir),
+            ]
+            dst_args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "1",
+                "--api-key",
+                dst_key,
+                "--data-dir",
+                str(data2_dir),
+            ]
+
+            # 1. Seed source daemon and SIGKILL before checkpoint to create uncheckpointed WAL
+            with NbasedProcess(src_args) as src_crashed:
+                port1 = src_crashed.wait_ready()
+                code, _, _ = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors",
+                    headers=src_headers,
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 0,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"role": "origin", "tag": "alpha"},
+                                "text": "zero backup crash",
+                            },
+                            {
+                                "id": 10,
+                                "vector": [0.8, 0.6, 0.0],
+                                "metadata": {"role": "mid", "score": 42},
+                                "text": "ten backup crash",
+                            },
+                            {
+                                "id": u64_max_str,
+                                "vector": [0.0, 0.0, 1.0],
+                                "metadata": {"role": "edge", "max": True},
+                                "text": "uint64 max backup crash",
+                            },
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertEqual(src_crashed.stop(signal.SIGKILL), -signal.SIGKILL)
+
+            self.assertGreater((data1_dir / "wal.nbw").stat().st_size, 64)
+
+            # 2. Restart source daemon (WAL replay), add one more uncheckpointed record, and run backup.py
+            with NbasedProcess(src_args) as src_live:
+                port1b = src_live.wait_ready()
+                code, _, _ = request_json(
+                    port1b,
+                    "POST",
+                    "/api/vectors",
+                    headers=src_headers,
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 20,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"role": "extra"},
+                                "text": "twenty live wal",
+                            }
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+
+                b_env = os.environ.copy()
+                b_env["NBASE_API_KEY"] = src_key
+                b_res = subprocess.run(
+                    [sys.executable, str(backup_script), f"http://127.0.0.1:{port1b}", str(backup_dir)],
+                    env=b_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                self.assertEqual(b_res.returncode, 0, msg=b_res.stderr)
+                self.assertEqual(src_live.stop(signal.SIGTERM), 0, msg=src_live.stderr)
+
+            ndjson_files = list(backup_dir.glob("nbase-*.ndjson"))
+            self.assertEqual(len(ndjson_files), 1)
+            backup_file = ndjson_files[0]
+            manifest_file = pathlib.Path(f"{backup_file}.manifest.json")
+            self.assertTrue(manifest_file.is_file())
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["vectors"], 4)
+            self.assertEqual(manifest["dimension"], 3)
+            self.assertEqual(manifest["metric"], "cosine")
+
+            # 3. Verify backup integrity offline via verify.py
+            v_res = subprocess.run(
+                [sys.executable, str(verify_script), str(backup_file)],
+                capture_output=True,
+                text=True,
+                timeout=30.0,
+                check=False,
+            )
+            self.assertEqual(v_res.returncode, 0, msg=v_res.stderr)
+
+            # 4. Pre-seed conflicting ID 10 on target daemon; confirm preflight conflict exit 6 without --upsert, then restore --upsert
+            with NbasedProcess(dst_args) as dst1:
+                port2 = dst1.wait_ready()
+                code, _, _ = request_json(
+                    port2,
+                    "POST",
+                    "/api/vectors",
+                    headers=dst_headers,
+                    payload={"vectors": [{"id": 10, "vector": [0.0, 0.0, 1.0], "text": "stale target"}]},
+                )
+                self.assertIn(code, (200, 201))
+
+                r_env = os.environ.copy()
+                r_env["NBASE_API_KEY"] = dst_key
+                conflict_res = subprocess.run(
+                    [sys.executable, str(restore_script), f"http://127.0.0.1:{port2}", str(backup_file)],
+                    env=r_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                self.assertEqual(conflict_res.returncode, 6, msg=conflict_res.stderr)
+
+                # Stale record 10 untouched after preflight conflict failure
+                code, _, cnt_pre = request_json(port2, "GET", "/api/vectors/count", headers=dst_headers)
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_pre["count"], 1)
+
+                up_res = subprocess.run(
+                    [sys.executable, str(restore_script), "--upsert", f"http://127.0.0.1:{port2}", str(backup_file)],
+                    env=r_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30.0,
+                    check=False,
+                )
+                self.assertEqual(up_res.returncode, 0, msg=up_res.stderr)
+                self.assertEqual(dst1.stop(signal.SIGTERM), 0, msg=dst1.stderr)
+
+            # 5. Restart restored daemon and verify all vectors, metadata, text, and search survive WAL restart
+            with NbasedProcess(dst_args) as dst2:
+                port3 = dst2.wait_ready()
+                code, _, cnt_post = request_json(port3, "GET", "/api/vectors/count", headers=dst_headers)
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_post["count"], 4)
+
+                code, _, max_rec = request_json(
+                    port3,
+                    "GET",
+                    f"/api/vectors/{u64_max_str}?includeMetadata=true&includeText=true",
+                    headers=dst_headers,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(max_rec["id"], u64_max_int)
+                self.assertTrue(max_rec["metadata"]["max"])
+                self.assertEqual(max_rec["text"], "uint64 max backup crash")
+
+                code, _, rec10 = request_json(
+                    port3,
+                    "GET",
+                    "/api/vectors/10?includeMetadata=true&includeText=true",
+                    headers=dst_headers,
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(rec10["metadata"]["score"], 42)
+                self.assertEqual(rec10["text"], "ten backup crash")
+
+                code, _, srch = request_json(
+                    port3,
+                    "POST",
+                    "/api/search",
+                    headers=dst_headers,
+                    payload={"query": [1.0, 0.0, 0.0], "k": 1, "includeText": True},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(srch["results"][0]["id"], 0)
+                self.assertEqual(srch["results"][0]["text"], "zero backup crash")
+                self.assertEqual(dst2.stop(signal.SIGTERM), 0, msg=dst2.stderr)
 
 
 if __name__ == "__main__":
