@@ -2326,6 +2326,157 @@ static void test_pdb_empty_partition_shrink_and_lru_eviction(void) {
   test_rm_rf(dir);
 }
 
+static void test_pdb_uint64_boundary_ids_eviction_and_reopen(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 3U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.metric = NBASE_METRIC_COSINE;
+  cfg.seed = 4242ULL;
+  cfg.partition_capacity = 2ULL;
+  cfg.max_active_partitions = 1U;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+
+  const uint64_t umax_m1 = UINT64_MAX - 1ULL;
+  const uint64_t umax = UINT64_MAX;
+  float v0[3] = {1.0f, 0.0f, 0.0f};
+  float v10[3] = {0.0f, 1.0f, 0.0f};
+  float vmm1[3] = {0.5f, 0.5f, 0.0f};
+  float vmax[3] = {0.99f, 0.01f, 0.0f};
+  float vmax_upd[3] = {0.95f, 0.05f, 0.0f};
+
+  ASSERT_STATUS(nbase_pdb_add(pdb, 0ULL, v0, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, 10ULL, v10, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, umax_m1, vmm1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_add(pdb, umax, vmax, dim), NBASE_OK);
+
+  nbase_meta_field_t mf_edge[2] = {
+      {"tier", {.type = NBASE_META_STRING, .as = {.str = "edge"}}},
+      {"keep", {.type = NBASE_META_BOOL, .as = {.b = true}}},
+  };
+  nbase_meta_field_t mf_mid = {"tier", {.type = NBASE_META_STRING, .as = {.str = "mid"}}};
+  nbase_meta_field_t mf_drop = {"tier", {.type = NBASE_META_STRING, .as = {.str = "drop"}}};
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, 0ULL, mf_edge, 2U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, 10ULL, &mf_mid, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, umax_m1, &mf_drop, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_meta(pdb, umax, mf_edge, 2U), NBASE_OK);
+
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, 0ULL, "boundary zero consensus"), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, 10ULL, "middle vector"), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, umax_m1, "drop near max"), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_set_text(pdb, umax, "boundary max consensus"), NBASE_OK);
+
+  /* Upsert UINT64_MAX and exercise queries across evicted partitions before save/reopen. */
+  ASSERT_STATUS(nbase_pdb_upsert(pdb, umax, vmax_upd, dim), NBASE_OK);
+
+  uint64_t listed[8] = {0ULL};
+  uint32_t lcnt = 0U;
+  uint64_t ltotal = 0ULL;
+  ASSERT_STATUS(nbase_pdb_list_ids(pdb, 0ULL, 8U, listed, &lcnt, &ltotal), NBASE_OK);
+  ASSERT_EQ_U64(ltotal, 4ULL);
+  ASSERT_EQ_U64(lcnt, 4ULL);
+  ASSERT_EQ_U64(listed[0], 0ULL);
+  ASSERT_EQ_U64(listed[1], 10ULL);
+  ASSERT_EQ_U64(listed[2], umax_m1);
+  ASSERT_EQ_U64(listed[3], umax);
+
+  uint64_t qids[3] = {0ULL, umax, 999ULL};
+  bool found[3] = {false, false, true};
+  uint32_t found_cnt = 0U;
+  ASSERT_STATUS(nbase_pdb_contains_batch(pdb, qids, 3U, found, &found_cnt), NBASE_OK);
+  ASSERT_EQ_U64(found_cnt, 2ULL);
+  ASSERT_TRUE(found[0] && found[1] && !found[2]);
+
+  float got_pair[6] = {0};
+  bool got_found[2] = {false, false};
+  ASSERT_STATUS(nbase_pdb_get_batch(pdb, qids, 2U, dim, got_pair, got_found), NBASE_OK);
+  ASSERT_TRUE(got_found[0] && got_found[1]);
+  ASSERT_TRUE(fabsf(got_pair[0] - 1.0f) < 1e-6f);
+  ASSERT_TRUE(fabsf(got_pair[3] - 0.95f) < 1e-5f);
+
+  nbase_pdb_search_opts_t sopts = nbase_pdb_search_opts_default();
+  sopts.search_all_partitions = true;
+
+  nbase_result_t sres[2];
+  uint32_t scnt = 0U;
+  ASSERT_STATUS(nbase_pdb_search(pdb, v0, dim, 2U, &sopts, sres, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 2ULL);
+  ASSERT_EQ_U64(sres[0].id, 0ULL);
+  ASSERT_EQ_U64(sres[1].id, umax);
+
+  nbase_result_t sim[2];
+  ASSERT_STATUS(nbase_pdb_find_similar(pdb, umax, 2U, &sopts, sim, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 2ULL);
+  ASSERT_EQ_U64(sim[0].id, 0ULL);
+
+  nbase_scored_id_t thits[4];
+  ASSERT_STATUS(nbase_pdb_search_text(pdb, "consensus", 4U, &sopts, thits, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 2ULL);
+  ASSERT_TRUE((thits[0].id == 0ULL && thits[1].id == umax) ||
+              (thits[0].id == umax && thits[1].id == 0ULL));
+
+  ASSERT_STATUS(nbase_pdb_search_hybrid(pdb, v0, dim, "consensus", 2U, 0.5f, 60.0f, &sopts, thits, &scnt), NBASE_OK);
+  ASSERT_EQ_U64(scnt, 2ULL);
+  ASSERT_EQ_U64(thits[0].id, 0ULL);
+  ASSERT_EQ_U64(thits[1].id, umax);
+
+  nbase_meta_cond_t edge_cond = {"tier", NBASE_OP_EQ, {.type = NBASE_META_STRING, .as = {.str = "edge"}}};
+  nbase_meta_filter_t edge_flt = {&edge_cond, 1U};
+  nbase_pdb_search_opts_t edge_opts = nbase_pdb_search_opts_default();
+  edge_opts.search_all_partitions = true;
+  edge_opts.search.meta_filter = &edge_flt;
+  nbase_edge_t *edges = NULL;
+  uint64_t edge_cnt = 0ULL;
+  ASSERT_STATUS(nbase_pdb_extract_relationships(pdb, 1U, 0.25f, &edge_opts, &edges, &edge_cnt), NBASE_OK);
+  ASSERT_EQ_U64(edge_cnt, 1ULL);
+  ASSERT_TRUE((edges[0].src_id == 0ULL && edges[0].dst_id == umax) ||
+              (edges[0].src_id == umax && edges[0].dst_id == 0ULL));
+  nbase_free_edges(edges);
+
+  /* Save, close, reopen, then prune via delete-by-filter and delete-batch keeping UINT64_MAX. */
+  nbase_pdb_stats_t st;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_TRUE(st.eviction_count >= 1ULL);
+  ASSERT_EQ_U64(st.total_partitions, 2ULL);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  nbase_meta_cond_t drop_cond = {"tier", NBASE_OP_EQ, {.type = NBASE_META_STRING, .as = {.str = "drop"}}};
+  nbase_meta_filter_t drop_flt = {&drop_cond, 1U};
+  uint32_t deleted = 0U;
+  ASSERT_STATUS(nbase_pdb_delete_by_filter(pdb, &drop_flt, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 1ULL);
+
+  uint64_t del_pair[2] = {0ULL, 10ULL};
+  ASSERT_STATUS(nbase_pdb_delete_batch(pdb, del_pair, 2U, &deleted), NBASE_OK);
+  ASSERT_EQ_U64(deleted, 2ULL);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &st), NBASE_OK);
+  ASSERT_EQ_U64(st.total_vectors, 1ULL);
+  ASSERT_TRUE(st.eviction_count >= 1ULL || st.loaded_partitions <= 1U);
+  ASSERT_TRUE(nbase_pdb_contains(pdb, umax));
+  ASSERT_TRUE(!nbase_pdb_contains(pdb, 0ULL));
+  ASSERT_TRUE(!nbase_pdb_contains(pdb, umax_m1));
+
+  nbase_meta_value_t mv;
+  ASSERT_STATUS(nbase_pdb_get_meta(pdb, umax, "keep", &mv, NULL, 0U), NBASE_OK);
+  ASSERT_TRUE(mv.as.b);
+  char tbuf[64];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_pdb_get_text(pdb, umax, tbuf, sizeof(tbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(tbuf, "boundary max consensus") == 0);
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -2348,4 +2499,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_search_batch_heavy_lru_eviction_and_tsan);
   RUN_TEST(test_pdb_meta_text_save_io_fault_and_corrupt_recovery);
   RUN_TEST(test_pdb_empty_partition_shrink_and_lru_eviction);
+  RUN_TEST(test_pdb_uint64_boundary_ids_eviction_and_reopen);
 }

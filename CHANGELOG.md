@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Partitioned DB `uint64_t` Boundary ID & Eviction Tests (`tests/test_partitioned.c`)**:
+  - Added `test_pdb_uint64_boundary_ids_eviction_and_reopen` exercising `0`, `UINT64_MAX - 1`, and `UINT64_MAX` across multi-partition LRU eviction, `list_ids`, `contains_batch`, `get_batch`, `upsert`, `search`, `find_similar`, `search_text`, `search_hybrid`, filtered `extract_relationships`, `delete_by_filter`, `delete_batch`, and manifest reopen persistence.
 - **Documentation Sync for `nbase_save()` WAL Reset, Export Flags & CLI WAL Behavior (`docs/database.md`, `docs/api-reference.md`, `docs/server.md`)**:
   - Documented `nbase_save()`'s post-snapshot `wal.nbw` reset behavior (`db->wal == NULL`), I/O fault preservation, separate-directory WAL backup behavior, `GET /api/vectors/export` query flags (`includeVectors`, `includeMetadata`, `includeText`), and `nbase-cli` read vs mutating command WAL behavior.
 - **Live `nbased` End-to-End Backup, Verify & Restore Integration Test (`tests/test_nbased.py`)**:
