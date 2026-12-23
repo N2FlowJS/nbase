@@ -634,6 +634,48 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   CPP_CHECK(wal_after_ckpt.count() == 4ULL);
   CPP_CHECK(!wal_after_ckpt.contains(10ULL) && wal_after_ckpt.contains(11ULL));
   CPP_CHECK(wal_after_ckpt.get_text(11ULL) == "wal durable replay doc");
+
+  /* Uncheckpointed WAL mutations + backup save() to another dir leave wal.nbw intact. */
+  wal_after_ckpt.add(12ULL, std::vector<float>{0.2f, 0.8f, 0.0f, 0.0f});
+  nbase_meta_field_t wmeta12 = make_str_field("tier", "wal12");
+  wal_after_ckpt.set_meta(12ULL, &wmeta12, 1U);
+  wal_after_ckpt.set_text(12ULL, "wal twelve old");
+  const std::string extra_saved_dir = tmp.path() + "/extra_saved_db";
+  wal_after_ckpt.save(extra_saved_dir);
+  const std::string extra_wal_file = extra_saved_dir + "/wal.nbw";
+  CPP_CHECK(::stat(extra_wal_file.c_str(), &wal_st) != 0);
+  CPP_CHECK(::stat(wal_file.c_str(), &wal_st) == 0 && wal_st.st_size > 64);
+  wal_after_ckpt.reset();
+
+  /* Database::open() -> mutate/clear/remove -> save() resets superseded wal.nbw to 64 bytes. */
+  nbase::Database no_wal_db = nbase::Database::open(wal_dir);
+  CPP_CHECK(no_wal_db.contains(12ULL));
+  CPP_CHECK(no_wal_db.get_text(12ULL) == "wal twelve old");
+  no_wal_db.upsert(12ULL, std::vector<float>{0.0f, 0.2f, 0.8f, 0.0f});
+  nbase_meta_field_t snap12 = make_str_field("tier", "snap12");
+  no_wal_db.set_meta(12ULL, &snap12, 1U);
+  no_wal_db.delete_text(12ULL);
+  no_wal_db.remove(11ULL);
+  no_wal_db.save(wal_dir);
+  no_wal_db.reset();
+  CPP_CHECK(::stat(wal_file.c_str(), &wal_st) == 0 && wal_st.st_size == 64);
+
+  /* Subsequent open_wal must preserve snapshot updates and allow new WAL appends. */
+  nbase::Database post_save_wal = nbase::Database::open_wal(wal_dir);
+  CPP_CHECK(post_save_wal.count() == 4ULL);
+  CPP_CHECK(!post_save_wal.contains(11ULL) && post_save_wal.contains(12ULL));
+  std::vector<float> v12_got = post_save_wal.get(12ULL, 4U);
+  CPP_CHECK(v12_got.size() == 4U && std::fabs(v12_got[1] - 0.2f) < 1e-6f &&
+            std::fabs(v12_got[2] - 0.8f) < 1e-6f);
+  CPP_CHECK(post_save_wal.get_meta(12ULL, "tier").str == "snap12");
+  CPP_CHECK_THROWS_STATUS(post_save_wal.get_text(12ULL), NBASE_ERR_NOT_FOUND);
+
+  post_save_wal.add(13ULL, std::vector<float>{0.0f, 0.0f, 0.5f, 0.5f});
+  post_save_wal.reset();
+  nbase::Database final_cpp = nbase::Database::open(wal_dir);
+  CPP_CHECK(final_cpp.count() == 5ULL);
+  CPP_CHECK(final_cpp.contains(12ULL) && final_cpp.contains(13ULL));
+  CPP_CHECK(!final_cpp.contains(11ULL));
   return true;
 }
 
