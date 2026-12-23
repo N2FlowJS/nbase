@@ -1850,6 +1850,183 @@ class NbasedIntegrationTests(unittest.TestCase):
                 check_list_count_exists(port2)
                 self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
 
+    def test_export_filters_ids_include_flags_and_wal_restart(self) -> None:
+        u64_max_str = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+        u64_overflow = "18446744073709551616"
+
+        def request_ndjson(
+            port: int,
+            method: str,
+            path: str,
+            payload: dict | None = None,
+        ) -> tuple[int, dict[str, str], list[dict]]:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+            try:
+                headers = {}
+                body_bytes = None
+                if payload is not None:
+                    body_bytes = json.dumps(payload).encode("utf-8")
+                    headers["Content-Type"] = "application/json"
+                conn.request(method, path, body=body_bytes, headers=headers)
+                resp = conn.getresponse()
+                raw = resp.read().decode("utf-8", errors="replace")
+                resp_headers = {k.lower(): v for k, v in resp.getheaders()}
+                rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+                return resp.status, resp_headers, rows
+            finally:
+                conn.close()
+
+        with tempfile.TemporaryDirectory(prefix="nbase-nbased-export-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "data"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "cosine",
+                "--workers",
+                "1",
+                "--data-dir",
+                str(data_dir),
+            ]
+
+            def check_exports(port: int) -> None:
+                code, hdrs, all_rows = request_ndjson(port, "GET", "/api/vectors/export")
+                self.assertEqual(code, 200)
+                self.assertIn("application/x-ndjson", hdrs.get("content-type", ""))
+                self.assertEqual({r["id"] for r in all_rows}, {0, 10, 20, u64_max_int})
+                for row in all_rows:
+                    self.assertIn("vector", row)
+                    self.assertIn("metadata", row)
+                    self.assertIn("text", row)
+
+                code, _, meta_only = request_ndjson(
+                    port,
+                    "GET",
+                    "/api/vectors/export?includeVectors=false&includeMetadata=true&includeText=false",
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual({r["id"] for r in meta_only}, {0, 10, 20, u64_max_int})
+                for row in meta_only:
+                    self.assertNotIn("vector", row)
+                    self.assertIn("metadata", row)
+                    self.assertNotIn("text", row)
+
+                code, _, prod_rows = request_ndjson(
+                    port,
+                    "POST",
+                    "/api/vectors/export",
+                    payload={"filters": {"env": "prod"}, "includeVectors": False},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual({r["id"] for r in prod_rows}, {0, 10, u64_max_int})
+                for row in prod_rows:
+                    self.assertNotIn("vector", row)
+                    self.assertEqual(row["metadata"]["env"], "prod")
+                    self.assertIn("text", row)
+
+                code, _, intersect_rows = request_ndjson(
+                    port,
+                    "POST",
+                    "/api/vectors/export",
+                    payload={
+                        "ids": [0, 20, u64_max_str, 9999],
+                        "filters": {"env": "prod"},
+                        "includeMetadata": False,
+                        "includeText": True,
+                    },
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual({r["id"] for r in intersect_rows}, {0, u64_max_int})
+                for row in intersect_rows:
+                    self.assertIn("vector", row)
+                    self.assertNotIn("metadata", row)
+                    self.assertIn("text", row)
+
+                for empty_payload in (
+                    {"ids": [], "filters": {"env": "prod"}},
+                    {"ids": [20], "filters": {"env": "prod"}},
+                    {"filters": {"env": "missing"}},
+                ):
+                    ecode, ehdrs, erows = request_ndjson(
+                        port, "POST", "/api/vectors/export", payload=empty_payload
+                    )
+                    self.assertEqual(ecode, 200, msg=f"payload={empty_payload}")
+                    self.assertIn("application/x-ndjson", ehdrs.get("content-type", ""))
+                    self.assertEqual(erows, [], msg=f"payload={empty_payload}")
+
+                for bad_payload in (
+                    {"ids": [u64_overflow]},
+                    {"ids": "bad"},
+                    {"filters": "bad"},
+                    {"includeVectors": "yes"},
+                ):
+                    bcode, _, bbody = request_json(
+                        port, "POST", "/api/vectors/export", payload=bad_payload
+                    )
+                    self.assertEqual(bcode, 400, msg=f"payload={bad_payload}")
+                    self.assertIn("error", bbody)
+
+                mcode, _, _ = request_json(port, "PUT", "/api/vectors/export")
+                self.assertEqual(mcode, 405)
+
+            with NbasedProcess(args) as daemon1:
+                port1 = daemon1.wait_ready()
+                for method, path, payload in (
+                    ("GET", "/api/vectors/export", None),
+                    ("POST", "/api/vectors/export", {}),
+                ):
+                    ecode, _, erows = request_ndjson(port1, method, path, payload=payload)
+                    self.assertEqual(ecode, 200)
+                    self.assertEqual(erows, [])
+
+                code, _, inserted = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors",
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 0,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"env": "prod", "tier": "edge"},
+                                "text": "export zero prod",
+                            },
+                            {
+                                "id": 10,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"env": "prod", "tier": "core"},
+                                "text": "export ten prod",
+                            },
+                            {
+                                "id": 20,
+                                "vector": [0.0, 0.0, 1.0],
+                                "metadata": {"env": "dev", "tier": "edge"},
+                                "text": "export twenty dev",
+                            },
+                            {
+                                "id": u64_max_str,
+                                "vector": [0.6, 0.8, 0.0],
+                                "metadata": {"env": "prod", "tier": "edge"},
+                                "text": "export max prod",
+                            },
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(inserted["success"])
+                check_exports(port1)
+                self.assertEqual(daemon1.stop(signal.SIGTERM), 0, msg=daemon1.stderr)
+
+            with NbasedProcess(args) as daemon2:
+                port2 = daemon2.wait_ready()
+                check_exports(port2)
+                self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` Filtered/ID-Intersected Export & Restart Tests (`tests/test_nbased.py`)**:
+  - Added `test_export_filters_ids_include_flags_and_wal_restart` verifying `GET`/`POST /api/vectors/export` on empty and populated databases across `filters`, `ids` intersections (including `0` and `UINT64_MAX`), `includeVectors`/`includeMetadata`/`includeText` query and body flags, zero-match responses, `400`/`405` validation errors, and persistence across daemon WAL restarts.
 - **nbase Studio Batch Search Per-Mode Result Limits (`studio/app.js`, `studio/index.html`)**:
   - Aligned the batch search `k`/`maxResults` input maximum and validation with the server per mode: vector batches now cap results at 1,000 (including with `maxDistance`), while radius, text, and hybrid batches allow up to 10,000. Switching to vector mode updates the input maximum and clamps larger values, and out-of-range requests are rejected before sending.
 - **WAL Checkpoint Reset in `nbase_save` & Crash-Recovery CLI Mutation Tests (`src/nbase.c`, `tests/test_cli.py`)**:
