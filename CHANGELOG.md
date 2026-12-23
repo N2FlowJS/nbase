@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C11 `nbase_save()` I/O Fault WAL Preservation Test (`tests/test_wal.c`)**:
+  - Added `test_wal_save_io_fault_preserves_uncheckpointed_wal` verifying that simulated `NBASE_ERR_IO` failures during `nbase_save()` (`vectors.nbv.tmp` and mid-save `meta.nbm.tmp`) leave an existing uncheckpointed `wal.nbw` intact on disk for clean recovery, and only truncate `wal.nbw` to 64 bytes after a subsequent save succeeds.
 - **C++17 `Database::open` -> `save` Uncheckpointed WAL Reset Tests (`tests/test_cpp.cpp`)**:
   - Extended `test_database_raii_crud_search_meta_text_and_wal` in `tests/test_cpp.cpp` to verify that `Database::save()` to a separate directory with an active WAL handle leaves the source `wal.nbw` intact, while `Database::open()` -> `upsert`/`set_meta`/`delete_text`/`remove` -> `Database::save()` resets the superseded `wal.nbw` to 64 bytes so subsequent `Database::open_wal()` and `Database::open()` calls preserve snapshot updates and support fresh WAL appends.
 - **C11 Unit Test for `nbase_save` Resetting Superseded `wal.nbw` (`tests/test_wal.c`)**:
