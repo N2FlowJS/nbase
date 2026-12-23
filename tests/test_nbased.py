@@ -1709,6 +1709,147 @@ class NbasedIntegrationTests(unittest.TestCase):
 
             self.assertEqual(daemon.stop(signal.SIGTERM), 0, msg=daemon.stderr)
 
+    def test_list_count_exists_and_uint64_boundaries(self) -> None:
+        u64_max_str = "18446744073709551615"
+        u64_max_int = 18446744073709551615
+        u64_overflow = "18446744073709551616"
+
+        with tempfile.TemporaryDirectory(prefix="nbased-list-") as tmpdir:
+            data_dir = pathlib.Path(tmpdir) / "db"
+            args = [
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "0",
+                "--dim",
+                "3",
+                "--metric",
+                "euclidean",
+                "--workers",
+                "2",
+                "--data-dir",
+                str(data_dir),
+            ]
+
+            def check_list_count_exists(port: int) -> None:
+                code, _, lst_default = request_json(port, "GET", "/api/vectors")
+                self.assertEqual(code, 200)
+                self.assertEqual(lst_default["total"], 3)
+                self.assertEqual(lst_default["offset"], 0)
+                self.assertEqual(lst_default["limit"], 50)
+                self.assertEqual(lst_default["count"], 3)
+                self.assertEqual(lst_default["ids"], [0, 100, u64_max_int])
+                self.assertNotIn("vector", lst_default["results"][0])
+                self.assertNotIn("metadata", lst_default["results"][0])
+
+                code, _, lst_page = request_json(
+                    port,
+                    "GET",
+                    "/api/vectors?offset=1&limit=2&includeVectors=true&includeMetadata=true&includeText=true",
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(lst_page["total"], 3)
+                self.assertEqual(lst_page["offset"], 1)
+                self.assertEqual(lst_page["limit"], 2)
+                self.assertEqual(lst_page["count"], 2)
+                self.assertEqual(lst_page["ids"], [100, u64_max_int])
+                self.assertEqual(lst_page["results"][1]["id"], u64_max_int)
+                self.assertEqual(lst_page["results"][1]["vector"], [0.0, 0.0, 1.0])
+                self.assertEqual(lst_page["results"][1]["metadata"], {"tier": "edge"})
+                self.assertEqual(lst_page["results"][1]["text"], "max edge")
+
+                for bad_qs in ("?limit=0", "?limit=10001", "?offset=notnum"):
+                    bcode, _, _ = request_json(port, "GET", f"/api/vectors{bad_qs}")
+                    self.assertEqual(bcode, 400, msg=bad_qs)
+
+                code, _, cnt_all = request_json(port, "GET", "/api/vectors/count")
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_all["count"], 3)
+
+                code, _, cnt_edge = request_json(
+                    port, "POST", "/api/vectors/count", payload={"filters": {"tier": "edge"}}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_edge["count"], 2)
+
+                code, _, cnt_zero = request_json(
+                    port, "POST", "/api/vectors/count", payload={"filters": {"tier": "none"}}
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(cnt_zero["count"], 0)
+
+                code, _, cnt_bad = request_json(
+                    port, "POST", "/api/vectors/count", payload={"filters": "bad"}
+                )
+                self.assertEqual(code, 400)
+                self.assertIn("error", cnt_bad)
+
+                code, _, ex = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors/exists",
+                    payload={"ids": [0, u64_max_str, 999]},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(ex["count"], 3)
+                self.assertEqual(ex["existingCount"], 2)
+                self.assertEqual(
+                    ex["results"],
+                    [
+                        {"id": 0, "exists": True},
+                        {"id": u64_max_int, "exists": True},
+                        {"id": 999, "exists": False},
+                    ],
+                )
+
+                code, _, ex_bad = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors/exists",
+                    payload={"ids": [u64_overflow]},
+                )
+                self.assertEqual(code, 400)
+                self.assertIn("error", ex_bad)
+
+            with NbasedProcess(args) as daemon1:
+                port1 = daemon1.wait_ready()
+                code, _, inserted = request_json(
+                    port1,
+                    "POST",
+                    "/api/vectors",
+                    payload={
+                        "vectors": [
+                            {
+                                "id": 0,
+                                "vector": [1.0, 0.0, 0.0],
+                                "metadata": {"tier": "edge"},
+                                "text": "zero edge",
+                            },
+                            {
+                                "id": 100,
+                                "vector": [0.0, 1.0, 0.0],
+                                "metadata": {"tier": "mid"},
+                                "text": "mid record",
+                            },
+                            {
+                                "id": u64_max_str,
+                                "vector": [0.0, 0.0, 1.0],
+                                "metadata": {"tier": "edge"},
+                                "text": "max edge",
+                            },
+                        ]
+                    },
+                )
+                self.assertIn(code, (200, 201))
+                self.assertTrue(inserted["success"])
+                check_list_count_exists(port1)
+                self.assertEqual(daemon1.stop(signal.SIGTERM), 0, msg=daemon1.stderr)
+
+            with NbasedProcess(args) as daemon2:
+                port2 = daemon2.wait_ready()
+                check_list_count_exists(port2)
+                self.assertEqual(daemon2.stop(signal.SIGTERM), 0, msg=daemon2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

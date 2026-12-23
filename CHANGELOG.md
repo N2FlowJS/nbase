@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Expanded `nbased` List, Count, Exists & 64-Bit Boundary Tests (`tests/test_nbased.py`)**:
+  - Added `test_list_count_exists_and_uint64_boundaries` verifying `GET /api/vectors` pagination (`offset`, `limit`, `include*`, `400` bound errors), `GET`/`POST /api/vectors/count` (`filters` and `400` validation), and `POST /api/vectors/exists` across boundary IDs `0` and `18446744073709551615` (`UINT64_MAX`, plus `18446744073709551616` overflow `400`) before and after WAL restart.
 - **Expanded `nbased` Similar, Metadata Scan, Distance & Rerank Tests (`tests/test_nbased.py`)**:
   - Added `test_similar_metadata_distance_and_rerank_endpoints` verifying `POST /api/search/similar` (`threads`, `maxDistance`, `filters`, `404` missing source ID), paginated `POST /api/search/metadata` (`total`, `offset`, `limit`, `include*`), dimension-independent `POST /api/distance` (`euclidean`, `manhattan`), and `POST /api/rerank` across `standard`, `diversity`, and `weighted` modes on a live `nbased` daemon.
 - **Expanded `nbased` Sub-Resource & Attribute Endpoint Tests (`tests/test_nbased.py`)**:
