@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **nbase Studio Batch Search Per-Mode Result Limits (`studio/app.js`, `studio/index.html`)**:
+  - Aligned the batch search `k`/`maxResults` input maximum and validation with the server per mode: vector batches now cap results at 1,000 (including with `maxDistance`), while radius, text, and hybrid batches allow up to 10,000. Switching to vector mode updates the input maximum and clamps larger values, and out-of-range requests are rejected before sending.
 - **WAL Checkpoint Reset in `nbase_save` & Crash-Recovery CLI Mutation Tests (`src/nbase.c`, `tests/test_cli.py`)**:
   - Updated `nbase_save()` so when `db->wal == NULL` and the target directory contains an uncheckpointed `wal.nbw` (`> 64` bytes), saving the snapshot cleanly resets `wal.nbw` back to its 64-byte header (preserving `next_seq`), preventing superseded WAL frames from replaying over newer snapshots on subsequent opens.
   - Added `test_uncheckpointed_wal_mutating_cli_commands` in `tests/test_cli.py` verifying `patch`, `patch-batch`, `upsert`, and `delete-by-filter` directly against DB directories with uncheckpointed `wal.nbw` records from `nbased` `SIGKILL` crashes across Release, ASan/UBSan, and TSan.

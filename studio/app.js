@@ -741,6 +741,7 @@
     } catch (error) { if (request === state.graphRequest) $('#graph-results').innerHTML = `<div class="results-placeholder"><strong>Graph analysis failed</strong><span>${escapeHtml(error.message)}</span></div>`; }
     finally { if (request === state.graphRequest) { button.disabled = false; button.innerHTML = `Analyze graph ${icon('arrow-right', 'icon icon-xs')}`; state.graphController = null; } }
   }
+  function batchResultLimit(mode) { return mode === 'vector' ? 1000 : 10000; }
   function updateBatchMode() {
     const mode = $('#batch-mode').value; const isText = mode === 'text'; const isHybrid = mode === 'hybrid'; const isRadius = mode === 'radius';
     state.batchRequest++; state.batchController?.abort(); state.batchController = null;
@@ -753,7 +754,9 @@
     const includeText = $('#batch-include-text');
     if (!includeText.dataset.userTouched) includeText.checked = isText || isHybrid;
     $('#batch-k-label').innerHTML = isRadius ? 'MAX RESULTS' : 'RESULTS <small>k</small>';
-    $('#batch-k').max = '10000';
+    const maxK = batchResultLimit(mode); const kInput = $('#batch-k'); kInput.max = String(maxK);
+    if (Number(kInput.value) > maxK) kInput.value = String(maxK);
+    kInput.title = `Server limit: 1–${formatNumber(maxK)} results for this batch mode`;
     $('#batch-query-hint').textContent = isText ? 'JSON array of strings' : isHybrid ? 'JSON array of {query?, text?} objects' : 'JSON array of vectors';
     $('#batch-queries').placeholder = isText ? '["first search", "second search"]' : isHybrid ? '[{"query":[0.1, 0.2, ...], "text":"description"}, {"text":"text only"}]' : '[[0.1, 0.2, ...], [0.8, -0.1, ...]]';
   }
@@ -772,7 +775,7 @@
         if (query.query == null && (typeof query.text !== 'string' || !query.text.trim())) throw new Error(`Query ${index + 1} needs a vector, non-empty text, or both.`);
       });
     } catch (error) { toast(error.message); return; }
-    const k = Number($('#batch-k').value); const maxK = 10000;
+    const k = Number($('#batch-k').value); const maxK = batchResultLimit(mode);
     if (!Number.isInteger(k) || k < 1 || k > maxK) { toast(`Results must be between 1 and ${formatNumber(maxK)} for this search type.`); return; }
     const threads = Number($('#batch-threads').value); if (!Number.isInteger(threads) || threads < 0 || threads > 64) { toast('Threads must be between 0 and 64.'); return; }
     let filters; const filterText = $('#batch-filters').value.trim();
