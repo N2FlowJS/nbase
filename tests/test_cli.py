@@ -1147,6 +1147,206 @@ class NBaseCliTests(unittest.TestCase):
             self.assertEqual(self.run_cli("get", db_dir, "0", expect_ok=False).returncode, 1)
             self.assertEqual(self.run_cli("get", db_dir, u64_max, expect_ok=False).returncode, 1)
 
+    def test_uncheckpointed_wal_mutating_cli_commands(self) -> None:
+        env_nbased = os.environ.get("NBASED_BIN")
+        nbased_path = Path(env_nbased) if env_nbased else Path(self.cli_bin).with_name("nbased")
+        if not (nbased_path.is_file() and os.access(nbased_path, os.X_OK)):
+            self.skipTest("nbased binary not found alongside nbase-cli")
+
+        listen_re = re.compile(r"listening on http://[^:]+:(\d+)\s")
+
+        def run_nbased_and_crash(db_dir: str, vectors: list[dict[str, object]]) -> None:
+            proc = subprocess.Popen(
+                [
+                    str(nbased_path),
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    "0",
+                    "--dim",
+                    "3",
+                    "--metric",
+                    "cosine",
+                    "--workers",
+                    "1",
+                    "--data-dir",
+                    db_dir,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            port: int | None = None
+            ready = threading.Event()
+
+            def read_stdout() -> None:
+                nonlocal port
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    m = listen_re.search(line)
+                    if m and port is None:
+                        port = int(m.group(1))
+                        ready.set()
+
+            reader = threading.Thread(target=read_stdout, daemon=True)
+            reader.start()
+            try:
+                self.assertTrue(ready.wait(timeout=10.0), msg="nbased did not become ready")
+                assert port is not None
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5.0)
+                try:
+                    conn.request(
+                        "POST",
+                        "/api/vectors",
+                        body=json.dumps({"vectors": vectors}),
+                        headers={"Content-Type": "application/json"},
+                    )
+                    resp = conn.getresponse()
+                    _ = resp.read()
+                    self.assertIn(resp.status, (200, 201))
+                finally:
+                    conn.close()
+
+                proc.send_signal(signal.SIGKILL)
+                proc.wait(timeout=5.0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5.0)
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
+                reader.join(timeout=2.0)
+
+        with tempfile.TemporaryDirectory(prefix="nbase-cli-wal-mut-") as tmp:
+            db_dir = str(Path(tmp) / "db")
+            wal_path = Path(db_dir) / "wal.nbw"
+
+            # 1. patch directly after uncheckpointed WAL from SIGKILL
+            run_nbased_and_crash(
+                db_dir,
+                [
+                    {
+                        "id": 601,
+                        "vector": [1.0, 0.0, 0.0],
+                        "metadata": {"stage": "wal1", "keep": True},
+                        "text": "wal one",
+                    },
+                    {
+                        "id": 602,
+                        "vector": [0.8, 0.6, 0.0],
+                        "metadata": {"stage": "wal1", "keep": False},
+                        "text": "wal two",
+                    },
+                ],
+            )
+            self.assertTrue(wal_path.is_file())
+            self.assertGreater(wal_path.stat().st_size, 64)
+
+            patch_res = self.run_json(
+                "patch",
+                db_dir,
+                "601",
+                "--meta",
+                '{"patched":true}',
+                "--text",
+                "patched one",
+            )
+            self.assertTrue(patch_res["patched"])
+            self.assertEqual(wal_path.stat().st_size, 64)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 2)
+            m601 = self.run_json("get-meta", db_dir, "601")
+            self.assertEqual(m601["stage"], "wal1")
+            self.assertTrue(m601["keep"])
+            self.assertTrue(m601["patched"])
+            self.assertEqual(self.run_cli("get-text", db_dir, "601").stdout.strip(), "patched one")
+            self.assertEqual(self.run_cli("get-text", db_dir, "602").stdout.strip(), "wal two")
+
+            # 2. patch-batch after another uncheckpointed WAL crash
+            run_nbased_and_crash(
+                db_dir,
+                [
+                    {
+                        "id": 603,
+                        "vector": [0.0, 1.0, 0.0],
+                        "metadata": {"stage": "wal2", "keep": False},
+                        "text": "wal three",
+                    }
+                ],
+            )
+            self.assertGreater(wal_path.stat().st_size, 64)
+
+            pbatch = self.run_json(
+                "patch-batch",
+                db_dir,
+                "-",
+                stdin_text='{"id":601,"vector":[0.9,0.1,0]}\n'
+                '{"id":603,"metadata":{"patched_batch":true},"text":null}\n',
+            )
+            self.assertEqual(pbatch["patched"], 2)
+            self.assertEqual(wal_path.stat().st_size, 64)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 3)
+            v601 = [float(x) for x in self.run_cli("get", db_dir, "601").stdout.strip().split(",")]
+            self.assertAlmostEqual(v601[0], 0.9, places=5)
+            self.assertAlmostEqual(v601[1], 0.1, places=5)
+            m603 = self.run_json("get-meta", db_dir, "603")
+            self.assertEqual(m603["stage"], "wal2")
+            self.assertTrue(m603["patched_batch"])
+            self.assertEqual(self.run_cli("get-text", db_dir, "603", expect_ok=False).returncode, 1)
+
+            # 3. upsert updating an uncheckpointed WAL record and adding a new one
+            run_nbased_and_crash(
+                db_dir,
+                [
+                    {
+                        "id": 604,
+                        "vector": [0.0, 0.0, 1.0],
+                        "metadata": {"stage": "wal3"},
+                        "text": "wal four",
+                    }
+                ],
+            )
+            self.assertGreater(wal_path.stat().st_size, 64)
+
+            self.run_cli("upsert", db_dir, "604", "0,1,0")
+            self.assertEqual(wal_path.stat().st_size, 64)
+            self.run_cli("upsert", db_dir, "605", "0.5,0.5,0")
+            self.assertEqual(self.run_json("count", db_dir)["count"], 5)
+            v604 = [float(x) for x in self.run_cli("get", db_dir, "604").stdout.strip().split(",")]
+            self.assertAlmostEqual(v604[1], 1.0, places=5)
+            self.assertEqual(self.run_json("get-meta", db_dir, "604")["stage"], "wal3")
+            self.assertEqual(self.run_cli("get-text", db_dir, "604").stdout.strip(), "wal four")
+
+            # 4. delete-by-filter matching uncheckpointed WAL records while preserving others
+            run_nbased_and_crash(
+                db_dir,
+                [
+                    {
+                        "id": 606,
+                        "vector": [0.6, 0.8, 0.0],
+                        "metadata": {"stage": "wal4", "purge": True},
+                        "text": "wal purge me",
+                    },
+                    {
+                        "id": 607,
+                        "vector": [0.0, 0.6, 0.8],
+                        "metadata": {"stage": "wal4", "purge": False},
+                        "text": "wal keep me",
+                    },
+                ],
+            )
+            self.assertGreater(wal_path.stat().st_size, 64)
+
+            del_res = self.run_json("delete-by-filter", db_dir, "--filter", '{"purge":true}')
+            self.assertEqual(del_res["deleted"], 1)
+            self.assertEqual(wal_path.stat().st_size, 64)
+            self.assertEqual(self.run_json("count", db_dir)["count"], 6)
+            self.assertEqual(self.run_cli("get", db_dir, "606", expect_ok=False).returncode, 1)
+            self.assertEqual(self.run_cli("get-text", db_dir, "607").stdout.strip(), "wal keep me")
+            self.assertEqual(self.run_json("get-meta", db_dir, "607")["stage"], "wal4")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

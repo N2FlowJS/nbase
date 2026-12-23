@@ -712,6 +712,26 @@ nbase_status_t nbase_save(const nbase_db_t *db, const char *dir_path) {
   nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
   pthread_rwlock_rdlock(&mutable_db->rwlock);
   nbase_status_t st = db_save_unlocked(db, dir_path);
+  if (st == NBASE_OK && db->wal == NULL) {
+    /* Reset any uncheckpointed WAL left in dir_path so superseded WAL frames
+     * cannot replay over the newly saved snapshot on subsequent opens. */
+    char *wal_path = join_path(dir_path, "wal.nbw");
+    if (!wal_path) {
+      st = NBASE_ERR_NOMEM;
+    } else {
+      struct stat wal_stat;
+      if (stat(wal_path, &wal_stat) == 0 &&
+          wal_stat.st_size > (off_t)sizeof(nbw_header_t)) {
+        nbase_wal_t *wal = NULL;
+        st = nbase_wal_open(wal_path, &wal);
+        if (st == NBASE_OK) {
+          st = nbase_wal_reset(wal);
+          nbase_wal_close(wal);
+        }
+      }
+      free(wal_path);
+    }
+  }
   pthread_rwlock_unlock(&mutable_db->rwlock);
   return st;
 }

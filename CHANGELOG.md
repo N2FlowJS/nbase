@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **WAL Checkpoint Reset in `nbase_save` & Crash-Recovery CLI Mutation Tests (`src/nbase.c`, `tests/test_cli.py`)**:
+  - Updated `nbase_save()` so when `db->wal == NULL` and the target directory contains an uncheckpointed `wal.nbw` (`> 64` bytes), saving the snapshot cleanly resets `wal.nbw` back to its 64-byte header (preserving `next_seq`), preventing superseded WAL frames from replaying over newer snapshots on subsequent opens.
+  - Added `test_uncheckpointed_wal_mutating_cli_commands` in `tests/test_cli.py` verifying `patch`, `patch-batch`, `upsert`, and `delete-by-filter` directly against DB directories with uncheckpointed `wal.nbw` records from `nbased` `SIGKILL` crashes across Release, ASan/UBSan, and TSan.
 - **Expanded `nbased` List, Count, Exists & 64-Bit Boundary Tests (`tests/test_nbased.py`)**:
   - Added `test_list_count_exists_and_uint64_boundaries` verifying `GET /api/vectors` pagination (`offset`, `limit`, `include*`, `400` bound errors), `GET`/`POST /api/vectors/count` (`filters` and `400` validation), and `POST /api/vectors/exists` across boundary IDs `0` and `18446744073709551615` (`UINT64_MAX`, plus `18446744073709551616` overflow `400`) before and after WAL restart.
 - **Expanded `nbased` Similar, Metadata Scan, Distance & Rerank Tests (`tests/test_nbased.py`)**:
