@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **Documentation Sync for `nbase_save()` WAL Reset, Export Flags & CLI WAL Behavior (`docs/database.md`, `docs/api-reference.md`, `docs/server.md`)**:
+  - Documented `nbase_save()`'s post-snapshot `wal.nbw` reset behavior (`db->wal == NULL`), I/O fault preservation, separate-directory WAL backup behavior, `GET /api/vectors/export` query flags (`includeVectors`, `includeMetadata`, `includeText`), and `nbase-cli` read vs mutating command WAL behavior.
 - **Live `nbased` End-to-End Backup, Verify & Restore Integration Test (`tests/test_nbased.py`)**:
   - Added `test_docker_backup_verify_restore_roundtrip_with_wal_crash` running `docker/backup.py`, `docker/verify.py`, and `docker/restore.py` directly against real Bearer-protected `nbased` daemons across an uncheckpointed `wal.nbw` `SIGKILL` crash, `0`/`UINT64_MAX` IDs, preflight conflict abort (`exit 6`), `--upsert` restore, and post-restart WAL verification across Release, ASan/UBSan, and TSan.
 - **C11 `nbase_save()` I/O Fault WAL Preservation Test (`tests/test_wal.c`)**:
