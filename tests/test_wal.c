@@ -522,6 +522,128 @@ static void test_wal_checkpoint_io_fault_preserves_wal_and_recovers(void) {
   test_rm_rf(dir);
 }
 
+static uint64_t read_wal_header_next_seq(const char *wal_path) {
+  FILE *fp = fopen(wal_path, "rb");
+  if (!fp) {
+    return 0ULL;
+  }
+  uint8_t hdr[28];
+  size_t n = fread(hdr, 1U, sizeof(hdr), fp);
+  fclose(fp);
+  if (n != sizeof(hdr)) {
+    return 0ULL;
+  }
+  uint64_t next_seq = 0ULL;
+  memcpy(&next_seq, hdr + 16U, sizeof(next_seq));
+  return next_seq;
+}
+
+static void test_wal_save_without_handle_resets_superseded_wal(void) {
+  char dir[256];
+  char backup_dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  ASSERT_TRUE(test_make_tmpdir(backup_dir, sizeof(backup_dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.seed = 2025ULL;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  float v1_snap[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+  float v3[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  nbase_meta_field_t mf1 = {"tag", {.type = NBASE_META_STRING, .as = {.str = "initial"}}};
+  ASSERT_STATUS(nbase_set_meta(db, 1ULL, &mf1, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 1ULL, "wal initial"), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_OK);
+
+  char wal_path[300];
+  char backup_wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  snprintf(backup_wal_path, sizeof(backup_wal_path), "%s/wal.nbw", backup_dir);
+
+  uint64_t next_seq_ckpt = read_wal_header_next_seq(wal_path);
+  ASSERT_TRUE(next_seq_ckpt > 1ULL);
+
+  /* Append uncheckpointed WAL mutations, then verify nbase_save on an active WAL
+   * handle writing to a separate backup dir does not touch or create wal.nbw. */
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  nbase_meta_field_t mf2 = {"tag", {.type = NBASE_META_STRING, .as = {.str = "wal2"}}};
+  ASSERT_STATUS(nbase_set_meta(db, 2ULL, &mf2, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 2ULL, "wal two"), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 1ULL, "wal overwritten"), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, backup_dir), NBASE_OK);
+
+  struct stat st_buf;
+  ASSERT_TRUE(stat(backup_wal_path, &st_buf) != 0);
+  ASSERT_TRUE(stat(wal_path, &st_buf) == 0);
+  ASSERT_TRUE(st_buf.st_size > 64L);
+  nbase_close(db);
+
+  /* Open without WAL handle, overwrite/clear/delete replayed items, and save back to dir. */
+  nbase_db_t *reopened = NULL;
+  ASSERT_STATUS(nbase_open(dir, &reopened), NBASE_OK);
+  nbase_stats_t stats;
+  ASSERT_STATUS(nbase_stats(reopened, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 2ULL);
+
+  ASSERT_STATUS(nbase_upsert(reopened, 1ULL, v1_snap, dim), NBASE_OK);
+  nbase_meta_field_t mf1_snap = {"tag", {.type = NBASE_META_STRING, .as = {.str = "snapshot"}}};
+  ASSERT_STATUS(nbase_set_meta(reopened, 1ULL, &mf1_snap, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_delete_text(reopened, 1ULL), NBASE_OK);
+  ASSERT_STATUS(nbase_delete(reopened, 2ULL), NBASE_OK);
+
+  ASSERT_STATUS(nbase_save(reopened, dir), NBASE_OK);
+  nbase_close(reopened);
+
+  ASSERT_TRUE(stat(wal_path, &st_buf) == 0);
+  ASSERT_EQ_I64((int64_t)st_buf.st_size, 64L);
+  ASSERT_EQ_U64(read_wal_header_next_seq(wal_path), next_seq_ckpt);
+
+  /* Reopening with WAL must not replay superseded frames over newer snapshot updates. */
+  nbase_db_t *after_save = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &after_save), NBASE_OK);
+  ASSERT_STATUS(nbase_stats(after_save, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 1ULL);
+  ASSERT_TRUE(nbase_contains(after_save, 1ULL));
+  ASSERT_TRUE(!nbase_contains(after_save, 2ULL));
+
+  float got_v1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_get(after_save, 1ULL, got_v1, dim), NBASE_OK);
+  ASSERT_TRUE(fabsf(got_v1[0]) < 1e-6f && fabsf(got_v1[2] - 1.0f) < 1e-6f);
+
+  nbase_meta_value_t mv;
+  char sbuf[32];
+  ASSERT_STATUS(nbase_get_meta(after_save, 1ULL, "tag", &mv, sbuf, sizeof(sbuf)), NBASE_OK);
+  ASSERT_TRUE(strcmp(mv.as.str, "snapshot") == 0);
+
+  char tbuf[64];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_get_text(after_save, 1ULL, tbuf, sizeof(tbuf), &tlen), NBASE_ERR_NOT_FOUND);
+
+  /* New WAL mutations append cleanly after reset and replay on next open. */
+  ASSERT_STATUS(nbase_add(after_save, 3ULL, v3, dim), NBASE_OK);
+  nbase_close(after_save);
+
+  nbase_db_t *final_db = NULL;
+  ASSERT_STATUS(nbase_open(dir, &final_db), NBASE_OK);
+  ASSERT_STATUS(nbase_stats(final_db, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 2ULL);
+  ASSERT_TRUE(nbase_contains(final_db, 1ULL));
+  ASSERT_TRUE(nbase_contains(final_db, 3ULL));
+  ASSERT_TRUE(!nbase_contains(final_db, 2ULL));
+  nbase_close(final_db);
+
+  test_rm_rf(dir);
+  test_rm_rf(backup_dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
@@ -529,4 +651,5 @@ void test_wal_run(void) {
   RUN_TEST(test_wal_fuzz_truncation_and_crc_recovery);
   RUN_TEST(test_wal_delete_batch_filter_compact_and_meta_text_delete_recovery);
   RUN_TEST(test_wal_checkpoint_io_fault_preserves_wal_and_recovers);
+  RUN_TEST(test_wal_save_without_handle_resets_superseded_wal);
 }

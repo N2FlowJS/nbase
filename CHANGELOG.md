@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **C11 Unit Test for `nbase_save` Resetting Superseded `wal.nbw` (`tests/test_wal.c`)**:
+  - Added `test_wal_save_without_handle_resets_superseded_wal` verifying that `nbase_open` -> mutate/delete -> `nbase_save` resets an uncheckpointed `wal.nbw` to its 64-byte header while preserving `next_seq`, prevents stale WAL replay from overwriting newer vectors/metadata or resurrecting cleared text/deleted IDs, leaves separate backup saves untouched when a WAL handle is attached, and supports subsequent `nbase_open_wal` appends.
 - **Expanded `nbased` Filtered/ID-Intersected Export & Restart Tests (`tests/test_nbased.py`)**:
   - Added `test_export_filters_ids_include_flags_and_wal_restart` verifying `GET`/`POST /api/vectors/export` on empty and populated databases across `filters`, `ids` intersections (including `0` and `UINT64_MAX`), `includeVectors`/`includeMetadata`/`includeText` query and body flags, zero-match responses, `400`/`405` validation errors, and persistence across daemon WAL restarts.
 - **nbase Studio Batch Search Per-Mode Result Limits (`studio/app.js`, `studio/index.html`)**:
