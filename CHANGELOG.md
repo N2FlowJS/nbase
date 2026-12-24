@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added & Changed
+- **nbase Studio Rerank Weight Field Limit Parity (`studio/app.js`, `studio/index.html`, `docs/studio.md`, `docs/server.md`, `README.md`)**:
+  - Aligned weighted reranking validation with the server limit of 1,024 fields. Both the Search panel's `rerankWeights` and the Distance & rerank tool's `weights` now reject objects with more than 1,024 fields before sending, while keeping non-empty-object and finite-number validation.
 - **Partitioned DB `uint64_t` Boundary ID & Eviction Tests (`tests/test_partitioned.c`)**:
   - Added `test_pdb_uint64_boundary_ids_eviction_and_reopen` exercising `0`, `UINT64_MAX - 1`, and `UINT64_MAX` across multi-partition LRU eviction, `list_ids`, `contains_batch`, `get_batch`, `upsert`, `search`, `find_similar`, `search_text`, `search_hybrid`, filtered `extract_relationships`, `delete_by_filter`, `delete_batch`, and manifest reopen persistence.
 - **Documentation Sync for `nbase_save()` WAL Reset, Export Flags & CLI WAL Behavior (`docs/database.md`, `docs/api-reference.md`, `docs/server.md`)**:

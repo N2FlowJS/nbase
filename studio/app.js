@@ -21,6 +21,11 @@
   }
   migrateLegacyKey();
   function validateMetadataKeys(metadata) { for (const key of Object.keys(metadata)) if (!key || ['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error(`Metadata key “${key}” is not supported.`); }
+  function validateRerankWeights(weights) {
+    if (!weights || Array.isArray(weights) || typeof weights !== 'object' || !Object.keys(weights).length) throw new Error('Rerank weights must be a non-empty JSON object.');
+    if (Object.keys(weights).length > 1024) throw new Error('Rerank weights can include at most 1,024 fields.');
+    for (const [field, weight] of Object.entries(weights)) { if (!field || typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Rerank weights must map field names to finite numbers.'); }
+  }
   function rejectDuplicateJsonKeys(json) {
     let index = 0;
     const whitespace = () => { while (json[index] === ' ' || json[index] === '\t' || json[index] === '\n' || json[index] === '\r') index++; };
@@ -609,8 +614,7 @@
               const weightsText = $('#rerank-weights').value.trim();
               if (!weightsText) throw new Error('Enter rerank weights as a JSON object, e.g. {"score": 0.5}.');
               const weights = parseUserJson(weightsText);
-              if (!weights || Array.isArray(weights) || typeof weights !== 'object' || !Object.keys(weights).length) throw new Error('Rerank weights must be a non-empty JSON object.');
-              for (const [field, weight] of Object.entries(weights)) { if (!field || typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Rerank weights must map field names to finite numbers.'); }
+              validateRerankWeights(weights);
               rawWeightText = weightsText; payload.rerankWeights = '__NBASE_RAW_WEIGHTS__';
             }
           }
@@ -1806,8 +1810,7 @@
         if (!weightsText) throw new Error('Enter rerank weights as a JSON object, e.g. {"category": 0.5}.');
         let weights;
         try { weights = parseUserJson(weightsText); } catch { throw new Error('Rerank weights must be valid JSON without duplicate keys.'); }
-        if (!weights || Array.isArray(weights) || typeof weights !== 'object' || !Object.keys(weights).length) throw new Error('Rerank weights must be a non-empty JSON object.');
-        for (const [field, weight] of Object.entries(weights)) { if (!field || typeof weight !== 'number' || !Number.isFinite(weight)) throw new Error('Rerank weights must map field names to finite numbers.'); }
+        validateRerankWeights(weights);
         payload.weights = weights;
       }
     } catch (error) { toast(error.message); return; }
