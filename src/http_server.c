@@ -1,6 +1,7 @@
 #include "nbase_internal.h"
 #include "nbase_json.h"
 #include "nbase_updater.h"
+#include "studio_assets.gen.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -5896,12 +5897,43 @@ static const char *studio_rel_name(const char *path, const char **out_mime) {
 }
 
 static bool try_serve_studio_static(const http_conn_t *c, const char *method, const char *path) {
-  if (!c || !c->srv || !c->srv->studio_dir || c->srv->studio_dir[0] == '\0') {
+  if (!c || !c->srv) {
     return false;
   }
   bool is_head = (strcmp(method, "HEAD") == 0);
   if (!is_head && strcmp(method, "GET") != 0) {
     return false;
+  }
+  if (!c->srv->studio_dir || c->srv->studio_dir[0] == '\0') {
+    const nbase_embedded_asset_t *emb = nbase_find_embedded_studio(path);
+    if (!emb) {
+      return false;
+    }
+    if (is_head) {
+      const char *conn_hdr = c->keep_alive
+                                 ? "Connection: keep-alive\r\nKeep-Alive: timeout=5, max=100\r\n"
+                                 : "Connection: close\r\n";
+      char hdr[1024];
+      int hlen = snprintf(
+          hdr,
+          sizeof(hdr),
+          "HTTP/1.1 200 OK\r\n"
+          "Content-Type: %s\r\n"
+          "Content-Length: %llu\r\n"
+          "Cache-Control: no-cache\r\n"
+          "X-Content-Type-Options: nosniff\r\n"
+          "X-Frame-Options: DENY\r\n"
+          "%s\r\n",
+          emb->mime,
+          (unsigned long long)emb->len,
+          conn_hdr);
+      if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
+        (void)send_all_sock(c->fd, hdr, (size_t)hlen);
+      }
+      return true;
+    }
+    send_http_response(c, 200, emb->mime, (const char *)emb->data, emb->len);
+    return true;
   }
   const char *mime = NULL;
   const char *rel = studio_rel_name(path, &mime);
@@ -7513,9 +7545,9 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
       continue;
     }
 
-    bool is_studio_pub = (srv->studio_dir != NULL && srv->studio_dir[0] != '\0' &&
-                          (strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0) &&
-                          studio_rel_name(target, NULL) != NULL);
+    bool is_studio_pub = ((strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0) &&
+                          ((srv->studio_dir != NULL && srv->studio_dir[0] != '\0' && studio_rel_name(target, NULL) != NULL) ||
+                           nbase_find_embedded_studio(target) != NULL));
     bool is_public = (strcmp(target, "/health") == 0 || strcmp(target, "/metrics") == 0 || is_studio_pub);
     if (srv->api_key != NULL && srv->api_key[0] != '\0' && !is_public) {
       if (!const_time_bearer_eq(auth_val, srv->api_key)) {

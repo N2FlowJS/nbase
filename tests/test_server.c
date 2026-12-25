@@ -4102,8 +4102,50 @@ static void test_http_server_collections_lru_and_lazy_reload(void) {
   test_rm_rf(tmpdir);
 }
 
+static void test_http_server_embedded_studio(void) {
+  nbase_config_t cfg = nbase_config_default(3U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.api_key = "emb-secret";
+  hcfg.studio_dir = NULL; /* Serve strictly from compiled-in C arrays */
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+
+  http_resp_t r;
+  ASSERT_TRUE(http_req(port, "GET", "/", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "nbase studio") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/app.js", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/style.css", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/favicon.png", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  /* API endpoints remain protected by Bearer auth */
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/count", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 401);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
+  RUN_TEST(test_http_server_embedded_studio);
   RUN_TEST(test_http_server_collections_lru_and_lazy_reload);
   RUN_TEST(test_http_server_concurrent_clients_tsan);
   RUN_TEST(test_http_server_cors_and_ratelimit);
