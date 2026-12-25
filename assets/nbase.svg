@@ -5,7 +5,6 @@
       <stop offset="100%" stop-color="#2584eb" />
     </linearGradient>
   </defs>
-  <rect x="8" y="8" width="496" height="496" rx="108" fill="#ffffff" stroke="#e2e8f0" stroke-width="10" />
   <rect x="132" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
   <rect x="322" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
   <line x1="161" y1="165" x2="351" y2="347" stroke="url(#nb-diag)" stroke-width="58" stroke-linecap="round" />
