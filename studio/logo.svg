@@ -1,39 +1,44 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="N2FlowJS Studio Logo">
   <defs>
-    <linearGradient id="n2f-bg" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="nb-card-bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#ffffff" />
       <stop offset="100%" stop-color="#f1f5f9" />
     </linearGradient>
-    <linearGradient id="n2f-wave-1" x1="0%" y1="50%" x2="100%" y2="50%">
+    <linearGradient id="nb-pillar" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#0b3c78" />
-      <stop offset="60%" stop-color="#1d6fd1" />
+      <stop offset="100%" stop-color="#1d6fd1" />
+    </linearGradient>
+    <linearGradient id="nb-diag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b3c78" />
+      <stop offset="55%" stop-color="#2584eb" />
       <stop offset="100%" stop-color="#38bdf8" />
     </linearGradient>
-    <linearGradient id="n2f-wave-2" x1="0%" y1="50%" x2="100%" y2="50%">
-      <stop offset="0%" stop-color="#1558a8" />
-      <stop offset="60%" stop-color="#2584eb" />
-      <stop offset="100%" stop-color="#60a5fa" />
-    </linearGradient>
-    <linearGradient id="n2f-wave-3" x1="0%" y1="50%" x2="100%" y2="50%">
-      <stop offset="0%" stop-color="#38bdf8" />
-      <stop offset="65%" stop-color="#7dd3fc" />
-      <stop offset="100%" stop-color="#dc2626" />
-    </linearGradient>
-    <clipPath id="n2f-clip">
-      <rect width="512" height="512" rx="104" ry="104" />
+    <clipPath id="nb-clip">
+      <rect width="512" height="512" rx="108" ry="108" />
     </clipPath>
-    <path id="n2f-wave-shape" d="M 78 164 C 118 98, 188 82, 270 106 C 336 125, 386 128, 434 90 C 446 80, 458 90, 450 104 C 424 152, 360 180, 278 161 C 204 144, 146 146, 94 178 C 78 188, 68 178, 78 164 Z" />
   </defs>
-  <g clip-path="url(#n2f-clip)">
-    <rect width="512" height="512" fill="url(#n2f-bg)" />
-    <!-- Crisp Studio corporate top stripe (75% navy / 25% red) -->
-    <rect x="0" y="0" width="384" height="22" fill="#0b3c78" />
-    <rect x="384" y="0" width="128" height="22" fill="#dc2626" />
-    <!-- Clean subtle border -->
-    <rect x="4" y="4" width="504" height="504" rx="100" ry="100" fill="none" stroke="#e2e8f0" stroke-width="8" />
-    <!-- Three smooth bright flowing waves -->
-    <use href="#n2f-wave-shape" y="20" fill="url(#n2f-wave-1)" />
-    <use href="#n2f-wave-shape" y="132" fill="url(#n2f-wave-2)" />
-    <use href="#n2f-wave-shape" y="244" fill="url(#n2f-wave-3)" />
+
+  <g clip-path="url(#nb-clip)">
+    <!-- Clean bright white card -->
+    <rect width="512" height="512" fill="url(#nb-card-bg)" />
+    <!-- Subtle geometric outer frame -->
+    <rect x="6" y="6" width="500" height="500" rx="102" ry="102" fill="none" stroke="#e2e8f0" stroke-width="10" />
+
+    <!-- Subtle hexagonal vector grid halo -->
+    <polygon points="256,74 414,165 414,347 256,438 98,347 98,165"
+             fill="none" stroke="#cbd5e1" stroke-width="5" stroke-linejoin="round" opacity="0.55" />
+
+    <!-- Geometric 'N' ribbon mark (left pillar, diagonal flow, right pillar) -->
+    <rect x="132" y="138" width="54" height="236" rx="27" fill="url(#nb-pillar)" />
+    <rect x="326" y="138" width="54" height="236" rx="27" fill="url(#nb-pillar)" />
+    <path d="M 159 165 L 353 347" stroke="url(#nb-diag)" stroke-width="54" stroke-linecap="round" />
+
+    <!-- Crisp vector-graph node rings -->
+    <circle cx="159" cy="165" r="14" fill="#ffffff" />
+    <circle cx="353" cy="347" r="14" fill="#ffffff" />
+
+    <!-- Signature red accent node (matches Studio top stripe) -->
+    <circle cx="353" cy="165" r="24" fill="#dc2626" />
+    <circle cx="353" cy="165" r="10" fill="#ffffff" />
   </g>
 </svg>
