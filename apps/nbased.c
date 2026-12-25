@@ -300,6 +300,19 @@ int main(int argc, char **argv) {
 
   nbase_db_t *db = NULL;
   bool has_wal = false;
+#ifdef _WIN32
+  /* When built with WIN32 subsystem (no console window), redirect logs to nbased.log */
+  if (data_dir != NULL && data_dir[0] != '\0' && GetConsoleWindow() == NULL) {
+    size_t lcap = strlen(data_dir) + 32U;
+    char *log_path = malloc(lcap);
+    if (log_path) {
+      snprintf(log_path, lcap, "%s/nbased.log", data_dir);
+      (void)freopen(log_path, "a", stdout);
+      (void)freopen(log_path, "a", stderr);
+      free(log_path);
+    }
+  }
+#endif
   if (data_dir != NULL && data_dir[0] != '\0') {
     size_t dlen = strlen(data_dir);
     char *vec_path = malloc(dlen + 16U);
