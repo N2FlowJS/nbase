@@ -37,7 +37,11 @@ Environment variables: `NBASE_URL` (default `http://127.0.0.1:1307`), `NBASE_API
 | --- | --- | --- | --- |
 | `nbase_health` | — | — | Check `nbased` liveness (`GET /health`). Call first to verify connectivity. |
 | `nbase_stats` | — | — | Return vector count, dimensions, memory footprint, and cache hit/miss stats (`GET /stats`). |
+| `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id` | Store or update an agent memory (uses `/api/vectors/upsert` with vector, or `/api/vectors/text` for BM25-only). |
 | `nbase_search_text` | `query` (string) | `k` (int, default `10`) | Run Okapi BM25 full-text search with metadata & text included. |
+| `nbase_search_vector` | `vector` (float[]) | `k` (int, default `10`) | Dense HNSW vector similarity search. |
+| `nbase_search_hybrid` | `vector`, `query` | `k` (int, default `10`) | Hybrid dense vector + BM25 RRF search (`alpha=0.5`, `rrf_k=60`) for best recall. |
+| `nbase_get_related` | `id` (integer) | `k` (int, default `5`) | Find semantically related neighbor memories for a given ID (`/api/vectors/:id/similar`). |
 | `nbase_get_vector` | `id` (integer) | — | Fetch full vector record, text, and metadata by `uint64` ID. |
 | `nbase_delete_vector` | `id` (integer) | — | Delete a record by ID. **Destructive** — confirm ID first. |
 | `nbase_save` | — | — | Persist an atomic CRC32-verified snapshot to disk (`POST /api/admin/save`). |

@@ -213,12 +213,40 @@ static void dispatch_http(const char *id_raw, const char *method, const char *pa
   free(resp);
 }
 
+static bool extract_json_array_raw(const char *json, const char *key, char *out, size_t cap) {
+  char pat[96];
+  snprintf(pat, sizeof(pat), "\"%s\"", key);
+  const char *p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ' || *p == '\t' || *p == ':') p++;
+  if (*p != '[') return false;
+  size_t j = 0;
+  int depth = 0;
+  while (*p != '\0' && j + 1 < cap) {
+    if (*p == '[') depth++;
+    else if (*p == ']') {
+      depth--;
+      out[j++] = *p++;
+      if (depth == 0) break;
+      continue;
+    }
+    out[j++] = *p++;
+  }
+  out[j] = '\0';
+  return depth == 0 && j >= 2;
+}
+
 static void handle_tools_list(const char *id_raw) {
   printf(
       "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":["
       "{\"name\":\"nbase_health\",\"description\":\"Check nbased server health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_stats\",\"description\":\"Get vector DB stats (count, dim, memory, cache hit rate)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (text + optional vector/category/agent_id)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
       "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
+      "{\"name\":\"nbase_search_vector\",\"description\":\"Dense HNSW vector similarity search\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\"]}},"
+      "{\"name\":\"nbase_search_hybrid\",\"description\":\"Hybrid vector + BM25 RRF search for high-recall agent memory retrieval\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\",\"query\"]}},"
+      "{\"name\":\"nbase_get_related\",\"description\":\"Find semantically related memories/neighbors for a given ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_get_vector\",\"description\":\"Fetch a vector record and metadata by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_delete_vector\",\"description\":\"Delete a vector record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_save\",\"description\":\"Persist database snapshot to disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
@@ -241,6 +269,42 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "GET", "/health", NULL);
   } else if (strcmp(name, "nbase_stats") == 0) {
     dispatch_http(id_raw, "GET", "/stats", NULL);
+  } else if (strcmp(name, "nbase_remember") == 0) {
+    uint64_t id = 0;
+    char text[4096] = {0}, etext[8192], cat[128] = {0}, ecat[256], aid[128] = {0}, eaid[256];
+    (void)json_u64(args, "id", &id);
+    (void)json_str(args, "text", text, sizeof(text));
+    (void)json_str(args, "category", cat, sizeof(cat));
+    (void)json_str(args, "agent_id", aid, sizeof(aid));
+    json_esc(text, etext, sizeof(etext));
+    json_esc(cat, ecat, sizeof(ecat));
+    json_esc(aid, eaid, sizeof(eaid));
+    char *vec_raw = (char *)malloc(32768);
+    char *body = (char *)malloc(49152);
+    if (!vec_raw || !body) {
+      free(vec_raw);
+      free(body);
+      write_result(id_raw, "Out of memory", true);
+      return;
+    }
+    bool has_vec = extract_json_array_raw(args, "vector", vec_raw, 32768);
+    if (has_vec) {
+      snprintf(
+          body,
+          49152,
+          "{\"id\":%llu,\"vector\":%s,\"text\":\"%s\",\"metadata\":{\"category\":\"%s\",\"agent_id\":\"%s\",\"kind\":\"agent_memory\"}}",
+          (unsigned long long)id,
+          vec_raw,
+          etext,
+          ecat,
+          eaid);
+      dispatch_http(id_raw, "POST", "/api/vectors/upsert", body);
+    } else {
+      snprintf(body, 49152, "{\"items\":[{\"id\":%llu,\"text\":\"%s\"}]}", (unsigned long long)id, etext);
+      dispatch_http(id_raw, "POST", "/api/vectors/text", body);
+    }
+    free(vec_raw);
+    free(body);
   } else if (strcmp(name, "nbase_search_text") == 0) {
     char q[512] = {0}, eq[1024], body[1280];
     uint64_t k = 10;
@@ -249,6 +313,59 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     json_esc(q, eq, sizeof(eq));
     snprintf(body, sizeof(body), "{\"query\":\"%s\",\"k\":%llu,\"include_meta\":true,\"include_text\":true}", eq, (unsigned long long)(k > 0 ? k : 10));
     dispatch_http(id_raw, "POST", "/api/search/text", body);
+  } else if (strcmp(name, "nbase_search_vector") == 0) {
+    uint64_t k = 10;
+    (void)json_u64(args, "k", &k);
+    char *vec_raw = (char *)malloc(32768);
+    char *body = (char *)malloc(40960);
+    if (!vec_raw || !body) {
+      free(vec_raw);
+      free(body);
+      write_result(id_raw, "Out of memory", true);
+      return;
+    }
+    if (!extract_json_array_raw(args, "vector", vec_raw, 32768)) {
+      free(vec_raw);
+      free(body);
+      write_result(id_raw, "Missing vector array", true);
+      return;
+    }
+    snprintf(body, 40960, "{\"vector\":%s,\"k\":%llu,\"include_meta\":true,\"include_text\":true}", vec_raw, (unsigned long long)(k > 0 ? k : 10));
+    dispatch_http(id_raw, "POST", "/api/search", body);
+    free(vec_raw);
+    free(body);
+  } else if (strcmp(name, "nbase_search_hybrid") == 0) {
+    char q[512] = {0}, eq[1024];
+    uint64_t k = 10;
+    (void)json_str(args, "query", q, sizeof(q));
+    (void)json_u64(args, "k", &k);
+    json_esc(q, eq, sizeof(eq));
+    char *vec_raw = (char *)malloc(32768);
+    char *body = (char *)malloc(40960);
+    if (!vec_raw || !body) {
+      free(vec_raw);
+      free(body);
+      write_result(id_raw, "Out of memory", true);
+      return;
+    }
+    if (!extract_json_array_raw(args, "vector", vec_raw, 32768)) {
+      free(vec_raw);
+      free(body);
+      write_result(id_raw, "Missing vector array", true);
+      return;
+    }
+    snprintf(body, 40960, "{\"vector\":%s,\"query\":\"%s\",\"k\":%llu,\"alpha\":0.5,\"rrf_k\":60,\"include_meta\":true,\"include_text\":true}", vec_raw, eq, (unsigned long long)(k > 0 ? k : 10));
+    dispatch_http(id_raw, "POST", "/api/search/hybrid", body);
+    free(vec_raw);
+    free(body);
+  } else if (strcmp(name, "nbase_get_related") == 0) {
+    uint64_t id = 0, k = 5;
+    (void)json_u64(args, "id", &id);
+    (void)json_u64(args, "k", &k);
+    char path[128], body[128];
+    snprintf(path, sizeof(path), "/api/vectors/%llu/similar", (unsigned long long)id);
+    snprintf(body, sizeof(body), "{\"k\":%llu,\"include_meta\":true,\"include_text\":true}", (unsigned long long)(k > 0 ? k : 5));
+    dispatch_http(id_raw, "POST", path, body);
   } else if (strcmp(name, "nbase_get_vector") == 0) {
     uint64_t id = 0;
     (void)json_u64(args, "id", &id);
