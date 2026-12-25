@@ -3,13 +3,18 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --color-brand-50: #eef2ff;
-  --color-brand-500: #5b6ef5;
-  --color-brand-600: #4758e6;
+  --color-navy-900: #0b3c78;
+  --color-navy-800: #0f4c96;
+  --color-navy-700: #165bb0;
+  --color-brand-50: #eff4fb;
+  --color-brand-500: #0b3c78;
+  --color-brand-600: #093060;
 }
 
 body {
-  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: "Segoe UI", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-color: #f3f5f8;
+  color: #1e293b;
 }
 
 html.dark body {
@@ -17,9 +22,11 @@ html.dark body {
   color: #e2e8f0;
 }
 
-html.dark .bg-slate-50 { background-color: #0f172a; }
+html.dark .bg-surface { background-color: #0f172a; }
 html.dark .bg-white { background-color: #111827; }
+html.dark .bg-slate-50 { background-color: #0f172a; }
 html.dark .border-slate-200,
+html.dark .border-slate-300,
 html.dark .border-slate-100 { border-color: #1e293b; }
 html.dark .divide-slate-100 > :not(:first-child) { border-color: #1e293b; }
 html.dark .text-slate-900,
