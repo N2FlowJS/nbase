@@ -8,7 +8,7 @@ on:
       - "src/**"
       - "apps/**"
       - "docs/**"
-      - "scripts/generate_docs.py"
+      - "tools/generate_docs.c"
       - "CMakeLists.txt"
       - ".github/workflows/docs.yml"
   pull_request:
@@ -17,7 +17,7 @@ on:
       - "src/**"
       - "apps/**"
       - "docs/**"
-      - "scripts/generate_docs.py"
+      - "tools/generate_docs.c"
       - "CMakeLists.txt"
   workflow_dispatch:
 
@@ -35,11 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Check auto-generated documentation is up to date
-        run: python3 scripts/generate_docs.py --check
+      - name: Build and verify auto-generated docs (pure C11)
+        run: |
+          gcc -std=c11 -O2 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror tools/generate_docs.c -o /tmp/generate_docs
+          /tmp/generate_docs --check
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

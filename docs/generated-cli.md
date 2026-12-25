@@ -1,6 +1,6 @@
 # CLI & Daemon Reference (`v1.26.0`)
 
-> **Auto-generated** from [`apps/nbased.c`](../apps/nbased.c) and [`apps/nbase_cli.c`](../apps/nbase_cli.c) by `scripts/generate_docs.py`. Do not edit manually.
+> **Auto-generated** from [`apps/nbased.c`](../apps/nbased.c) and [`apps/nbase_cli.c`](../apps/nbase_cli.c) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
 ## `nbased` (HTTP/WAL Daemon)
 
