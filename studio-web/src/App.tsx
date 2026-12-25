@@ -29,6 +29,14 @@ import {
   UpdateInfo,
   VectorRecord,
 } from "./lib/api";
+import {
+  EmbeddingModelConfig,
+  fetchEmbedding,
+  loadActiveEmbeddingId,
+  loadEmbeddingModels,
+  saveActiveEmbeddingId,
+  saveEmbeddingModels,
+} from "./lib/embeddings";
 import { Page, pageFromHash } from "./lib/helpers";
 import { useToast } from "./hooks/useToast";
 
@@ -82,6 +90,10 @@ export default function App() {
   const [searchAlpha, setSearchAlpha] = useState(0.5);
   const [searchResults, setSearchResults] = useState<VectorRecord[]>([]);
   const [searchMs, setSearchMs] = useState<number | null>(null);
+  const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModelConfig[]>(loadEmbeddingModels);
+  const [activeEmbeddingId, setActiveEmbeddingId] = useState<string>(loadActiveEmbeddingId);
+  const [embedInput, setEmbedInput] = useState("");
+  const [embeddingLoading, setEmbeddingLoading] = useState(false);
 
   // Admin & Updater state
   const [cacheCap, setCacheCap] = useState(0);
@@ -344,6 +356,34 @@ export default function App() {
     }
   };
 
+  const handleUpdateEmbeddingModels = (next: EmbeddingModelConfig[]) => {
+    setEmbeddingModels(next);
+    saveEmbeddingModels(next);
+  };
+
+  const handleSelectActiveEmbedding = (id: string) => {
+    setActiveEmbeddingId(id);
+    saveActiveEmbeddingId(id);
+  };
+
+  const handleEmbedQuery = async () => {
+    const model = embeddingModels.find((m) => m.id === activeEmbeddingId);
+    if (!model) {
+      showToast("Select an embedding model first", "err");
+      return;
+    }
+    setEmbeddingLoading(true);
+    try {
+      const { vector, ms } = await fetchEmbedding(model, embedInput);
+      setSearchVec(JSON.stringify(vector));
+      showToast(`Embedded ${vector.length}d via "${model.name}" (${ms.toFixed(0)} ms)`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Embedding failed", "err");
+    } finally {
+      setEmbeddingLoading(false);
+    }
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const t0 = performance.now();
@@ -356,11 +396,26 @@ export default function App() {
       if (searchFilter.trim()) extra.filter = JSON.parse(searchFilter);
       if (searchMaxDist.trim()) extra.maxDistance = Number(searchMaxDist);
 
+      let activeQueryVec = searchVec;
+      if ((searchMode === "vector" || searchMode === "hybrid") && activeEmbeddingId && embedInput.trim()) {
+        const model = embeddingModels.find((m) => m.id === activeEmbeddingId);
+        if (model) {
+          setEmbeddingLoading(true);
+          try {
+            const { vector } = await fetchEmbedding(model, embedInput);
+            activeQueryVec = JSON.stringify(vector);
+            setSearchVec(activeQueryVec);
+          } finally {
+            setEmbeddingLoading(false);
+          }
+        }
+      }
+
       let res: { results?: VectorRecord[] };
       if (searchMode === "vector") {
         res = await api("/api/search", {
           method: "POST",
-          body: JSON.stringify({ query: JSON.parse(searchVec), ...extra }),
+          body: JSON.stringify({ query: JSON.parse(activeQueryVec), ...extra }),
         });
       } else if (searchMode === "text") {
         res = await api("/api/search/text", {
@@ -376,7 +431,7 @@ export default function App() {
         res = await api("/api/search/hybrid", {
           method: "POST",
           body: JSON.stringify({
-            query: JSON.parse(searchVec),
+            query: JSON.parse(activeQueryVec),
             text: searchText,
             alpha: Number(searchAlpha),
             ...extra,
@@ -675,6 +730,14 @@ export default function App() {
             onSubmit={handleSearch}
             onCopy={copyText}
             onInspect={setInspectVec}
+            embeddingModels={embeddingModels}
+            activeEmbeddingId={activeEmbeddingId}
+            onSelectActiveEmbedding={handleSelectActiveEmbedding}
+            embedInput={embedInput}
+            onEmbedInputChange={setEmbedInput}
+            embeddingLoading={embeddingLoading}
+            onEmbedQuery={handleEmbedQuery}
+            onOpenEmbeddingConfig={() => navigate("settings")}
           />
         )}
 
@@ -712,6 +775,11 @@ export default function App() {
             onRefreshSecChange={setRefreshSec}
             onCopy={copyText}
             onSave={saveSettings}
+            embeddingModels={embeddingModels}
+            activeEmbeddingId={activeEmbeddingId}
+            onChangeEmbeddingModels={handleUpdateEmbeddingModels}
+            onSelectActiveEmbedding={handleSelectActiveEmbedding}
+            onNotify={showToast}
           />
         )}
       </main>

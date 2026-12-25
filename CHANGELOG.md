@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Web Studio Embedding Models (`studio-web/`)**: Added multi-model OpenAI-compatible `/embeddings` configuration (`lib/embeddings.ts`, `components/EmbeddingModelsCard.tsx` inside Configuration) with server URL, model ID, optional API key/dimensions, Test button, and default model selector; integrated model dropdown + `Embed` text-to-vector input directly in Search (`Vector` & `Hybrid` modes, auto-embedding on submit).
 - **Offline `Prompt` font across all 3 Studios**:
   - **Web Studio (`studio-web/`, `tools/embed_studio.c`, `src/http_server.c`)**: Removed Google Fonts CDN links; bundled `Prompt-Regular.ttf` and `Prompt-Bold.ttf` via local `@font-face`, added `.ttf` (`font/ttf`) MIME support, and embedded them directly into `src/studio_assets.gen.h`.
   - **Linux Native Studio (`apps/linux-studio/`)**: Registered bundled `Prompt-Regular.ttf` / `Prompt-Bold.ttf` at startup via Fontconfig (`FcConfigAppFontAddFile`) and installed them under `${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`.

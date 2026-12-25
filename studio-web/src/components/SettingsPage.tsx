@@ -1,7 +1,9 @@
 import React from "react";
 import { Check, Eye, EyeOff, KeyRound } from "lucide-react";
 import { CollectionInfo, HealthInfo } from "../lib/api";
+import { EmbeddingModelConfig } from "../lib/embeddings";
 import { generateToken } from "../lib/helpers";
+import { EmbeddingModelsCard } from "./EmbeddingModelsCard";
 
 interface SettingsPageProps {
   apiKey: string;
@@ -17,6 +19,11 @@ interface SettingsPageProps {
   onRefreshSecChange: (sec: number) => void;
   onCopy: (key: string, text: string) => void;
   onSave: (e: React.FormEvent) => void;
+  embeddingModels: EmbeddingModelConfig[];
+  activeEmbeddingId: string;
+  onChangeEmbeddingModels: (next: EmbeddingModelConfig[]) => void;
+  onSelectActiveEmbedding: (id: string) => void;
+  onNotify: (msg: string, kind?: "ok" | "err") => void;
 }
 
 export function SettingsPage(props: SettingsPageProps) {
@@ -34,6 +41,11 @@ export function SettingsPage(props: SettingsPageProps) {
     onRefreshSecChange,
     onCopy,
     onSave,
+    embeddingModels,
+    activeEmbeddingId,
+    onChangeEmbeddingModels,
+    onSelectActiveEmbedding,
+    onNotify,
   } = props;
 
   return (
@@ -145,6 +157,14 @@ export function SettingsPage(props: SettingsPageProps) {
           </div>
         </dl>
       </section>
+
+      <EmbeddingModelsCard
+        models={embeddingModels}
+        activeId={activeEmbeddingId}
+        onChangeModels={onChangeEmbeddingModels}
+        onSelectActive={onSelectActiveEmbedding}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

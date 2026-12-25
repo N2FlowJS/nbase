@@ -1,6 +1,7 @@
 import React from "react";
-import { Check, Copy, Search, Shuffle } from "lucide-react";
+import { Check, Copy, Search, Shuffle, Sparkles } from "lucide-react";
 import { StatsInfo, VectorRecord } from "../lib/api";
+import { EmbeddingModelConfig } from "../lib/embeddings";
 import { generateRandomVector } from "../lib/helpers";
 import { Button, MetadataView } from "./ui";
 
@@ -30,6 +31,14 @@ interface SearchPageProps {
   onSubmit: (e: React.FormEvent) => void;
   onCopy: (key: string, text: string) => void;
   onInspect: (v: VectorRecord) => void;
+  embeddingModels: EmbeddingModelConfig[];
+  activeEmbeddingId: string;
+  onSelectActiveEmbedding: (id: string) => void;
+  embedInput: string;
+  onEmbedInputChange: (v: string) => void;
+  embeddingLoading: boolean;
+  onEmbedQuery: () => void;
+  onOpenEmbeddingConfig: () => void;
 }
 
 export function SearchPage(props: SearchPageProps) {
@@ -57,6 +66,14 @@ export function SearchPage(props: SearchPageProps) {
     onSubmit,
     onCopy,
     onInspect,
+    embeddingModels,
+    activeEmbeddingId,
+    onSelectActiveEmbedding,
+    embedInput,
+    onEmbedInputChange,
+    embeddingLoading,
+    onEmbedQuery,
+    onOpenEmbeddingConfig,
   } = props;
 
   return (
@@ -91,21 +108,58 @@ export function SearchPage(props: SearchPageProps) {
         </div>
         <div className="space-y-3 p-4">
           {(searchMode === "vector" || searchMode === "hybrid") && (
-            <div className="flex gap-2">
-              <input
-                value={searchVec}
-                onChange={(e) => onVecChange(e.target.value)}
-                placeholder={`Query vector (${stats?.dim ?? "?"}d JSON)`}
-                className="flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => onVecChange(generateRandomVector(stats?.dim || 3))}
-                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-              >
-                <Shuffle className="h-3.5 w-3.5" /> Random
-              </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={activeEmbeddingId}
+                  onChange={(e) => onSelectActiveEmbedding(e.target.value)}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                  title="Choose embedding model to convert text into query vector"
+                >
+                  <option value="">Manual vector JSON</option>
+                  {embeddingModels.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.model})
+                    </option>
+                  ))}
+                </select>
+                {activeEmbeddingId ? (
+                  <>
+                    <input
+                      value={embedInput}
+                      onChange={(e) => onEmbedInputChange(e.target.value)}
+                      placeholder="Type text to embed into query vector…"
+                      className="min-w-[200px] flex-1 rounded border border-slate-300 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={embeddingLoading || !embedInput.trim()}
+                      onClick={onEmbedQuery}
+                      className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0b3c78] hover:bg-sky-100 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" /> {embeddingLoading ? "Embedding…" : "Embed"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onOpenEmbeddingConfig}
+                    className="text-[11px] font-semibold text-[#0b3c78] hover:underline"
+                  >
+                    + Configure embedding models
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input value={searchVec} onChange={(e) => onVecChange(e.target.value)} placeholder={`Query vector (${stats?.dim ?? "?"}d JSON)`} className="flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" required={!activeEmbeddingId || !embedInput.trim()} />
+                <button
+                  type="button"
+                  onClick={() => onVecChange(generateRandomVector(stats?.dim || 3))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Shuffle className="h-3.5 w-3.5" /> Random
+                </button>
+              </div>
             </div>
           )}
           {(searchMode === "text" || searchMode === "hybrid") && (
