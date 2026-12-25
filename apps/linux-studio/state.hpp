@@ -46,7 +46,13 @@ struct State {
   GtkWidget *lbl_status = nullptr;
 
   /* Overview */
-  GtkWidget *ov_stats_view = nullptr;
+  GtkWidget *ov_stat_val[4] = {nullptr, nullptr, nullptr, nullptr};
+  GtkWidget *ov_stat_sub[4] = {nullptr, nullptr, nullptr, nullptr};
+  GtkWidget *ov_lat_val[3] = {nullptr, nullptr, nullptr};
+  GtkWidget *ov_cache_lbl = nullptr;
+  GtkWidget *ov_cache_bar = nullptr;
+  GtkWidget *ov_slot_lbl = nullptr;
+  GtkWidget *ov_slot_bar = nullptr;
   GtkWidget *ov_tag_entry = nullptr;
   GtkWidget *ov_upd_lbl = nullptr;
   GtkWidget *ov_install_btn = nullptr;

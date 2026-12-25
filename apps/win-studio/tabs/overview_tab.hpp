@@ -11,46 +11,140 @@
 
 namespace win_studio::tabs::overview {
 
-inline void refresh(State &s) {
-  if (!s.db || !s.ov_stats) return;
+inline void fmt_micros(char *out, size_t len, uint64_t us) {
+  if (us >= 1000ULL) {
+    std::snprintf(out, len, "%.2f ms", static_cast<double>(us) / 1000.0);
+  } else {
+    std::snprintf(out, len, "%llu us", static_cast<unsigned long long>(us));
+  }
+}
+
+inline void paint_dashboard(State &s, HDC hdc, int total_w) {
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
-  if (nbase_stats(s.db, &st) != NBASE_OK) return;
-  const uint64_t total_lookups = st.cache_hits + st.cache_misses;
-  const unsigned int hit_pct = total_lookups > 0ULL ? static_cast<unsigned int>((st.cache_hits * 100ULL) / total_lookups) : 0U;
-  const unsigned int slot_pct = st.total_slots > 0ULL ? static_cast<unsigned int>((st.active_vectors * 100ULL) / st.total_slots) : 0U;
-  char buf[640];
-  std::snprintf(buf, sizeof(buf),
-                "Active Vectors : %-12llu   Dimensions : %u\r\n"
-                "Total Slots    : %-12llu   Metric     : %s   (util %u%%)\r\n"
-                "Tombstones     : %-12llu   HNSW Index : %s (max L%u)\r\n"
-                "Memory Usage   : %.2f MiB       Text Docs  : %llu\r\n"
-                "Query Cache    : %llu hits / %llu misses (%u%% hit rate)   Storage: %s",
-                static_cast<unsigned long long>(st.active_vectors), st.dim,
-                static_cast<unsigned long long>(st.total_slots), engine::metric_str(st.metric), slot_pct,
-                static_cast<unsigned long long>(st.tombstones), st.hnsw_enabled ? "Enabled" : "Disabled", st.hnsw_max_level,
-                static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0),
-                static_cast<unsigned long long>(st.text_docs),
-                static_cast<unsigned long long>(st.cache_hits),
-                static_cast<unsigned long long>(st.cache_misses), hit_pct,
-                st.mmap_backed ? "mmap" : "memory");
-  SetWindowTextA(s.ov_stats, buf);
+  bool ok = (s.db && nbase_stats(s.db, &st) == NBASE_OK);
+
+  const int margin = 22;
+  const int gap = 10;
+  const int card_w = (total_w - margin * 2 - gap * 3) / 4;
+  const int y0 = 178;
+  const int card_h = 68;
+
+  const char *labels[4] = {"ACTIVE VECTORS", "DIMENSIONS", "MEMORY FOOTPRINT", "TEXT DOCUMENTS"};
+  char vals[4][48] = {"—", "—", "—", "—"};
+  char subs[4][80] = {"—", "—", "—", "—"};
+  if (ok) {
+    std::snprintf(vals[0], sizeof(vals[0]), "%llu", static_cast<unsigned long long>(st.active_vectors));
+    std::snprintf(subs[0], sizeof(subs[0]), "Slots: %llu | Tomb: %llu",
+                  static_cast<unsigned long long>(st.total_slots),
+                  static_cast<unsigned long long>(st.tombstones));
+    std::snprintf(vals[1], sizeof(vals[1]), "%u", st.dim);
+    std::snprintf(subs[1], sizeof(subs[1]), "Metric: %s", engine::metric_str(st.metric));
+    std::snprintf(vals[2], sizeof(vals[2]), "%.2f MiB", static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0));
+    std::snprintf(subs[2], sizeof(subs[2]), st.mmap_backed ? "mmap-backed" : "in-memory");
+    std::snprintf(vals[3], sizeof(vals[3]), "%llu", static_cast<unsigned long long>(st.text_docs));
+    if (st.hnsw_enabled) {
+      std::snprintf(subs[3], sizeof(subs[3]), "HNSW: L%u (%llu nodes)",
+                    st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+    } else {
+      std::snprintf(subs[3], sizeof(subs[3]), "HNSW: off");
+    }
+  }
+
+  SetBkMode(hdc, TRANSPARENT);
+  for (int i = 0; i < 4; i++) {
+    int x = margin + i * (card_w + gap);
+    ui::draw_card(hdc, x, y0, card_w, card_h, s.theme);
+    SelectObject(hdc, s.theme.font_bold);
+    SetTextColor(hdc, s.theme.muted);
+    RECT rl = {x + 12, y0 + 8, x + card_w - 8, y0 + 22};
+    DrawTextA(hdc, labels[i], -1, &rl, DT_LEFT | DT_SINGLELINE);
+    SelectObject(hdc, s.theme.font_title);
+    SetTextColor(hdc, s.theme.text);
+    RECT rv = {x + 12, y0 + 22, x + card_w - 8, y0 + 46};
+    DrawTextA(hdc, vals[i], -1, &rv, DT_LEFT | DT_SINGLELINE);
+    SelectObject(hdc, s.theme.font_ui);
+    SetTextColor(hdc, s.theme.muted);
+    RECT rs = {x + 12, y0 + 46, x + card_w - 8, y0 + 62};
+    DrawTextA(hdc, subs[i], -1, &rs, DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
+
+  /* Card 2: Persistence, Cache & Latency */
+  const int cw = total_w - margin * 2;
+  ui::draw_card(hdc, margin, 258, cw, 114, s.theme);
+
+  if (ok) {
+    char lat_line[160];
+    std::snprintf(lat_line, sizeof(lat_line),
+                  "HNSW Nodes: %llu    |    HNSW Deleted: %llu    |    Cache Capacity: %u",
+                  static_cast<unsigned long long>(st.hnsw_active_nodes),
+                  static_cast<unsigned long long>(st.hnsw_deleted_nodes),
+                  st.cache_capacity);
+    SelectObject(hdc, s.theme.font_mono);
+    SetTextColor(hdc, s.theme.text);
+    RECT rlat = {margin + 18, 298, margin + cw - 18, 318};
+    DrawTextA(hdc, lat_line, -1, &rlat, DT_LEFT | DT_SINGLELINE);
+
+    /* Two GDI progress bars */
+    uint64_t lookups = st.cache_hits + st.cache_misses;
+    int hit_pct = lookups > 0ULL ? static_cast<int>((st.cache_hits * 100ULL) / lookups) : 0;
+    int slot_pct = st.total_slots > 0ULL ? static_cast<int>((st.active_vectors * 100ULL) / st.total_slots) : 0;
+    if (slot_pct > 100) slot_pct = 100;
+
+    int bar_w = (cw - 60) / 2;
+    auto draw_bar = [&](int bx, int by, const char *title, int pct, COLORREF fill_col) {
+      SelectObject(hdc, s.theme.font_ui);
+      SetTextColor(hdc, s.theme.muted);
+      RECT rt = {bx, by, bx + bar_w, by + 16};
+      DrawTextA(hdc, title, -1, &rt, DT_LEFT | DT_SINGLELINE);
+      RECT track = {bx, by + 18, bx + bar_w, by + 28};
+      HBRUSH tbr = CreateSolidBrush(s.theme.dark ? RGB(30, 41, 59) : RGB(226, 232, 240));
+      FillRect(hdc, &track, tbr);
+      DeleteObject(tbr);
+      int fw = (bar_w * pct) / 100;
+      if (fw > 0) {
+        RECT fill = {bx, by + 18, bx + fw, by + 28};
+        HBRUSH fbr = CreateSolidBrush(fill_col);
+        FillRect(hdc, &fill, fbr);
+        DeleteObject(fbr);
+      }
+    };
+
+    char clbl[96], slbl[96];
+    std::snprintf(clbl, sizeof(clbl), "Cache Hit Rate: %d%% (%llu/%llu)",
+                  hit_pct, static_cast<unsigned long long>(st.cache_hits),
+                  static_cast<unsigned long long>(st.cache_misses));
+    std::snprintf(slbl, sizeof(slbl), "Slot Utilization (%llu/%llu): %d%%",
+                  static_cast<unsigned long long>(st.active_vectors),
+                  static_cast<unsigned long long>(st.total_slots), slot_pct);
+    draw_bar(margin + 18, 326, clbl, hit_pct, s.theme.dark ? RGB(56, 189, 248) : s.theme.navy);
+    draw_bar(margin + 36 + bar_w, 326, slbl, slot_pct, RGB(5, 150, 105));
+  }
+
+  /* Card 3: GitHub Release Updates */
+  ui::draw_card(hdc, margin, 384, cw, 92, s.theme);
+}
+
+inline void refresh(State &s) {
+  if (s.hwnd_main && s.active_tab == 0) {
+    RECT rc = {0, 174, 800, 380};
+    InvalidateRect(s.hwnd_main, &rc, FALSE);
+  }
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "ENGINE & PERFORMANCE", 40, 192, 200, 20, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save", 286, 188, 70, 26, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 362, 188, 86, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 454, 188, 76, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 536, 188, 74, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 616, 188, 94, 26, s.theme.font_ui));
-  s.ov_stats = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 224, 696, 102, s.theme.font_mono, ES_MULTILINE | ES_READONLY));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "PERSISTENCE, CACHE & LATENCY", 40, 268, 240, 20, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save", 286, 264, 70, 26, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 362, 264, 86, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 454, 264, 76, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 536, 264, 74, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 616, 264, 106, 26, s.theme.font_ui));
 
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 370, 340, 20, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check Update", 496, 366, 110, 26, s.theme.font_ui));
-  s.ov_install_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_INSTALL_UPDATE, "Install Update", 612, 366, 110, 26, s.theme.font_bold, WS_DISABLED));
-  s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 404, 180, 26, s.theme.font_mono));
-  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 409, 488, 22, s.theme.font_ui));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 340, 20, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check Update", 496, 392, 110, 26, s.theme.font_ui));
+  s.ov_install_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_INSTALL_UPDATE, "Install Update", 612, 392, 110, 26, s.theme.font_bold, WS_DISABLED));
+  s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 428, 180, 26, s.theme.font_mono));
+  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 433, 488, 22, s.theme.font_ui));
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {

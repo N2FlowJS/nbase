@@ -12,35 +12,72 @@
 
 namespace linux_studio::tabs::overview {
 
+inline void fmt_micros(char *out, size_t len, uint64_t us) {
+  if (us >= 1000ULL) {
+    std::snprintf(out, len, "%.2f ms", static_cast<double>(us) / 1000.0);
+  } else {
+    std::snprintf(out, len, "%llu us", static_cast<unsigned long long>(us));
+  }
+}
+
 inline void refresh(State &s) {
-  if (!s.db || !s.ov_stats_view) return;
+  if (!s.db || !s.ov_stat_val[0]) return;
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
   if (nbase_stats(s.db, &st) != NBASE_OK) return;
-  const uint64_t total_lookups = st.cache_hits + st.cache_misses;
-  const unsigned int hit_pct = total_lookups > 0ULL
-                                   ? static_cast<unsigned int>((st.cache_hits * 100ULL) / total_lookups)
-                                   : 0U;
-  const unsigned int slot_pct = st.total_slots > 0ULL
-                                    ? static_cast<unsigned int>((st.active_vectors * 100ULL) / st.total_slots)
-                                    : 0U;
-  char buf[768];
-  std::snprintf(buf, sizeof(buf),
-                "Active Vectors : %-12llu   Dimensions : %u\n"
-                "Total Slots    : %-12llu   Metric     : %s   (util %u%%)\n"
-                "Tombstones     : %-12llu   HNSW Index : %s (max L%u)\n"
-                "Memory Usage   : %.2f MiB       Text Docs  : %llu\n"
-                "Query Cache    : %llu hits / %llu misses (%u%% hit rate)   Storage: %s",
-                static_cast<unsigned long long>(st.active_vectors), st.dim,
-                static_cast<unsigned long long>(st.total_slots), engine::metric_str(st.metric), slot_pct,
-                static_cast<unsigned long long>(st.tombstones),
-                st.hnsw_enabled ? "Enabled" : "Disabled", st.hnsw_max_level,
-                static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0),
-                static_cast<unsigned long long>(st.text_docs),
+
+  char vbuf[128], sbuf[160];
+  std::snprintf(vbuf, sizeof(vbuf), "%llu", static_cast<unsigned long long>(st.active_vectors));
+  std::snprintf(sbuf, sizeof(sbuf), "Slots: %llu · Tombstones: %llu",
+                static_cast<unsigned long long>(st.total_slots),
+                static_cast<unsigned long long>(st.tombstones));
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_val[0]), vbuf);
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_sub[0]), sbuf);
+
+  std::snprintf(vbuf, sizeof(vbuf), "%u", st.dim);
+  std::snprintf(sbuf, sizeof(sbuf), "Metric: %s", engine::metric_str(st.metric));
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_val[1]), vbuf);
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_sub[1]), sbuf);
+
+  std::snprintf(vbuf, sizeof(vbuf), "%.2f MiB", static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0));
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_val[2]), vbuf);
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_sub[2]), st.mmap_backed ? "mmap-backed" : "in-memory");
+
+  std::snprintf(vbuf, sizeof(vbuf), "%llu", static_cast<unsigned long long>(st.text_docs));
+  if (st.hnsw_enabled) {
+    std::snprintf(sbuf, sizeof(sbuf), "HNSW: L%u (%llu nodes)",
+                  st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+  } else {
+    std::snprintf(sbuf, sizeof(sbuf), "HNSW: off");
+  }
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_val[3]), vbuf);
+  gtk_label_set_text(GTK_LABEL(s.ov_stat_sub[3]), sbuf);
+
+  char lbuf[48];
+  std::snprintf(lbuf, sizeof(lbuf), "%llu", static_cast<unsigned long long>(st.hnsw_active_nodes));
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[0]), lbuf);
+  std::snprintf(lbuf, sizeof(lbuf), "%llu", static_cast<unsigned long long>(st.hnsw_deleted_nodes));
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[1]), lbuf);
+  std::snprintf(lbuf, sizeof(lbuf), "%u", st.cache_capacity);
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[2]), lbuf);
+
+  uint64_t total_lookups = st.cache_hits + st.cache_misses;
+  double hit_frac = total_lookups > 0ULL ? static_cast<double>(st.cache_hits) / static_cast<double>(total_lookups) : 0.0;
+  std::snprintf(sbuf, sizeof(sbuf), "Cache Hit Rate: %u%% (%llu hits / %llu misses)",
+                static_cast<unsigned int>(hit_frac * 100.0 + 0.5),
                 static_cast<unsigned long long>(st.cache_hits),
-                static_cast<unsigned long long>(st.cache_misses), hit_pct,
-                st.mmap_backed ? "mmap" : "memory");
-  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.ov_stats_view)), buf, -1);
+                static_cast<unsigned long long>(st.cache_misses));
+  gtk_label_set_text(GTK_LABEL(s.ov_cache_lbl), sbuf);
+  gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(s.ov_cache_bar), hit_frac);
+
+  double slot_frac = st.total_slots > 0ULL ? static_cast<double>(st.active_vectors) / static_cast<double>(st.total_slots) : 0.0;
+  if (slot_frac > 1.0) slot_frac = 1.0;
+  std::snprintf(sbuf, sizeof(sbuf), "Slot Utilization (%llu/%llu): %u%%",
+                static_cast<unsigned long long>(st.active_vectors),
+                static_cast<unsigned long long>(st.total_slots),
+                static_cast<unsigned int>(slot_frac * 100.0 + 0.5));
+  gtk_label_set_text(GTK_LABEL(s.ov_slot_lbl), sbuf);
+  gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(s.ov_slot_bar), slot_frac);
 }
 
 inline void on_save(GtkWidget *, gpointer data) {
@@ -132,15 +169,43 @@ inline void on_install_update(GtkWidget *, gpointer data) {
   }
 }
 
+inline GtkWidget *make_stat_card(State &s, int idx, const char *label) {
+  GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+  ui::add_class(card, "nb-stat-card");
+  GtkWidget *lbl = gtk_label_new(label);
+  gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+  ui::add_class(lbl, "nb-stat-label");
+  s.ov_stat_val[idx] = gtk_label_new("—");
+  gtk_widget_set_halign(s.ov_stat_val[idx], GTK_ALIGN_START);
+  ui::add_class(s.ov_stat_val[idx], "nb-stat-val");
+  s.ov_stat_sub[idx] = gtk_label_new("—");
+  gtk_widget_set_halign(s.ov_stat_sub[idx], GTK_ALIGN_START);
+  ui::add_class(s.ov_stat_sub[idx], "nb-stat-sub");
+  gtk_box_pack_start(GTK_BOX(card), lbl, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), s.ov_stat_val[idx], FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), s.ov_stat_sub[idx], FALSE, FALSE, 0);
+  return card;
+}
+
 inline GtkWidget *build(State &s) {
   GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
 
-  /* Card 1: Engine & Performance */
+  /* Row 1: 4 KPI Stat Cards (matches Web Studio 1:1) */
+  GtkWidget *grid = gtk_grid_new();
+  gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+  gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+  const char *stat_labels[4] = {"ACTIVE VECTORS", "DIMENSIONS", "MEMORY FOOTPRINT", "TEXT DOCUMENTS"};
+  for (int i = 0; i < 4; i++) {
+    gtk_grid_attach(GTK_GRID(grid), make_stat_card(s, i, stat_labels[i]), i, 0, 1, 1);
+  }
+  gtk_box_pack_start(GTK_BOX(page), grid, FALSE, FALSE, 0);
+
+  /* Card 2: Persistence, Cache & Latency */
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *btn_save = ui::make_button("Save", true);
+  GtkWidget *btn_save = ui::make_button("Save Snapshot", true);
   GtkWidget *btn_ckpt = ui::make_button("Checkpoint");
   GtkWidget *btn_comp = ui::make_button("Compact");
-  GtkWidget *btn_reb = ui::make_button("Rebuild");
+  GtkWidget *btn_reb = ui::make_button("Rebuild HNSW");
   GtkWidget *btn_clr = ui::make_button("Clear Cache");
   g_signal_connect(btn_save, "clicked", G_CALLBACK(on_save), &s);
   g_signal_connect(btn_ckpt, "clicked", G_CALLBACK(on_checkpoint), &s);
@@ -153,21 +218,51 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(actions), btn_reb, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_clr, FALSE, FALSE, 0);
 
-  GtkWidget *card1 = ui::make_card("ENGINE & PERFORMANCE", actions);
-  s.ov_stats_view = gtk_text_view_new();
-  gtk_text_view_set_editable(GTK_TEXT_VIEW(s.ov_stats_view), FALSE);
-  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(s.ov_stats_view), FALSE);
-  gtk_text_view_set_left_margin(GTK_TEXT_VIEW(s.ov_stats_view), 10);
-  gtk_text_view_set_top_margin(GTK_TEXT_VIEW(s.ov_stats_view), 8);
-  gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(s.ov_stats_view), 8);
-  gtk_widget_set_size_request(s.ov_stats_view, -1, 118);
-  ui::add_class(s.ov_stats_view, "nb-mono");
-  GtkWidget *frame = gtk_frame_new(nullptr);
-  gtk_container_add(GTK_CONTAINER(frame), s.ov_stats_view);
-  gtk_box_pack_start(GTK_BOX(card1), frame, FALSE, FALSE, 0);
+  GtkWidget *card1 = ui::make_card("PERSISTENCE, CACHE & LATENCY", actions);
+
+  GtkWidget *lat_grid = gtk_grid_new();
+  gtk_grid_set_column_spacing(GTK_GRID(lat_grid), 10);
+  gtk_grid_set_column_homogeneous(GTK_GRID(lat_grid), TRUE);
+  const char *lat_labels[3] = {"HNSW NODES", "HNSW DELETED", "CACHE CAPACITY"};
+  for (int i = 0; i < 3; i++) {
+    GtkWidget *lb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    ui::add_class(lb, "nb-lat-box");
+    GtkWidget *ll = gtk_label_new(lat_labels[i]);
+    ui::add_class(ll, "nb-stat-label");
+    s.ov_lat_val[i] = gtk_label_new("—");
+    ui::add_class(s.ov_lat_val[i], "nb-kv-val");
+    gtk_box_pack_start(GTK_BOX(lb), ll, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(lb), s.ov_lat_val[i], FALSE, FALSE, 0);
+    gtk_grid_attach(GTK_GRID(lat_grid), lb, i, 0, 1, 1);
+  }
+  gtk_box_pack_start(GTK_BOX(card1), lat_grid, FALSE, FALSE, 0);
+
+  GtkWidget *bars = gtk_grid_new();
+  gtk_grid_set_column_spacing(GTK_GRID(bars), 16);
+  gtk_grid_set_column_homogeneous(GTK_GRID(bars), TRUE);
+
+  GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  s.ov_cache_lbl = gtk_label_new("Cache Hit Rate: 0%");
+  gtk_widget_set_halign(s.ov_cache_lbl, GTK_ALIGN_START);
+  ui::add_class(s.ov_cache_lbl, "nb-kv-label");
+  s.ov_cache_bar = gtk_progress_bar_new();
+  gtk_box_pack_start(GTK_BOX(cb), s.ov_cache_lbl, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(cb), s.ov_cache_bar, FALSE, FALSE, 0);
+  gtk_grid_attach(GTK_GRID(bars), cb, 0, 0, 1, 1);
+
+  GtkWidget *sb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  s.ov_slot_lbl = gtk_label_new("Slot Utilization: 0%");
+  gtk_widget_set_halign(s.ov_slot_lbl, GTK_ALIGN_START);
+  ui::add_class(s.ov_slot_lbl, "nb-kv-label");
+  s.ov_slot_bar = gtk_progress_bar_new();
+  gtk_box_pack_start(GTK_BOX(sb), s.ov_slot_lbl, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sb), s.ov_slot_bar, FALSE, FALSE, 0);
+  gtk_grid_attach(GTK_GRID(bars), sb, 1, 0, 1, 1);
+  gtk_box_pack_start(GTK_BOX(card1), bars, FALSE, FALSE, 0);
+
   gtk_box_pack_start(GTK_BOX(page), card1, FALSE, FALSE, 0);
 
-  /* Card 2: GitHub Release Updates */
+  /* Card 3: GitHub Release Updates */
   GtkWidget *upd_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *btn_chk = ui::make_button("Check Update");
   s.ov_install_btn = ui::make_button("Install Update", true);

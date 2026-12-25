@@ -109,8 +109,7 @@ inline void paint_main(HWND hwnd) {
 
   const int cw = cli.right - 44;
   if (g_state.active_tab == 0) {
-    ui::draw_card(hdc, 22, 178, cw, 162, g_state.theme);
-    ui::draw_card(hdc, 22, 356, cw, 116, g_state.theme);
+    tabs::overview::paint_dashboard(g_state, hdc, cli.right);
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
   } else {
