@@ -60,7 +60,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   SectionIn RO
 
-  ; Stop any running nbased.exe before overwriting binaries
+  ; Stop any running nbased.exe / nbase-studio.exe before overwriting binaries
+  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
 
   SetOutPath "$INSTDIR"
@@ -90,11 +91,13 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Start Menu shortcuts
+  ; Start Menu & Desktop shortcuts
   CreateDirectory "$SMPROGRAMS\nbase"
-  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio.lnk" "http://127.0.0.1:1307" "" "$INSTDIR\share\nbase\nbase.ico" 0
+  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio (Desktop).lnk" "$INSTDIR\bin\nbase-studio.exe" "" "$INSTDIR\share\nbase\nbase.ico" 0
+  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio (Web).lnk" "http://127.0.0.1:1307" "" "$INSTDIR\share\nbase\nbase.ico" 0
   CreateShortcut "$SMPROGRAMS\nbase\Start nbase Service.lnk" "$INSTDIR\bin\nbased.exe" '--host 127.0.0.1 --port 1307 --data-dir "$LOCALAPPDATA\nbase\data" --studio-dir "$INSTDIR\share\nbase\studio"' "$INSTDIR\share\nbase\nbase.ico" 0
   CreateShortcut "$SMPROGRAMS\nbase\Uninstall nbase.lnk" "$INSTDIR\uninstall.exe"
+  CreateShortcut "$DESKTOP\nbase Studio.lnk" "$INSTDIR\bin\nbase-studio.exe" "" "$INSTDIR\share\nbase\nbase.ico" 0
 
   ; Add $INSTDIR\bin to User PATH directly via registry (no PowerShell ExecutionPolicy Bypass)
   ReadRegStr $0 HKCU "Environment" "Path"
@@ -111,11 +114,15 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
 SectionEnd
 
 Section "Uninstall"
-  ; Stop running service and remove auto-start entry
+  ; Stop running services and remove auto-start entry
+  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase"
 
+  Delete "$DESKTOP\nbase Studio.lnk"
   Delete "$SMPROGRAMS\nbase\nbase Studio.lnk"
+  Delete "$SMPROGRAMS\nbase\nbase Studio (Desktop).lnk"
+  Delete "$SMPROGRAMS\nbase\nbase Studio (Web).lnk"
   Delete "$SMPROGRAMS\nbase\Start nbase Service.lnk"
   Delete "$SMPROGRAMS\nbase\Uninstall nbase.lnk"
   RMDir "$SMPROGRAMS\nbase"
