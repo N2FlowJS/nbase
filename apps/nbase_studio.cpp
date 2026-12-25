@@ -141,6 +141,60 @@ static void win_rm_dir_shallow(const std::string &dir) {
   RemoveDirectoryA(dir.c_str());
 }
 
+static std::string wide_to_utf8(const std::wstring &w) {
+  if (w.empty()) return std::string();
+  int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+  if (len <= 0) return std::string();
+  std::string out(static_cast<size_t>(len), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), &out[0], len, nullptr, nullptr);
+  return out;
+}
+
+static std::wstring utf8_to_wide(const std::string &s) {
+  if (s.empty()) return std::wstring();
+  int len = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+  if (len <= 0) return std::wstring();
+  std::wstring out(static_cast<size_t>(len), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), &out[0], len);
+  return out;
+}
+
+static bool win_meta_iter_cb(const char *key, const nbase_meta_value_t *val, void *user_ctx) {
+  auto *out = static_cast<std::string *>(user_ctx);
+  if (!key || !val || !out) return true;
+  if (!out->empty()) *out += "  |  ";
+  *out += key;
+  *out += "=";
+  char tmp[64];
+  switch (val->type) {
+    case NBASE_META_INT64:
+      snprintf(tmp, sizeof(tmp), "%lld", static_cast<long long>(val->as.i64));
+      *out += tmp;
+      break;
+    case NBASE_META_DOUBLE:
+      snprintf(tmp, sizeof(tmp), "%.6g", val->as.f64);
+      *out += tmp;
+      break;
+    case NBASE_META_BOOL:
+      *out += val->as.b ? "true" : "false";
+      break;
+    case NBASE_META_STRING: {
+      const char *sv = val->as.str ? val->as.str : "";
+      if (strlen(sv) > 96U) {
+        out->append(sv, 96U);
+        *out += "...";
+      } else {
+        *out += sv;
+      }
+      break;
+    }
+    default:
+      *out += "?";
+      break;
+  }
+  return true;
+}
+
 static void win_set_status(const char *msg) {
   if (g_lbl_status_bar) {
     SetWindowTextA(g_lbl_status_bar, msg);
@@ -493,9 +547,11 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         return 0;
       }
       if (id == ID_BTN_SRCH_RUN) {
-        char query[256] = {0};
+        wchar_t wquery[256] = {0};
         char kbuf[16] = "10";
-        GetWindowTextA(g_srch_query, query, static_cast<int>(sizeof(query)));
+        GetWindowTextW(g_srch_query, wquery, static_cast<int>(sizeof(wquery) / sizeof(wquery[0])));
+        std::string query_utf8 = wide_to_utf8(wquery);
+        const char *query = query_utf8.c_str();
         GetWindowTextA(g_srch_k, kbuf, static_cast<int>(sizeof(kbuf)));
         uint32_t k = static_cast<uint32_t>(strtoul(kbuf, nullptr, 10));
         if (k == 0U || k > 100U) k = 10U;
@@ -512,12 +568,29 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         } else {
           for (uint32_t i = 0U; i < count; i++) {
             char line[160];
-            snprintf(line, sizeof(line), "#%-10llu   score: %.5f\r\n",
+            snprintf(line, sizeof(line), "#%llu   |   score: %.5f\r\n",
                      static_cast<unsigned long long>(results[i].id), results[i].score);
             out += line;
+
+            char tbuf[1024] = {0};
+            size_t tlen = 0U;
+            if (nbase_get_text(g_db, results[i].id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+              out += "  Text: ";
+              out.append(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
+              out += "\r\n";
+            }
+
+            std::string meta_line;
+            if (nbase_foreach_meta(g_db, results[i].id, win_meta_iter_cb, &meta_line) == NBASE_OK && !meta_line.empty()) {
+              out += "  Meta: ";
+              out += meta_line;
+              out += "\r\n";
+            }
+            out += "--------------------------------------------------------------------------\r\n";
           }
         }
-        SetWindowTextA(g_srch_out, out.c_str());
+        std::wstring wout = utf8_to_wide(out);
+        SetWindowTextW(g_srch_out, wout.c_str());
         char smsg[96];
         snprintf(smsg, sizeof(smsg), "BM25 search returned %llu result(s).", static_cast<unsigned long long>(count));
         win_set_status(smsg);

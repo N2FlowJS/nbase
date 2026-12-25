@@ -132,6 +132,79 @@ export function FieldLabel({ children }: { children: React.ReactNode }) {
   );
 }
 
+export function tryParseNestedJson(value: unknown): unknown | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (
+    !(trimmed.startsWith("{") && trimmed.endsWith("}")) &&
+    !(trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    return null;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
+export function MetadataView({
+  metadata,
+  compact = false,
+}: {
+  metadata: Record<string, unknown>;
+  compact?: boolean;
+}) {
+  const entries = Object.entries(metadata);
+  if (entries.length === 0) return <span className="text-slate-400">—</span>;
+
+  const scalarEntries: Array<[string, unknown]> = [];
+  const nestedEntries: Array<[string, unknown]> = [];
+
+  for (const [k, v] of entries) {
+    const parsed = tryParseNestedJson(v);
+    if (parsed !== null || (v !== null && typeof v === "object")) {
+      nestedEntries.push([k, parsed !== null ? parsed : v]);
+    } else {
+      scalarEntries.push([k, v]);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {scalarEntries.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {scalarEntries.map(([k, v]) => (
+            <span
+              key={k}
+              className="inline-flex max-w-full items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px]"
+            >
+              <span className="font-semibold text-slate-500">{k}:</span>
+              <span className="truncate font-mono text-slate-800">{String(v)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {!compact &&
+        nestedEntries.map(([k, parsed]) => (
+          <details key={k} className="rounded border border-slate-200 bg-white">
+            <summary className="cursor-pointer select-none px-2.5 py-1 text-[11px] font-semibold text-[#0b3c78] hover:bg-slate-50">
+              {k} <span className="font-normal text-slate-400">(JSON object — click to expand)</span>
+            </summary>
+            <pre className="max-h-48 overflow-auto border-t border-slate-100 bg-slate-900 p-2.5 font-mono text-[11px] text-slate-100">
+              {JSON.stringify(parsed, null, 2)}
+            </pre>
+          </details>
+        ))}
+      {compact && nestedEntries.length > 0 && (
+        <div className="text-[10px] font-semibold text-slate-400">
+          +{nestedEntries.map(([k]) => k).join(", ")} (click ID to inspect)
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Modal({
   title,
   actions,

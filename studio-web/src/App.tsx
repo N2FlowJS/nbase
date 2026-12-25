@@ -26,11 +26,13 @@ import {
 } from "lucide-react";
 import {
   Button,
+  MetadataView,
   Modal,
   ProgressBar,
   SectionCard,
   StatCard,
   StatusBadge,
+  tryParseNestedJson,
 } from "./components/ui";
 import {
   apiRequest,
@@ -1130,8 +1132,8 @@ export default function App() {
                           <td className="max-w-xs truncate px-3 py-2 font-mono text-slate-500">
                             {v.vector ? `[${v.vector.slice(0, 5).map((x) => x.toFixed(3)).join(", ")}${v.vector.length > 5 ? ", …" : ""}]` : "—"}
                           </td>
-                          <td className="max-w-xs truncate px-3 py-2 font-mono text-slate-600">
-                            {v.metadata ? JSON.stringify(v.metadata) : "—"}
+                          <td className="max-w-md px-3 py-2">
+                            {v.metadata ? <MetadataView metadata={v.metadata} compact /> : "—"}
                           </td>
                           <td className="max-w-xs truncate px-3 py-2 text-slate-600">{v.text || "—"}</td>
                           <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -1245,17 +1247,29 @@ export default function App() {
                   )}
                 </div>
               </div>
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {searchResults.map((r, i) => (
-                  <div key={`${r.id}-${i}`} className="rounded border border-slate-200 bg-slate-50 p-3 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-slate-800">#{String(r.id)}</span>
-                      <span className="font-mono font-semibold text-[#0b3c78]">
-                        {r.distance !== undefined ? `dist: ${r.distance.toFixed(5)}` : r.score !== undefined ? `score: ${r.score.toFixed(5)}` : ""}
-                      </span>
+                  <div key={`${r.id}-${i}`} className="rounded border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setInspectVec(r)}
+                        className="font-mono text-sm font-bold text-[#0b3c78] hover:underline"
+                        title="Inspect full record JSON"
+                      >
+                        #{String(r.id)}
+                      </button>
+                      <div className="flex items-center gap-2">
+                        <span className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#0b3c78]">
+                          {r.distance !== undefined ? `dist: ${r.distance.toFixed(5)}` : r.score !== undefined ? `score: ${r.score.toFixed(5)}` : ""}
+                        </span>
+                        <Button size="xs" onClick={() => setInspectVec(r)}>
+                          Inspect
+                        </Button>
+                      </div>
                     </div>
-                    {r.text && <p className="mt-1 text-slate-700">{r.text}</p>}
-                    {r.metadata && <pre className="mt-1 overflow-x-auto font-mono text-[11px] text-slate-500">{JSON.stringify(r.metadata)}</pre>}
+                    {r.text && <p className="text-[12.5px] leading-relaxed text-slate-800">{r.text}</p>}
+                    {r.metadata && <MetadataView metadata={r.metadata} />}
                   </div>
                 ))}
               </div>
@@ -1466,7 +1480,21 @@ export default function App() {
           }
         >
           <pre className="max-h-[65vh] overflow-auto bg-slate-900 p-4 font-mono text-xs text-slate-100">
-            {JSON.stringify(inspectVec, null, 2)}
+            {JSON.stringify(
+              inspectVec.metadata
+                ? {
+                    ...inspectVec,
+                    metadata: Object.fromEntries(
+                      Object.entries(inspectVec.metadata).map(([k, v]) => [
+                        k,
+                        tryParseNestedJson(v) ?? v,
+                      ])
+                    ),
+                  }
+                : inspectVec,
+              null,
+              2
+            )}
           </pre>
         </Modal>
       )}

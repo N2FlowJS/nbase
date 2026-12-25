@@ -83,6 +83,13 @@ export function scopePath(path: string, collection: string): string {
   return path;
 }
 
+function preserveJsonIds(raw: string): string {
+  return raw.replace(
+    /("(?:id|src|dst)"\s*:\s*)(-?\d{16,20})(?=\s*[,}\]])/g,
+    (_, prefix: string, num: string) => `${prefix}"${num}"`
+  );
+}
+
 export async function apiRequest<T = unknown>(
   baseUrl: string,
   apiKey: string,
@@ -113,7 +120,7 @@ export async function apiRequest<T = unknown>(
     throw new Error(msg);
   }
   if (responseType === "text") return text as T;
-  return (text ? JSON.parse(text) : {}) as T;
+  return (text ? JSON.parse(preserveJsonIds(text)) : {}) as T;
 }
 
 export function parseMetrics(raw: string): Array<{ name: string; value: string }> {
