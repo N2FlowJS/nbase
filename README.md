@@ -4,6 +4,13 @@
 
 # nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.33.0)
 
+<p align="center">
+  <a href="https://n2flowjs.github.io/nbase/"><strong>Website</strong></a> &middot;
+  <a href="https://n2flowjs.github.io/nbase/docs.html"><strong>Documentation</strong></a> &middot;
+  <a href="https://github.com/N2FlowJS/nbase/releases"><strong>Releases</strong></a> &middot;
+  <a href="https://github.com/N2FlowJS/nflow"><strong>Pair with nflow v2.0</strong></a>
+</p>
+
 `nbase` is a standalone, zero-dependency, pure-C11 (with header-only C++17 RAII wrapper [`include/nbase.hpp`](include/nbase.hpp)) embedded vector, metadata, graph, and full-text database engine (`libnbase.a` / `libnbase.so`), persistent HTTP/1.1 Keep-Alive REST daemon (`nbased`), and streaming NDJSON CLI (`nbase-cli`) with AVX2/NEON SIMD distance & quantization kernels, flat `mmap` storage, CRC32 Write-Ahead Log recovery, thread-safe LRU query result cache, typed binary metadata filtering & batch/filter deletion, DB-integrated & partitioned BM25 full-text + Hybrid RRF batch search, Dynamic Online Clustered Vector DB (`.nbcl`), IVF-PQ (parallel batch encoding), PQ, SIMD SQ8 (AVX2 encode/decode/distance), 1-bit Binary Quantization (`BQ`), multi-probe LSH, lock-striped parallel HNSW build & search, deterministic parallel K-Means++, MMR & metadata-weighted reranking, filtered k-NN graph & Union-Find community analytics, multi-partition durable LRU storage with full batch/rerank/graph parity & `memory_bytes` telemetry, Prometheus P50/P95/P99 `/metrics`, CORS & rate limiting, strict RFC 8259 JSON, installable `pkg-config` packaging, and native Docker deployment.
 
 ## Architecture & Core Features (`v1.33.0`)
