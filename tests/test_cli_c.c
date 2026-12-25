@@ -1,0 +1,155 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static int g_failures = 0;
+
+#define CHECK(cond)                                                              \
+  do {                                                                           \
+    if (!(cond)) {                                                               \
+      fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);            \
+      g_failures++;                                                              \
+      return;                                                                    \
+    }                                                                            \
+  } while (0)
+
+static bool run_capture(const char *cmd, int *out_rc, char *out_buf, size_t out_cap) {
+  if (out_buf && out_cap > 0U) out_buf[0] = '\0';
+  FILE *fp = popen(cmd, "r");
+  if (!fp) return false;
+  size_t len = 0U;
+  if (out_buf && out_cap > 1U) {
+    size_t n;
+    while (len + 1U < out_cap && (n = fread(out_buf + len, 1U, out_cap - len - 1U, fp)) > 0U) {
+      len += n;
+    }
+    out_buf[len] = '\0';
+  }
+  int st = pclose(fp);
+  if (out_rc) {
+    *out_rc = (st >= 0 && WIFEXITED(st)) ? WEXITSTATUS(st) : -1;
+  }
+  return true;
+}
+
+static void rm_rf(const char *dir) {
+  char cmd[512];
+  snprintf(cmd, sizeof(cmd), "rm -rf \"%s\"", dir);
+  int rc = system(cmd);
+  (void)rc;
+}
+
+static void test_cli_full_workflow(const char *cli) {
+  char tpl[] = "/tmp/nbase-cli-c-XXXXXX";
+  char *dir = mkdtemp(tpl);
+  CHECK(dir != NULL);
+
+  char cmd[1024];
+  char out[8192];
+  int rc = -1;
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" version", cli);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "nbase-cli") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --metric cosine", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" add \"%s\" 1 1,0,0", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" add \"%s\" 2 0,1,0", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" upsert \"%s\" 1 0.9,0.1,0", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" set-meta \"%s\" 1 '{\"cat\":\"ai\",\"score\":10}'", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" get-meta \"%s\" 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "ai") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" set-text \"%s\" 1 \"pure c11 vector database\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" get-text \"%s\" 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "pure c11 vector database") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" search \"%s\" 1,0,0 --k 2 --json", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"id\":1") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" search-text \"%s\" \"vector\" --k 1 --json", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"id\":1") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" count \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "2") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" exists \"%s\" 1,999", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  char exp[512];
+  snprintf(exp, sizeof(exp), "%s/export.ndjson", dir);
+  snprintf(cmd, sizeof(cmd), "\"%s\" export \"%s\" \"%s\" --include-meta --include-text", cli, dir, exp);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" delete \"%s\" 2", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" count \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "1") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" import \"%s\" \"%s\" --upsert", cli, dir, exp);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" count \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "2") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" delete-text \"%s\" 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" delete-meta \"%s\" 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "3") != NULL);
+
+  rm_rf(dir);
+}
+
+static void test_cli_check_update_validation(const char *cli) {
+  char cmd[512];
+  char out[1024];
+  int rc = -1;
+  snprintf(cmd, sizeof(cmd), "\"%s\" check-update --repo \"invalid repo\" 2>&1", cli);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "invalid repository") != NULL);
+}
+
+int main(void) {
+  const char *cli = getenv("NBASE_CLI_BIN");
+  if (!cli || cli[0] == '\0') {
+    cli = "./nbase-cli";
+  }
+  test_cli_full_workflow(cli);
+  test_cli_check_update_validation(cli);
+  if (g_failures > 0) {
+    fprintf(stderr, "test_cli_c: %d failure(s)\n", g_failures);
+    return 1;
+  }
+  printf("test_cli_c: ALL PASSED\n");
+  return 0;
+}

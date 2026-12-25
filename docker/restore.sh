@@ -19,4 +19,5 @@ fi
 [ "$env_api_key_set" = x ] && NBASE_API_KEY=$env_api_key
 
 base_url=${NBASE_SERVER_URL:-${NBASE_BACKUP_URL:-http://127.0.0.1:${STUDIO_PORT:-1307}}}
-exec python3 "$repo_dir/docker/restore.py" "$base_url" "$@"
+backup_bin=${NBASE_BACKUP_BIN:-$(command -v nbase-backup || printf '%s/build/nbase-backup' "$repo_dir")}
+exec "$backup_bin" restore "$base_url" "$@"

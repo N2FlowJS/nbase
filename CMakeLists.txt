@@ -148,31 +148,30 @@ if(NBASE_BUILD_TESTS)
     add_test(NAME nbase_cpp_suite COMMAND test_nbase_cpp)
   endif()
 
-  find_package(Python3 COMPONENTS Interpreter QUIET)
-  if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.10")
-    if(NOT NBASE_ENABLE_SANITIZERS AND NOT NBASE_ENABLE_TSAN)
-      add_test(
-        NAME docker_backup_suite
-        COMMAND ${Python3_EXECUTABLE} -B -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR}/docker/tests -v
-      )
-    endif()
+  if(NOT WIN32)
+    add_executable(test_backup_c tests/test_backup_c.c)
+    target_compile_options(test_backup_c PRIVATE ${NBASE_COMPILE_OPTIONS})
+    target_include_directories(test_backup_c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(test_backup_c PRIVATE nbase_static m Threads::Threads)
+    target_link_options(test_backup_c PRIVATE ${NBASE_LINK_OPTIONS})
+
+    add_executable(test_cli_c tests/test_cli_c.c)
+    target_compile_options(test_cli_c PRIVATE ${NBASE_COMPILE_OPTIONS})
+    target_link_options(test_cli_c PRIVATE ${NBASE_LINK_OPTIONS})
+
+    add_executable(test_nbased_c tests/test_nbased_c.c)
+    target_compile_options(test_nbased_c PRIVATE ${NBASE_COMPILE_OPTIONS})
+    target_link_options(test_nbased_c PRIVATE ${NBASE_LINK_OPTIONS})
+
     if(NBASE_BUILD_APPS)
-      add_test(
-        NAME cli_suite
-        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py
-      )
-      set_tests_properties(
-        cli_suite
-        PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>;NBASED_BIN=$<TARGET_FILE:nbased>"
-      )
-      add_test(
-        NAME nbased_suite
-        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbased.py
-      )
-      set_tests_properties(
-        nbased_suite
-        PROPERTIES ENVIRONMENT "NBASED_BIN=$<TARGET_FILE:nbased>"
-      )
+      add_test(NAME docker_backup_suite COMMAND test_backup_c)
+      set_tests_properties(docker_backup_suite PROPERTIES ENVIRONMENT "NBASE_BACKUP_BIN=$<TARGET_FILE:nbase_backup>")
+
+      add_test(NAME cli_suite COMMAND test_cli_c)
+      set_tests_properties(cli_suite PROPERTIES ENVIRONMENT "NBASE_CLI_BIN=$<TARGET_FILE:nbase_cli>")
+
+      add_test(NAME nbased_suite COMMAND test_nbased_c)
+      set_tests_properties(nbased_suite PROPERTIES ENVIRONMENT "NBASED_BIN=$<TARGET_FILE:nbased>;NBASE_STUDIO_DIR=${CMAKE_CURRENT_SOURCE_DIR}/studio")
     endif()
   endif()
 endif()
@@ -210,7 +209,18 @@ if(NBASE_BUILD_APPS)
   target_link_libraries(nbase_cli PRIVATE nbase_static m Threads::Threads ${NBASE_PLATFORM_LIBS})
   target_link_options(nbase_cli PRIVATE ${NBASE_LINK_OPTIONS})
 
-  install(TARGETS nbased nbase_cli
+  add_executable(nbase_backup tools/nbase_backup.c)
+  set_target_properties(nbase_backup PROPERTIES OUTPUT_NAME nbase-backup)
+  target_compile_definitions(nbase_backup PRIVATE _POSIX_C_SOURCE=200809L)
+  if(WIN32)
+    target_compile_definitions(nbase_backup PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+  endif()
+  target_compile_options(nbase_backup PRIVATE ${NBASE_COMPILE_OPTIONS})
+  target_include_directories(nbase_backup PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(nbase_backup PRIVATE nbase_static m Threads::Threads ${NBASE_PLATFORM_LIBS})
+  target_link_options(nbase_backup PRIVATE ${NBASE_LINK_OPTIONS})
+
+  install(TARGETS nbased nbase_cli nbase_backup
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
 endif()

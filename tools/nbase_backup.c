@@ -1,0 +1,617 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include "nbase.h"
+#include "nbase_json.h"
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <direct.h>
+typedef SOCKET nb_sock_t;
+#define NB_INVALID_SOCK INVALID_SOCKET
+#define nb_close_sock closesocket
+#define nb_mkdir(d) _mkdir(d)
+#else
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <unistd.h>
+typedef int nb_sock_t;
+#define NB_INVALID_SOCK (-1)
+#define nb_close_sock close
+#define nb_mkdir(d) mkdir((d), 0755)
+#endif
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+/* Exit codes matching legacy docker/{backup,verify,restore}.py contract */
+#define EXIT_OK 0
+#define EXIT_USAGE 2
+#define EXIT_INVALID_DATA 3
+#define EXIT_SERVER_ERR 4
+#define EXIT_IO_ERR 5
+#define EXIT_CONFLICT 6
+#define EXIT_PARTIAL 7
+
+/* ---------------- Minimal pure-C11 SHA-256 ---------------- */
+
+typedef struct nb_sha256 {
+  uint8_t buf[64];
+  uint32_t datalen;
+  uint64_t bitlen;
+  uint32_t state[8];
+} nb_sha256_t;
+
+static const uint32_t g_k256[64] = {
+    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+    0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+    0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+    0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+    0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+    0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U};
+
+static uint32_t rotr32(uint32_t x, uint32_t n) { return (x >> n) | (x << (32U - n)); }
+
+static void sha256_transform(nb_sha256_t *ctx, const uint8_t data[64]) {
+  uint32_t m[64];
+  for (uint32_t i = 0U; i < 16U; i++) {
+    m[i] = ((uint32_t)data[i * 4U] << 24) | ((uint32_t)data[i * 4U + 1U] << 16) |
+           ((uint32_t)data[i * 4U + 2U] << 8) | ((uint32_t)data[i * 4U + 3U]);
+  }
+  for (uint32_t i = 16U; i < 64U; i++) {
+    uint32_t s0 = rotr32(m[i - 15U], 7U) ^ rotr32(m[i - 15U], 18U) ^ (m[i - 15U] >> 3U);
+    uint32_t s1 = rotr32(m[i - 2U], 17U) ^ rotr32(m[i - 2U], 19U) ^ (m[i - 2U] >> 10U);
+    m[i] = m[i - 16U] + s0 + m[i - 7U] + s1;
+  }
+  uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
+  uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
+  for (uint32_t i = 0U; i < 64U; i++) {
+    uint32_t S1 = rotr32(e, 6U) ^ rotr32(e, 11U) ^ rotr32(e, 25U);
+    uint32_t ch = (e & f) ^ ((~e) & g);
+    uint32_t t1 = h + S1 + ch + g_k256[i] + m[i];
+    uint32_t S0 = rotr32(a, 2U) ^ rotr32(a, 13U) ^ rotr32(a, 22U);
+    uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+    uint32_t t2 = S0 + maj;
+    h = g; g = f; f = e; e = d + t1;
+    d = c; c = b; b = a; a = t1 + t2;
+  }
+  ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
+  ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
+}
+
+static void sha256_init(nb_sha256_t *ctx) {
+  ctx->datalen = 0U;
+  ctx->bitlen = 0ULL;
+  ctx->state[0] = 0x6a09e667U; ctx->state[1] = 0xbb67ae85U;
+  ctx->state[2] = 0x3c6ef372U; ctx->state[3] = 0xa54ff53aU;
+  ctx->state[4] = 0x510e527fU; ctx->state[5] = 0x9b05688cU;
+  ctx->state[6] = 0x1f83d9abU; ctx->state[7] = 0x5be0cd19U;
+}
+
+static void sha256_update(nb_sha256_t *ctx, const uint8_t *data, size_t len) {
+  for (size_t i = 0U; i < len; i++) {
+    ctx->buf[ctx->datalen++] = data[i];
+    if (ctx->datalen == 64U) {
+      sha256_transform(ctx, ctx->buf);
+      ctx->bitlen += 512ULL;
+      ctx->datalen = 0U;
+    }
+  }
+}
+
+static void sha256_final_hex(nb_sha256_t *ctx, char out_hex[65]) {
+  uint32_t i = ctx->datalen;
+  ctx->buf[i++] = 0x80U;
+  if (i > 56U) {
+    while (i < 64U) ctx->buf[i++] = 0U;
+    sha256_transform(ctx, ctx->buf);
+    i = 0U;
+  }
+  while (i < 56U) ctx->buf[i++] = 0U;
+  ctx->bitlen += (uint64_t)ctx->datalen * 8ULL;
+  for (int b = 7; b >= 0; b--) {
+    ctx->buf[56 + (7 - b)] = (uint8_t)((ctx->bitlen >> (b * 8)) & 0xffU);
+  }
+  sha256_transform(ctx, ctx->buf);
+  uint8_t hash[32];
+  for (uint32_t j = 0U; j < 4U; j++) {
+    for (uint32_t k = 0U; k < 8U; k++) {
+      hash[k * 4U + j] = (uint8_t)((ctx->state[k] >> (24U - j * 8U)) & 0xffU);
+    }
+  }
+  static const char hex[] = "0123456789abcdef";
+  for (uint32_t j = 0U; j < 32U; j++) {
+    out_hex[j * 2U] = hex[(hash[j] >> 4) & 0x0fU];
+    out_hex[j * 2U + 1U] = hex[hash[j] & 0x0fU];
+  }
+  out_hex[64] = '\0';
+}
+
+static bool file_sha256_hex(const char *path, char out_hex[65]) {
+  FILE *fp = fopen(path, "rb");
+  if (!fp) return false;
+  nb_sha256_t ctx;
+  sha256_init(&ctx);
+  uint8_t buf[8192];
+  size_t nread;
+  while ((nread = fread(buf, 1U, sizeof(buf), fp)) > 0U) {
+    sha256_update(&ctx, buf, nread);
+  }
+  bool ok = (ferror(fp) == 0);
+  fclose(fp);
+  if (!ok) return false;
+  sha256_final_hex(&ctx, out_hex);
+  return true;
+}
+
+/* ---------------- Minimal HTTP/1.1 client ---------------- */
+
+typedef struct nb_http_resp {
+  int status;
+  char *body;
+  size_t body_len;
+} nb_http_resp_t;
+
+static bool parse_base_url(const char *url, char host[128], char port[16]) {
+  if (!url) return false;
+  const char *p = url;
+  if (strncmp(p, "http://", 7U) == 0) {
+    p += 7;
+  } else {
+    fprintf(stderr, "Only http:// URLs are supported by nbase-backup: %s\n", url);
+    return false;
+  }
+  const char *slash = strchr(p, '/');
+  size_t hplen = slash ? (size_t)(slash - p) : strlen(p);
+  if (hplen == 0U || hplen >= 140U) return false;
+  char hp[127];
+  if (hplen >= sizeof(hp)) return false;
+  memcpy(hp, p, hplen);
+  hp[hplen] = '\0';
+  char *colon = strchr(hp, ':');
+  if (colon) {
+    *colon = '\0';
+    snprintf(host, 128U, "%s", hp);
+    snprintf(port, 16U, "%s", colon + 1);
+  } else {
+    snprintf(host, 128U, "%s", hp);
+    snprintf(port, 16U, "80");
+  }
+  return host[0] != '\0' && port[0] != '\0';
+}
+
+static bool nb_http_request(
+    const char *base_url,
+    const char *api_key,
+    const char *method,
+    const char *path,
+    const char *body,
+    size_t body_len,
+    nb_http_resp_t *out) {
+  memset(out, 0, sizeof(*out));
+  char host[128], port[16];
+  if (!parse_base_url(base_url, host, port)) return false;
+
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(host, port, &hints, &res) != 0) return false;
+
+  nb_sock_t fd = NB_INVALID_SOCK;
+  for (struct addrinfo *ai = res; ai != NULL; ai = ai->ai_next) {
+    fd = socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
+    if (fd == NB_INVALID_SOCK) continue;
+#ifdef _WIN32
+    if (connect(fd, ai->ai_addr, (int)ai->ai_addrlen) == 0) break;
+#else
+    if (connect(fd, ai->ai_addr, ai->ai_addrlen) == 0) break;
+#endif
+    nb_close_sock(fd);
+    fd = NB_INVALID_SOCK;
+  }
+  freeaddrinfo(res);
+  if (fd == NB_INVALID_SOCK) return false;
+
+  char hdr[1024];
+  int hlen;
+  if (api_key && api_key[0] != '\0') {
+    hlen = snprintf(
+        hdr,
+        sizeof(hdr),
+        "%s %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n"
+        "Authorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %llu\r\n\r\n",
+        method, path, host, port, api_key, (unsigned long long)body_len);
+  } else {
+    hlen = snprintf(
+        hdr,
+        sizeof(hdr),
+        "%s %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n"
+        "Content-Type: application/json\r\nContent-Length: %llu\r\n\r\n",
+        method, path, host, port, (unsigned long long)body_len);
+  }
+  if (hlen <= 0 || (size_t)hlen >= sizeof(hdr)) {
+    nb_close_sock(fd);
+    return false;
+  }
+
+  size_t off = 0U;
+  while (off < (size_t)hlen) {
+    size_t chunk = (size_t)hlen - off;
+#ifdef _WIN32
+    int n = send(fd, hdr + off, (int)(chunk > 65536U ? 65536U : chunk), 0);
+#else
+    int n = (int)send(fd, hdr + off, chunk, 0);
+#endif
+    if (n <= 0) { nb_close_sock(fd); return false; }
+    off += (size_t)n;
+  }
+  off = 0U;
+  while (off < body_len) {
+    size_t chunk = body_len - off;
+#ifdef _WIN32
+    int n = send(fd, body + off, (int)(chunk > 65536U ? 65536U : chunk), 0);
+#else
+    int n = (int)send(fd, body + off, chunk, 0);
+#endif
+    if (n <= 0) { nb_close_sock(fd); return false; }
+    off += (size_t)n;
+  }
+
+  size_t cap = 16384U;
+  size_t len = 0U;
+  char *buf = (char *)malloc(cap);
+  if (!buf) { nb_close_sock(fd); return false; }
+  while (true) {
+    if (len + 4096U + 1U > cap) {
+      if (cap > (128U * 1024U * 1024U)) { free(buf); nb_close_sock(fd); return false; }
+      cap *= 2U;
+      char *nb = (char *)realloc(buf, cap);
+      if (!nb) { free(buf); nb_close_sock(fd); return false; }
+      buf = nb;
+    }
+    int n = (int)recv(fd, buf + len, 4096U, 0);
+    if (n <= 0) break;
+    len += (size_t)n;
+  }
+  nb_close_sock(fd);
+  buf[len] = '\0';
+
+  char *sep = strstr(buf, "\r\n\r\n");
+  if (!sep) { free(buf); return false; }
+  int code = 0;
+  if (sscanf(buf, "HTTP/%*d.%*d %d", &code) != 1) { free(buf); return false; }
+  char *bstart = sep + 4;
+  size_t blen = len - (size_t)(bstart - buf);
+  char *bcopy = (char *)malloc(blen + 1U);
+  if (!bcopy) { free(buf); return false; }
+  memcpy(bcopy, bstart, blen);
+  bcopy[blen] = '\0';
+  free(buf);
+  out->status = code;
+  out->body = bcopy;
+  out->body_len = blen;
+  return true;
+}
+
+static bool verify_ndjson_file(
+    const char *ndjson_path,
+    uint64_t *out_count,
+    uint32_t *out_dim,
+    char out_sha[65]) {
+  FILE *fp = fopen(ndjson_path, "rb");
+  if (!fp) {
+    fprintf(stderr, "Cannot open backup file: %s\n", ndjson_path);
+    return false;
+  }
+
+  uint64_t count = 0ULL;
+  uint32_t dim = 0U;
+  char *line = NULL;
+  size_t cap = 0U;
+  ssize_t nread;
+  size_t lineno = 0U;
+  bool ok = true;
+
+  while (ok) {
+    if (cap == 0U) {
+      cap = 4096U;
+      line = (char *)malloc(cap);
+      if (!line) { ok = false; break; }
+    }
+    size_t pos = 0U;
+    int ch;
+    while ((ch = fgetc(fp)) != EOF) {
+      if (pos + 2U > cap) {
+        cap *= 2U;
+        char *nl = (char *)realloc(line, cap);
+        if (!nl) { ok = false; break; }
+        line = nl;
+      }
+      line[pos++] = (char)ch;
+      if (ch == '\n') break;
+    }
+    if (!ok || pos == 0U) break;
+    nread = (ssize_t)pos;
+    lineno++;
+    while (nread > 0 && (line[nread - 1] == '\n' || line[nread - 1] == '\r')) {
+      line[--nread] = '\0';
+    }
+    if (nread == 0) continue;
+
+    nbase_json_t *obj = NULL;
+    if (nbase_json_parse(line, (size_t)nread, &obj) != NBASE_OK || !obj || obj->type != NBASE_JSON_OBJECT) {
+      fprintf(stderr, "Invalid JSON at line %llu\n", (unsigned long long)lineno);
+      nbase_json_free(obj);
+      ok = false;
+      break;
+    }
+    const nbase_json_t *jid = nbase_json_obj_get(obj, "id");
+    const nbase_json_t *jvec = nbase_json_obj_get(obj, "vector");
+    if (!jid || !jvec || jvec->type != NBASE_JSON_ARRAY || jvec->len == 0U) {
+      fprintf(stderr, "Invalid record fields at line %llu\n", (unsigned long long)lineno);
+      nbase_json_free(obj);
+      ok = false;
+      break;
+    }
+    if (dim == 0U) {
+      dim = (uint32_t)jvec->len;
+    } else if ((uint32_t)jvec->len != dim) {
+      fprintf(stderr, "Dimension mismatch at line %llu (expected %u, got %llu)\n",
+              (unsigned long long)lineno, dim, (unsigned long long)jvec->len);
+      nbase_json_free(obj);
+      ok = false;
+      break;
+    }
+    nbase_json_free(obj);
+    count++;
+  }
+  free(line);
+  fclose(fp);
+  if (!ok) return false;
+
+  if (!file_sha256_hex(ndjson_path, out_sha)) {
+    fprintf(stderr, "Failed to compute SHA-256 for %s\n", ndjson_path);
+    return false;
+  }
+
+  /* Verify sidecar manifest if present */
+  char mpath[1024];
+  snprintf(mpath, sizeof(mpath), "%s.manifest.json", ndjson_path);
+  FILE *mfp = fopen(mpath, "rb");
+  if (mfp) {
+    if (fseek(mfp, 0, SEEK_END) == 0) {
+      long msz = ftell(mfp);
+      if (msz > 0 && fseek(mfp, 0, SEEK_SET) == 0) {
+        char *mbuf = (char *)malloc((size_t)msz + 1U);
+        if (mbuf && fread(mbuf, 1U, (size_t)msz, mfp) == (size_t)msz) {
+          mbuf[msz] = '\0';
+          nbase_json_t *mobj = NULL;
+          if (nbase_json_parse(mbuf, (size_t)msz, &mobj) != NBASE_OK || !mobj || mobj->type != NBASE_JSON_OBJECT) {
+            fprintf(stderr, "Invalid manifest JSON: %s\n", mpath);
+            nbase_json_free(mobj);
+            free(mbuf);
+            fclose(mfp);
+            return false;
+          }
+          const nbase_json_t *msha = nbase_json_obj_get(mobj, "sha256");
+          const nbase_json_t *mcnt = nbase_json_obj_get(mobj, "record_count");
+          const nbase_json_t *mdim = nbase_json_obj_get(mobj, "dim");
+          if (msha && msha->type == NBASE_JSON_STRING && strcmp(msha->str, out_sha) != 0) {
+            fprintf(stderr, "Manifest SHA-256 mismatch (expected %s, got %s)\n", msha->str, out_sha);
+            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
+          }
+          if (mcnt && mcnt->type == NBASE_JSON_NUMBER && (uint64_t)mcnt->num != count) {
+            fprintf(stderr, "Manifest record_count mismatch\n");
+            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
+          }
+          if (mdim && mdim->type == NBASE_JSON_NUMBER && (uint32_t)mdim->num != dim) {
+            fprintf(stderr, "Manifest dim mismatch\n");
+            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
+          }
+          nbase_json_free(mobj);
+        }
+        free(mbuf);
+      }
+    }
+    fclose(mfp);
+  }
+
+  *out_count = count;
+  *out_dim = dim;
+  return true;
+}
+
+static int cmd_backup(const char *base_url, const char *backup_dir, const char *api_key) {
+  (void)nb_mkdir(backup_dir);
+  nb_http_resp_t hr;
+  if (!nb_http_request(base_url, api_key, "GET", "/health", NULL, 0U, &hr) || hr.status != 200) {
+    free(hr.body);
+    fprintf(stderr, "Server health check failed at %s\n", base_url);
+    return EXIT_SERVER_ERR;
+  }
+  char version[64] = "unknown";
+  nbase_json_t *hobj = NULL;
+  if (nbase_json_parse(hr.body, hr.body_len, &hobj) == NBASE_OK && hobj) {
+    const nbase_json_t *jv = nbase_json_obj_get(hobj, "version");
+    if (jv && jv->type == NBASE_JSON_STRING) snprintf(version, sizeof(version), "%s", jv->str);
+  }
+  nbase_json_free(hobj);
+  free(hr.body);
+
+  nb_http_resp_t sr;
+  if (!nb_http_request(base_url, api_key, "GET", "/stats", NULL, 0U, &sr) || sr.status != 200) {
+    free(sr.body);
+    fprintf(stderr, "Failed to fetch /stats from %s\n", base_url);
+    return EXIT_SERVER_ERR;
+  }
+  uint32_t dim = 0U;
+  char metric[64] = "euclidean";
+  nbase_json_t *sobj = NULL;
+  if (nbase_json_parse(sr.body, sr.body_len, &sobj) == NBASE_OK && sobj) {
+    const nbase_json_t *jd = nbase_json_obj_get(sobj, "dim");
+    const nbase_json_t *jm = nbase_json_obj_get(sobj, "metric");
+    if (jd && jd->type == NBASE_JSON_NUMBER) dim = (uint32_t)jd->num;
+    if (jm && jm->type == NBASE_JSON_STRING) snprintf(metric, sizeof(metric), "%s", jm->str);
+  }
+  nbase_json_free(sobj);
+  free(sr.body);
+
+  nb_http_resp_t er;
+  if (!nb_http_request(base_url, api_key, "GET", "/api/vectors/export?includeVectors=true&includeMetadata=true&includeText=true", NULL, 0U, &er) || er.status != 200) {
+    free(er.body);
+    fprintf(stderr, "Export request failed at %s\n", base_url);
+    return EXIT_SERVER_ERR;
+  }
+
+  time_t now = time(NULL);
+  char ndjson_path[1024];
+  char manifest_path[1056];
+  snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%llu.ndjson", backup_dir, (unsigned long long)now);
+  snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", ndjson_path);
+
+  FILE *fp = fopen(ndjson_path, "wb");
+  if (!fp) {
+    free(er.body);
+    fprintf(stderr, "Failed to write %s\n", ndjson_path);
+    return EXIT_IO_ERR;
+  }
+  if (er.body_len > 0U && fwrite(er.body, 1U, er.body_len, fp) != er.body_len) {
+    fclose(fp);
+    free(er.body);
+    return EXIT_IO_ERR;
+  }
+  fclose(fp);
+  free(er.body);
+
+  uint64_t count = 0ULL;
+  uint32_t vdim = 0U;
+  char sha[65];
+  if (!verify_ndjson_file(ndjson_path, &count, &vdim, sha)) {
+    return EXIT_INVALID_DATA;
+  }
+  if (vdim != 0U) dim = vdim;
+
+  FILE *mfp = fopen(manifest_path, "wb");
+  if (!mfp) return EXIT_IO_ERR;
+  fprintf(
+      mfp,
+      "{\"server_version\":\"%s\",\"dim\":%u,\"metric\":\"%s\",\"record_count\":%llu,\"sha256\":\"%s\"}\n",
+      version, dim, metric, (unsigned long long)count, sha);
+  fclose(mfp);
+  printf("Backup created: %s (%llu records, dim=%u, sha256=%s)\n",
+         ndjson_path, (unsigned long long)count, dim, sha);
+  return EXIT_OK;
+}
+
+static int cmd_verify(const char *ndjson_path) {
+  uint64_t count = 0ULL;
+  uint32_t dim = 0U;
+  char sha[65];
+  if (!verify_ndjson_file(ndjson_path, &count, &dim, sha)) {
+    return EXIT_INVALID_DATA;
+  }
+  printf("Verified OK: %s (%llu records, dim=%u, sha256=%s)\n",
+         ndjson_path, (unsigned long long)count, dim, sha);
+  return EXIT_OK;
+}
+
+static int cmd_restore(const char *base_url, const char *ndjson_path, bool upsert, const char *api_key) {
+  uint64_t count = 0ULL;
+  uint32_t dim = 0U;
+  char sha[65];
+  if (!verify_ndjson_file(ndjson_path, &count, &dim, sha)) {
+    return EXIT_INVALID_DATA;
+  }
+
+  FILE *fp = fopen(ndjson_path, "rb");
+  if (!fp) return EXIT_IO_ERR;
+  if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return EXIT_IO_ERR; }
+  long sz = ftell(fp);
+  if (sz < 0 || fseek(fp, 0, SEEK_SET) != 0) { fclose(fp); return EXIT_IO_ERR; }
+  char *buf = (char *)malloc((size_t)sz + 1U);
+  if (!buf) { fclose(fp); return EXIT_IO_ERR; }
+  size_t nread = (sz > 0) ? fread(buf, 1U, (size_t)sz, fp) : 0U;
+  fclose(fp);
+  if (nread != (size_t)sz) { free(buf); return EXIT_IO_ERR; }
+  buf[sz] = '\0';
+
+  if (count == 0ULL) {
+    free(buf);
+    printf("Restore OK: 0 records\n");
+    return EXIT_OK;
+  }
+
+  const char *path = upsert ? "/api/vectors/import?upsert=true" : "/api/vectors/import";
+  nb_http_resp_t ir;
+  bool ok = nb_http_request(base_url, api_key, "POST", path, buf, (size_t)sz, &ir);
+  free(buf);
+  if (!ok) {
+    free(ir.body);
+    fprintf(stderr, "Restore request failed at %s\n", base_url);
+    return EXIT_SERVER_ERR;
+  }
+  if (ir.status == 409) {
+    free(ir.body);
+    fprintf(stderr, "Restore conflict: IDs already exist (use --upsert to overwrite)\n");
+    return EXIT_CONFLICT;
+  }
+  if (ir.status < 200 || ir.status >= 300) {
+    fprintf(stderr, "Restore failed (HTTP %d): %s\n", ir.status, ir.body ? ir.body : "");
+    free(ir.body);
+    return EXIT_PARTIAL;
+  }
+  free(ir.body);
+  printf("Restore OK: %llu records restored to %s\n", (unsigned long long)count, base_url);
+  return EXIT_OK;
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+  WSADATA wsa;
+  (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  const char *api_key = getenv("NBASE_API_KEY");
+  int rc = EXIT_USAGE;
+
+  if (argc >= 2 && strcmp(argv[1], "backup") == 0 && argc == 4) {
+    rc = cmd_backup(argv[2], argv[3], api_key);
+  } else if (argc >= 2 && strcmp(argv[1], "verify") == 0 && argc == 3) {
+    rc = cmd_verify(argv[2]);
+  } else if (argc >= 2 && strcmp(argv[1], "restore") == 0 && (argc == 4 || argc == 5)) {
+    bool upsert = (argc == 5 && strcmp(argv[4], "--upsert") == 0);
+    if (argc == 5 && !upsert) {
+      fprintf(stderr, "Unknown option: %s\n", argv[4]);
+      rc = EXIT_USAGE;
+    } else {
+      rc = cmd_restore(argv[2], argv[3], upsert, api_key);
+    }
+  } else {
+    fprintf(
+        stderr,
+        "Usage:\n"
+        "  %s backup <base_url> <backup_dir>\n"
+        "  %s verify <file.ndjson>\n"
+        "  %s restore <base_url> <file.ndjson> [--upsert]\n",
+        argv[0], argv[0], argv[0]);
+  }
+
+#ifdef _WIN32
+  WSACleanup();
+#endif
+  return rc;
+}
