@@ -7085,14 +7085,14 @@ static void dispatch_request(
         send_error_json(c, 404, "no matching installer asset for this platform");
         return;
       }
-      char cmd[512];
-      int rc;
+      int rc = 0;
 #ifdef _WIN32
-      snprintf(cmd, sizeof(cmd),
-               "powershell -NoProfile -Command \"Start-Process -FilePath 'nbase-cli.exe' -ArgumentList 'update --yes --tag %s' -WindowStyle Hidden\"",
-               tag_buf);
-      rc = system(cmd);
+      char args[192];
+      snprintf(args, sizeof(args), "update --yes --tag %s", tag_buf);
+      HINSTANCE hres = ShellExecuteA(NULL, "open", "nbase-cli.exe", args, NULL, SW_HIDE);
+      rc = ((intptr_t)hres > 32) ? 0 : -1;
 #else
+      char cmd[512];
       snprintf(cmd, sizeof(cmd), "nbase-cli update --yes --tag \"%s\" >/dev/null 2>&1 &", tag_buf);
       rc = system(cmd);
 #endif

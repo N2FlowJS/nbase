@@ -71,7 +71,7 @@ target_include_directories(nbase_obj
 
 set(NBASE_PLATFORM_LIBS "")
 if(WIN32)
-  list(APPEND NBASE_PLATFORM_LIBS ws2_32)
+  list(APPEND NBASE_PLATFORM_LIBS ws2_32 winhttp bcrypt shell32)
 endif()
 
 add_library(nbase_static STATIC $<TARGET_OBJECTS:nbase_obj>)
@@ -266,7 +266,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
       target_compile_features(nbase_studio PRIVATE cxx_std_17)
       target_compile_definitions(nbase_studio PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
       target_include_directories(nbase_studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
-      target_link_libraries(nbase_studio PRIVATE nbase_static m Threads::Threads ws2_32 shell32 user32 gdi32)
+      target_link_libraries(nbase_studio PRIVATE nbase_static m Threads::Threads ws2_32 winhttp bcrypt shell32 user32 gdi32)
       set(NBASE_WIN_FILETYPE VFT_APP)
       set(NBASE_WIN_FILEDESC "nbase Studio Desktop Application")
       set(NBASE_WIN_INTERNALNAME "nbase-studio")

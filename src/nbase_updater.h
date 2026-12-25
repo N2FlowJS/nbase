@@ -11,6 +11,13 @@
 #include <string.h>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <winhttp.h>
+#include <bcrypt.h>
+#include <shellapi.h>
 #define nbase_upd_popen _popen
 #define nbase_upd_pclose _pclose
 #else
@@ -194,6 +201,149 @@ static inline bool nbase_upd_valid_tag(const char *tag) {
   return true;
 }
 
+#ifdef _WIN32
+static inline bool nbase_upd_winhttp_get(
+    const char *url,
+    const char *dest_path,
+    char **out_buf,
+    size_t *out_len) {
+  if (out_buf) *out_buf = NULL;
+  if (out_len) *out_len = 0U;
+  if (!url) return false;
+
+  wchar_t wurl[1024];
+  int wn = MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 1024);
+  if (wn <= 0) return false;
+
+  URL_COMPONENTS uc;
+  memset(&uc, 0, sizeof(uc));
+  uc.dwStructSize = sizeof(uc);
+  wchar_t host[256] = {0};
+  wchar_t path[1024] = {0};
+  uc.lpszHostName = host;
+  uc.dwHostNameLength = 256;
+  uc.lpszUrlPath = path;
+  uc.dwUrlPathLength = 1024;
+  if (!WinHttpCrackUrl(wurl, 0, 0, &uc)) {
+    return false;
+  }
+
+  HINTERNET hSession = WinHttpOpen(
+      L"nbase-updater/1.0",
+      WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+      WINHTTP_NO_PROXY_NAME,
+      WINHTTP_NO_PROXY_BYPASS,
+      0);
+  if (!hSession) return false;
+  WinHttpSetTimeouts(hSession, 15000, 15000, 30000, 120000);
+
+  HINTERNET hConnect = WinHttpConnect(hSession, host, uc.nPort, 0);
+  if (!hConnect) {
+    WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET hReq = WinHttpOpenRequest(
+      hConnect, L"GET", path[0] ? path : L"/", NULL,
+      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  if (!hReq) {
+    WinHttpCloseHandle(hConnect);
+    WinHttpCloseHandle(hSession);
+    return false;
+  }
+
+  DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+  WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
+  WinHttpAddRequestHeaders(
+      hReq, L"Accept: application/vnd.github+json\r\n", (ULONG)-1L,
+      WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+
+  BOOL ok = WinHttpSendRequest(hReq, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hReq, NULL);
+  DWORD status = 0;
+  DWORD status_sz = sizeof(status);
+  if (ok) {
+    ok = WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                             WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_sz, WINHTTP_NO_HEADER_INDEX) &&
+         (status >= 200 && status < 300);
+  }
+
+  FILE *fp = NULL;
+  char *buf = NULL;
+  size_t len = 0U, cap = 0U;
+  if (ok && dest_path) {
+    fp = fopen(dest_path, "wb");
+    if (!fp) ok = FALSE;
+  } else if (ok && out_buf) {
+    cap = 8192U;
+    buf = (char *)malloc(cap);
+    if (!buf) ok = FALSE;
+  }
+
+  while (ok) {
+    DWORD avail = 0;
+    if (!WinHttpQueryDataAvailable(hReq, &avail)) {
+      ok = FALSE;
+      break;
+    }
+    if (avail == 0) break;
+    if (fp) {
+      char chunk[8192];
+      DWORD want = (avail > sizeof(chunk)) ? (DWORD)sizeof(chunk) : avail;
+      DWORD got = 0;
+      if (!WinHttpReadData(hReq, chunk, want, &got) || got == 0) {
+        ok = FALSE;
+        break;
+      }
+      if (fwrite(chunk, 1U, (size_t)got, fp) != (size_t)got) {
+        ok = FALSE;
+        break;
+      }
+    } else if (buf) {
+      if (len + (size_t)avail + 1U > cap) {
+        if (cap > (4U * 1024U * 1024U)) {
+          ok = FALSE;
+          break;
+        }
+        size_t ncap = cap * 2U;
+        while (ncap < len + (size_t)avail + 1U) ncap *= 2U;
+        char *nb = (char *)realloc(buf, ncap);
+        if (!nb) {
+          ok = FALSE;
+          break;
+        }
+        buf = nb;
+        cap = ncap;
+      }
+      DWORD got = 0;
+      if (!WinHttpReadData(hReq, buf + len, avail, &got)) {
+        ok = FALSE;
+        break;
+      }
+      len += (size_t)got;
+    }
+  }
+
+  if (fp) fclose(fp);
+  WinHttpCloseHandle(hReq);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+
+  if (!ok) {
+    if (buf) free(buf);
+    if (dest_path) (void)remove(dest_path);
+    return false;
+  }
+  if (out_buf && buf) {
+    buf[len] = '\0';
+    *out_buf = buf;
+    if (out_len) *out_len = len;
+  }
+  return true;
+}
+#endif
+
 static inline bool nbase_updater_check_tag(
     const char *repo,
     const char *tag,
@@ -227,18 +377,17 @@ static inline bool nbase_updater_check_tag(
     snprintf(endpoint, sizeof(endpoint), "https://api.github.com/repos/%s/releases/tags/%s", eff_repo, tag);
   }
 
-  char cmd[896];
+  char *raw = NULL;
+  size_t raw_len = 0U;
 #ifdef _WIN32
-  snprintf(
-      cmd,
-      sizeof(cmd),
-      "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
-      "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
-      "(Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "
-      "-Headers @{'User-Agent'='nbase-updater';'Accept'='application/vnd.github+json'} "
-      "-Uri '%s').Content\"",
-      endpoint);
+  if (!nbase_upd_winhttp_get(endpoint, NULL, &raw, &raw_len)) {
+    if (err_buf && err_cap > 0U) {
+      snprintf(err_buf, err_cap, "failed to fetch latest release from GitHub (%s)", eff_repo);
+    }
+    return false;
+  }
 #else
+  char cmd[896];
   snprintf(
       cmd,
       sizeof(cmd),
@@ -246,16 +395,13 @@ static inline bool nbase_updater_check_tag(
       "-H \"User-Agent: nbase-updater\" "
       "\"%s\" 2>/dev/null",
       endpoint);
-#endif
-
-  char *raw = NULL;
-  size_t raw_len = 0U;
   if (!nbase_upd_cmd_capture(cmd, &raw, &raw_len)) {
     if (err_buf && err_cap > 0U) {
       snprintf(err_buf, err_cap, "failed to fetch latest release from GitHub (%s)", eff_repo);
     }
     return false;
   }
+#endif
 
   nbase_json_t *root = NULL;
   if (nbase_json_parse(raw, raw_len, &root) != NBASE_OK || !root || root->type != NBASE_JSON_OBJECT) {
@@ -345,25 +491,18 @@ static inline bool nbase_updater_download_file(const char *url, const char *dest
   if (!nbase_upd_valid_url(url) || !dest_path || dest_path[0] == '\0') {
     return false;
   }
-  char cmd[1280];
 #ifdef _WIN32
-  snprintf(
-      cmd,
-      sizeof(cmd),
-      "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
-      "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
-      "Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -Uri '%s' -OutFile '%s'\"",
-      url,
-      dest_path);
+  return nbase_upd_winhttp_get(url, dest_path, NULL, NULL);
 #else
+  char cmd[1280];
   snprintf(
       cmd,
       sizeof(cmd),
       "curl -fsSL --max-time 120 -o \"%s\" \"%s\"",
       dest_path,
       url);
-#endif
   return system(cmd) == 0;
+#endif
 }
 
 static inline bool nbase_updater_find_expected_sha256(
@@ -397,17 +536,47 @@ static inline bool nbase_updater_find_expected_sha256(
 }
 
 static inline bool nbase_updater_compute_sha256(const char *path, char out_hex[65]) {
-  char cmd[1024];
 #ifdef _WIN32
-  snprintf(
-      cmd,
-      sizeof(cmd),
-      "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
-      "(Get-FileHash -Algorithm SHA256 -Path '%s').Hash.ToLower()\"",
-      path);
+  BCRYPT_ALG_HANDLE hAlg = NULL;
+  BCRYPT_HASH_HANDLE hHash = NULL;
+  FILE *fp = fopen(path, "rb");
+  if (!fp) return false;
+  if (BCryptOpenAlgorithmProvider(&hAlg, BCRYPT_SHA256_ALGORITHM, NULL, 0) != 0) {
+    fclose(fp);
+    return false;
+  }
+  if (BCryptCreateHash(hAlg, &hHash, NULL, 0, NULL, 0, 0) != 0) {
+    BCryptCloseAlgorithmProvider(hAlg, 0);
+    fclose(fp);
+    return false;
+  }
+  bool ok = true;
+  unsigned char buf[8192];
+  size_t nread;
+  while ((nread = fread(buf, 1U, sizeof(buf), fp)) > 0U) {
+    if (BCryptHashData(hHash, buf, (ULONG)nread, 0) != 0) {
+      ok = false;
+      break;
+    }
+  }
+  fclose(fp);
+  unsigned char digest[32];
+  if (ok && BCryptFinishHash(hHash, digest, 32, 0) == 0) {
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0U; i < 32U; i++) {
+      out_hex[i * 2U] = hex[(digest[i] >> 4) & 0x0fU];
+      out_hex[i * 2U + 1U] = hex[digest[i] & 0x0fU];
+    }
+    out_hex[64] = '\0';
+  } else {
+    ok = false;
+  }
+  BCryptDestroyHash(hHash);
+  BCryptCloseAlgorithmProvider(hAlg, 0);
+  return ok;
 #else
+  char cmd[1024];
   snprintf(cmd, sizeof(cmd), "sha256sum \"%s\" 2>/dev/null", path);
-#endif
   char *out = NULL;
   size_t len = 0U;
   if (!nbase_upd_cmd_capture(cmd, &out, &len)) {
@@ -427,6 +596,7 @@ static inline bool nbase_updater_compute_sha256(const char *path, char out_hex[6
   }
   free(out);
   return ok;
+#endif
 }
 
 static inline bool nbase_updater_install(
@@ -485,16 +655,10 @@ static inline bool nbase_updater_install(
     return false;
   }
 
-  char cmd[1024];
 #ifdef _WIN32
   if (nbase_upd_ends_with(info->asset_name, ".exe")) {
-    snprintf(
-        cmd,
-        sizeof(cmd),
-        "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
-        "Start-Process -FilePath '%s' -ArgumentList '/S'\"",
-        asset_path);
-    if (system(cmd) != 0) {
+    HINSTANCE hres = ShellExecuteA(NULL, "open", asset_path, "/S", NULL, SW_SHOWNORMAL);
+    if ((intptr_t)hres <= 32) {
       if (err_buf && err_cap > 0U) {
         snprintf(err_buf, err_cap, "failed to launch Windows installer %s", info->asset_name);
       }
@@ -507,6 +671,7 @@ static inline bool nbase_updater_install(
   }
   return false;
 #else
+  char cmd[1024];
   bool is_root = (geteuid() == 0);
   if (nbase_upd_ends_with(info->asset_name, ".deb")) {
     snprintf(cmd, sizeof(cmd), "%sdpkg -i \"%s\"", is_root ? "" : "sudo ", asset_path);
