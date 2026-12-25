@@ -16,6 +16,7 @@ extern "C" {
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include "win32_ui.hpp"
 
 static nbase_db_t *g_db = nullptr;
 static nbase_http_server_t *g_srv = nullptr;
@@ -28,49 +29,37 @@ static bool g_has_update_info = false;
 static bool g_show_token = false;
 static int g_active_tab = 0; /* 0=Overview, 1=Collections, 2=Search, 3=Config */
 
-static HFONT g_font_ui = nullptr;
-static HFONT g_font_bold = nullptr;
-static HFONT g_font_title = nullptr;
-static HFONT g_font_mono = nullptr;
-static HBRUSH g_br_bg = nullptr;
-static HBRUSH g_br_white = nullptr;
-static HBRUSH g_br_navy = nullptr;
-
+static win32_ui::Theme g_theme;
 static HWND g_hwnd_main = nullptr;
 static HWND g_tab_btns[4] = {nullptr, nullptr, nullptr, nullptr};
 static HWND g_btn_open_web = nullptr;
 static HWND g_lbl_status_bar = nullptr;
+
+/* Tab groups */
+static win32_ui::ControlGroup g_ov_group, g_col_group, g_srch_group, g_cfg_group;
 
 /* Tab 0: Overview */
 static HWND g_ov_stats = nullptr;
 static HWND g_ov_tag_edit = nullptr;
 static HWND g_ov_upd_lbl = nullptr;
 static HWND g_ov_install_btn = nullptr;
-static HWND g_ov_ctrls[14] = {nullptr};
-static int g_ov_count = 0;
 
 /* Tab 1: Collections */
 static HWND g_col_list = nullptr;
 static HWND g_col_name = nullptr;
 static HWND g_col_dim = nullptr;
 static HWND g_col_metric = nullptr;
-static HWND g_col_ctrls[10] = {nullptr};
-static int g_col_count = 0;
 
 /* Tab 2: Search */
 static HWND g_srch_query = nullptr;
 static HWND g_srch_k = nullptr;
 static HWND g_srch_out = nullptr;
-static HWND g_srch_ctrls[8] = {nullptr};
-static int g_srch_count = 0;
 
 /* Tab 3: Config */
 static HWND g_cfg_token_edit = nullptr;
 static HWND g_cfg_show_btn = nullptr;
 static HWND g_cfg_url_edit = nullptr;
 static HWND g_cfg_data_edit = nullptr;
-static HWND g_cfg_ctrls[14] = {nullptr};
-static int g_cfg_count = 0;
 
 enum {
   ID_TAB_0 = 100,
@@ -249,15 +238,10 @@ static void win_refresh_collections() {
 
 static void win_switch_tab(int tab) {
   g_active_tab = tab;
-  auto set_group = [](HWND *arr, int count, int show) {
-    for (int i = 0; i < count; i++) {
-      if (arr[i]) ShowWindow(arr[i], show);
-    }
-  };
-  set_group(g_ov_ctrls, g_ov_count, tab == 0 ? SW_SHOW : SW_HIDE);
-  set_group(g_col_ctrls, g_col_count, tab == 1 ? SW_SHOW : SW_HIDE);
-  set_group(g_srch_ctrls, g_srch_count, tab == 2 ? SW_SHOW : SW_HIDE);
-  set_group(g_cfg_ctrls, g_cfg_count, tab == 3 ? SW_SHOW : SW_HIDE);
+  g_ov_group.set_visible(tab == 0);
+  g_col_group.set_visible(tab == 1);
+  g_srch_group.set_visible(tab == 2);
+  g_cfg_group.set_visible(tab == 3);
 
   if (tab == 0) {
     win_refresh_overview();
@@ -277,41 +261,19 @@ static void win_switch_tab(int tab) {
   InvalidateRect(g_hwnd_main, nullptr, TRUE);
 }
 
-static void win_draw_card(HDC hdc, int x, int y, int w, int h) {
-  RECT rc = {x, y, x + w, y + h};
-  FillRect(hdc, &rc, g_br_white);
-  HPEN pen = CreatePen(PS_SOLID, 1, CLR_BORDER);
-  HGDIOBJ old_pen = SelectObject(hdc, pen);
-  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, x, y, x + w, y + h);
-  SelectObject(hdc, old_br);
-  SelectObject(hdc, old_pen);
-  DeleteObject(pen);
-  RECT accent = {x, y, x + 4, y + h};
-  FillRect(hdc, &accent, g_br_navy);
-}
-
 static void win_paint(HWND hwnd) {
   PAINTSTRUCT ps;
   HDC hdc = BeginPaint(hwnd, &ps);
   RECT cli;
   GetClientRect(hwnd, &cli);
 
-  /* Canvas background */
-  FillRect(hdc, &cli, g_br_bg);
-
-  /* Dual-tone top accent stripe (Navy + Crimson) */
-  RECT s1 = {0, 0, (cli.right * 3) / 4, 4};
-  RECT s2 = {(cli.right * 3) / 4, 0, cli.right, 4};
-  FillRect(hdc, &s1, g_br_navy);
-  HBRUSH br_red = CreateSolidBrush(CLR_RED);
-  FillRect(hdc, &s2, br_red);
-  DeleteObject(br_red);
+  FillRect(hdc, &cli, g_theme.br_bg);
+  win32_ui::draw_stripe(hdc, cli.right, g_theme);
 
   /* White Header band */
   RECT hdr = {0, 4, cli.right, 68};
-  FillRect(hdc, &hdr, g_br_white);
-  HPEN line_pen = CreatePen(PS_SOLID, 1, CLR_BORDER);
+  FillRect(hdc, &hdr, g_theme.br_white);
+  HPEN line_pen = CreatePen(PS_SOLID, 1, g_theme.border);
   HGDIOBJ old_pen = SelectObject(hdc, line_pen);
   MoveToEx(hdc, 0, 68, nullptr);
   LineTo(hdc, cli.right, 68);
@@ -324,40 +286,24 @@ static void win_paint(HWND hwnd) {
 
   /* Header icon & text */
   HICON hico = LoadIconA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(1));
-  if (hico) {
-    DrawIconEx(hdc, 20, 18, hico, 34, 34, 0, nullptr, DI_NORMAL);
-  }
+  if (hico) DrawIconEx(hdc, 20, 18, hico, 34, 34, 0, nullptr, DI_NORMAL);
   SetBkMode(hdc, TRANSPARENT);
-  HGDIOBJ old_font = SelectObject(hdc, g_font_title);
-  SetTextColor(hdc, CLR_NAVY);
+  HGDIOBJ old_font = SelectObject(hdc, g_theme.font_title);
+  SetTextColor(hdc, g_theme.navy);
   TextOutA(hdc, 64, 16, "nbase Studio", 12);
 
-  SelectObject(hdc, g_font_mono);
-  SetTextColor(hdc, RGB(100, 116, 139));
+  SelectObject(hdc, g_theme.font_mono);
+  SetTextColor(hdc, g_theme.muted);
   char sub[128];
   snprintf(sub, sizeof(sub), "v%s  |  %s  |  127.0.0.1:%u",
            nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_port));
   TextOutA(hdc, 64, 40, sub, static_cast<int>(strlen(sub)));
 
-  /* Green status badge: SERVICE RUNNING */
   RECT badge = {cli.right - 178, 21, cli.right - 20, 51};
-  HBRUSH br_gbg = CreateSolidBrush(CLR_GREEN_BG);
-  HPEN pen_gbd = CreatePen(PS_SOLID, 1, CLR_GREEN_BD);
-  FillRect(hdc, &badge, br_gbg);
-  old_pen = SelectObject(hdc, pen_gbd);
-  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, badge.left, badge.top, badge.right, badge.bottom);
-  SelectObject(hdc, old_br);
-  SelectObject(hdc, old_pen);
-  DeleteObject(br_gbg);
-  DeleteObject(pen_gbd);
-  SelectObject(hdc, g_font_bold);
-  SetTextColor(hdc, CLR_GREEN_TX);
-  DrawTextA(hdc, "SERVICE RUNNING", -1, &badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  win32_ui::draw_badge(hdc, badge, "SERVICE RUNNING", g_theme);
 
-  /* Page heading */
-  SelectObject(hdc, g_font_title);
-  SetTextColor(hdc, CLR_NAVY);
+  SelectObject(hdc, g_theme.font_title);
+  SetTextColor(hdc, g_theme.navy);
   const char *titles[4] = {
       "Engine Overview & Administration",
       "Multi-Collection Management",
@@ -371,61 +317,26 @@ static void win_paint(HWND hwnd) {
       "Manage Bearer API token, local HTTP endpoint, and storage directory."
   };
   TextOutA(hdc, 22, 126, titles[g_active_tab], static_cast<int>(strlen(titles[g_active_tab])));
-  SelectObject(hdc, g_font_ui);
-  SetTextColor(hdc, RGB(100, 116, 139));
+  SelectObject(hdc, g_theme.font_ui);
+  SetTextColor(hdc, g_theme.muted);
   TextOutA(hdc, 22, 150, subs[g_active_tab], static_cast<int>(strlen(subs[g_active_tab])));
 
-  /* Section cards with left navy accent stripe */
-  int cw = cli.right - 44;
+  const int cw = cli.right - 44;
   if (g_active_tab == 0) {
-    win_draw_card(hdc, 22, 178, cw, 162);
-    win_draw_card(hdc, 22, 356, cw, 116);
-  } else if (g_active_tab == 1) {
-    win_draw_card(hdc, 22, 178, cw, 294);
-  } else if (g_active_tab == 2) {
-    win_draw_card(hdc, 22, 178, cw, 294);
+    win32_ui::draw_card(hdc, 22, 178, cw, 162, g_theme);
+    win32_ui::draw_card(hdc, 22, 356, cw, 116, g_theme);
+  } else if (g_active_tab == 1 || g_active_tab == 2) {
+    win32_ui::draw_card(hdc, 22, 178, cw, 294, g_theme);
   } else if (g_active_tab == 3) {
-    win_draw_card(hdc, 22, 178, cw, 122);
-    win_draw_card(hdc, 22, 316, cw, 156);
+    win32_ui::draw_card(hdc, 22, 178, cw, 122, g_theme);
+    win32_ui::draw_card(hdc, 22, 316, cw, 156, g_theme);
   }
 
-  /* Footer white bar */
   RECT ftr = {0, cli.bottom - 27, cli.right, cli.bottom};
-  FillRect(hdc, &ftr, g_br_white);
+  FillRect(hdc, &ftr, g_theme.br_white);
 
   SelectObject(hdc, old_font);
   EndPaint(hwnd, &ps);
-}
-
-static void win_draw_owner_button(const DRAWITEMSTRUCT *dis) {
-  HDC hdc = dis->hDC;
-  RECT rc = dis->rcItem;
-  bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_3);
-  bool is_primary = (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_active_tab));
-
-  HBRUSH bg = CreateSolidBrush(is_primary ? CLR_NAVY : CLR_WHITE);
-  HPEN bd = CreatePen(PS_SOLID, 1, is_primary ? CLR_NAVY : CLR_BORDER);
-  FillRect(hdc, &rc, bg);
-  HGDIOBJ old_pen = SelectObject(hdc, bd);
-  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
-  SelectObject(hdc, old_br);
-  SelectObject(hdc, old_pen);
-  DeleteObject(bg);
-  DeleteObject(bd);
-
-  char txt[64];
-  GetWindowTextA(dis->hwndItem, txt, static_cast<int>(sizeof(txt)));
-  SetBkMode(hdc, TRANSPARENT);
-  SetTextColor(hdc, is_primary ? CLR_WHITE : RGB(30, 41, 59));
-  HGDIOBJ old_font = SelectObject(hdc, is_primary ? g_font_bold : g_font_ui);
-  DrawTextA(hdc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-  SelectObject(hdc, old_font);
-}
-
-static void add_ctrl(HWND *arr, int &cnt, HWND h, HFONT f) {
-  if (h && f) SendMessageA(h, WM_SETFONT, reinterpret_cast<WPARAM>(f), TRUE);
-  if (cnt < 14) arr[cnt++] = h;
 }
 
 static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -435,16 +346,16 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
       return 0;
     case WM_CTLCOLORSTATIC: {
       HDC hdc = reinterpret_cast<HDC>(wParam);
-      HWND ctrl = reinterpret_cast<HWND>(lParam);
       SetBkMode(hdc, TRANSPARENT);
-      if (ctrl == g_lbl_status_bar) {
-        return reinterpret_cast<LRESULT>(g_br_white);
-      }
-      return reinterpret_cast<LRESULT>(g_br_white);
+      return reinterpret_cast<LRESULT>(g_theme.br_white);
     }
-    case WM_DRAWITEM:
-      win_draw_owner_button(reinterpret_cast<const DRAWITEMSTRUCT *>(lParam));
+    case WM_DRAWITEM: {
+      const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+      const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_3);
+      const bool is_primary = (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_active_tab));
+      win32_ui::draw_owner_button(dis, is_primary, g_theme);
       return TRUE;
+    }
     case WM_TIMER:
       if (wParam == ID_TIMER_STATS && g_active_tab == 0) {
         win_refresh_overview();
@@ -708,13 +619,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   g_port = nbase_http_server_port(g_srv);
   snprintf(g_url, sizeof(g_url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_port));
 
-  g_font_ui = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
-  g_font_bold = CreateFontA(-12, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
-  g_font_title = CreateFontA(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, "Segoe UI");
-  g_font_mono = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas");
-  g_br_bg = CreateSolidBrush(CLR_BG);
-  g_br_white = CreateSolidBrush(CLR_WHITE);
-  g_br_navy = CreateSolidBrush(CLR_NAVY);
+  g_theme.init();
 
   WNDCLASSEXA wc;
   memset(&wc, 0, sizeof(wc));
@@ -723,7 +628,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   wc.hInstance = hInst;
   wc.hIcon = LoadIconA(hInst, MAKEINTRESOURCEA(1));
   wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
-  wc.hbrBackground = g_br_bg;
+  wc.hbrBackground = g_theme.br_bg;
   wc.lpszClassName = "NBaseStudioNativeWnd";
   RegisterClassExA(&wc);
 
@@ -737,88 +642,71 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
       sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
 
   /* Header button */
-  g_btn_open_web = CreateWindowExA(0, "BUTTON", "Open Web UI", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW, 474, 21, 120, 30, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN_WEB)), hInst, nullptr);
+  g_btn_open_web = win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_OPEN_WEB, "Open Web UI", 474, 21, 120, 30, g_theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
 
   /* Horizontal Tabs */
   const char *tab_labels[4] = {"Overview", "Collections", "Search", "Configuration"};
   for (int i = 0; i < 4; i++) {
-    g_tab_btns[i] = CreateWindowExA(0, "BUTTON", tab_labels[i], WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        22 + i * 124, 76, 118, 30, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_TAB_0 + i)), hInst, nullptr);
+    g_tab_btns[i] = win32_ui::make_button(g_hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i], 22 + i * 124, 76, 118, 30, g_theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
   }
 
   /* Bottom Status Bar */
-  g_lbl_status_bar = CreateWindowExA(0, "STATIC", "Ready.", WS_CHILD | WS_VISIBLE | SS_LEFT, 22, H - 62, W - 56, 20, g_hwnd_main, nullptr, hInst, nullptr);
-  SendMessageA(g_lbl_status_bar, WM_SETFONT, reinterpret_cast<WPARAM>(g_font_ui), TRUE);
+  g_lbl_status_bar = win32_ui::make_label(g_hwnd_main, hInst, "Ready.", 22, H - 62, W - 56, 20, g_theme.font_ui, WS_VISIBLE | SS_LEFT);
 
   /* Tab 0: Overview */
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "STATIC", "ENGINE & PERFORMANCE", WS_CHILD, 40, 192, 260, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "BUTTON", "Save Snapshot", WS_CHILD, 344, 188, 108, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_SAVE)), hInst, nullptr), g_font_bold);
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "BUTTON", "Checkpoint", WS_CHILD, 458, 188, 86, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECKPOINT)), hInst, nullptr), g_font_ui);
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "BUTTON", "Compact", WS_CHILD, 550, 188, 76, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COMPACT)), hInst, nullptr), g_font_ui);
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "BUTTON", "Rebuild", WS_CHILD, 632, 188, 78, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_REBUILD)), hInst, nullptr), g_font_ui);
-  g_ov_stats = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_MULTILINE | ES_READONLY, 40, 224, 696, 98, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_ov_ctrls, g_ov_count, g_ov_stats, g_font_mono);
+  g_ov_group.add(win32_ui::make_label(g_hwnd_main, hInst, "ENGINE & PERFORMANCE", 40, 192, 260, 20, g_theme.font_bold));
+  g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_SAVE, "Save Snapshot", 344, 188, 108, 26, g_theme.font_bold));
+  g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 458, 188, 86, 26, g_theme.font_ui));
+  g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 550, 188, 76, 26, g_theme.font_ui));
+  g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 632, 188, 78, 26, g_theme.font_ui));
+  g_ov_stats = g_ov_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "", 40, 224, 696, 98, g_theme.font_mono, ES_MULTILINE | ES_READONLY));
 
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "STATIC", "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", WS_CHILD, 40, 370, 340, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_ov_ctrls, g_ov_count, CreateWindowExA(0, "BUTTON", "Check Update", WS_CHILD, 496, 366, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECK_UPDATE)), hInst, nullptr), g_font_ui);
-  g_ov_install_btn = CreateWindowExA(0, "BUTTON", "Install Update", WS_CHILD | WS_DISABLED, 612, 366, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_INSTALL_UPDATE)), hInst, nullptr);
-  add_ctrl(g_ov_ctrls, g_ov_count, g_ov_install_btn, g_font_bold);
-  g_ov_tag_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "latest", WS_CHILD | ES_AUTOHSCROLL, 40, 404, 180, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_ov_ctrls, g_ov_count, g_ov_tag_edit, g_font_mono);
-  g_ov_upd_lbl = CreateWindowExA(0, "STATIC", "Not checked yet.", WS_CHILD, 234, 409, 488, 22, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_ov_ctrls, g_ov_count, g_ov_upd_lbl, g_font_ui);
+  g_ov_group.add(win32_ui::make_label(g_hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 370, 340, 20, g_theme.font_bold));
+  g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check Update", 496, 366, 110, 26, g_theme.font_ui));
+  g_ov_install_btn = g_ov_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_INSTALL_UPDATE, "Install Update", 612, 366, 110, 26, g_theme.font_bold, WS_DISABLED));
+  g_ov_tag_edit = g_ov_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "latest", 40, 404, 180, 26, g_theme.font_mono));
+  g_ov_upd_lbl = g_ov_group.add(win32_ui::make_label(g_hwnd_main, hInst, "Not checked yet.", 234, 409, 488, 22, g_theme.font_ui));
 
   /* Tab 1: Collections */
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "COLLECTIONS", WS_CHILD, 40, 192, 180, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Delete Selected", WS_CHILD, 502, 188, 126, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_DELETE)), hInst, nullptr), g_font_ui);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Refresh", WS_CHILD, 636, 188, 86, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_REFRESH)), hInst, nullptr), g_font_ui);
-  g_col_list = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "", WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, 40, 224, 696, 170, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_col_ctrls, g_col_count, g_col_list, g_font_mono);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Name:", WS_CHILD, 40, 412, 44, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_col_name = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 86, 408, 150, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_col_ctrls, g_col_count, g_col_name, g_font_mono);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Dim:", WS_CHILD, 246, 412, 34, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_col_dim = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "1024", WS_CHILD | ES_NUMBER, 282, 408, 72, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_col_ctrls, g_col_count, g_col_dim, g_font_mono);
-  g_col_metric = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 366, 408, 196, 180, g_hwnd_main, nullptr, hInst, nullptr);
+  g_col_group.add(win32_ui::make_label(g_hwnd_main, hInst, "COLLECTIONS", 40, 192, 180, 20, g_theme.font_bold));
+  g_col_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 502, 188, 126, 26, g_theme.font_ui));
+  g_col_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 636, 188, 86, 26, g_theme.font_ui));
+  g_col_list = g_col_group.add(win32_ui::make_listbox(g_hwnd_main, hInst, 40, 224, 696, 170, g_theme.font_mono));
+  g_col_group.add(win32_ui::make_label(g_hwnd_main, hInst, "Name:", 40, 412, 44, 20, g_theme.font_ui));
+  g_col_name = g_col_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "", 86, 408, 150, 26, g_theme.font_mono));
+  g_col_group.add(win32_ui::make_label(g_hwnd_main, hInst, "Dim:", 246, 412, 34, 20, g_theme.font_ui));
+  g_col_dim = g_col_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "1024", 282, 408, 72, 26, g_theme.font_mono, ES_NUMBER));
+  g_col_metric = g_col_group.add(win32_ui::make_combo(g_hwnd_main, hInst, 366, 408, 196, 180, g_theme.font_ui));
   const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
   for (int i = 0; i < 7; i++) SendMessageA(g_col_metric, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cmetrics[i]));
   SendMessageA(g_col_metric, CB_SETCURSEL, 0, 0);
-  add_ctrl(g_col_ctrls, g_col_count, g_col_metric, g_font_ui);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Create Collection", WS_CHILD, 574, 408, 148, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_CREATE)), hInst, nullptr), g_font_bold);
+  g_col_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_COL_CREATE, "Create Collection", 574, 408, 148, 26, g_theme.font_bold));
 
   /* Tab 2: Search */
-  add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "STATIC", "BM25 FULL-TEXT QUERY", WS_CHILD, 40, 192, 220, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "BUTTON", "Copy Results", WS_CHILD, 626, 188, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_SRCH_COPY)), hInst, nullptr), g_font_ui);
-  g_srch_query = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 40, 222, 480, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_srch_ctrls, g_srch_count, g_srch_query, g_font_ui);
-  add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "STATIC", "Top K:", WS_CHILD, 534, 226, 44, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_srch_k = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "10", WS_CHILD | ES_NUMBER, 580, 222, 54, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_srch_ctrls, g_srch_count, g_srch_k, g_font_mono);
-  add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "BUTTON", "Run Search", WS_CHILD, 644, 222, 92, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_SRCH_RUN)), hInst, nullptr), g_font_bold);
-  g_srch_out = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_MULTILINE | ES_READONLY | WS_VSCROLL, 40, 262, 696, 188, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_srch_ctrls, g_srch_count, g_srch_out, g_font_mono);
+  g_srch_group.add(win32_ui::make_label(g_hwnd_main, hInst, "BM25 FULL-TEXT QUERY", 40, 192, 220, 20, g_theme.font_bold));
+  g_srch_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, g_theme.font_ui));
+  g_srch_query = g_srch_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "", 40, 222, 480, 26, g_theme.font_ui));
+  g_srch_group.add(win32_ui::make_label(g_hwnd_main, hInst, "Top K:", 534, 226, 44, 20, g_theme.font_ui));
+  g_srch_k = g_srch_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "10", 580, 222, 54, 26, g_theme.font_mono, ES_NUMBER));
+  g_srch_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_SRCH_RUN, "Run Search", 644, 222, 92, 26, g_theme.font_bold));
+  g_srch_out = g_srch_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "", 40, 262, 696, 188, g_theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
 
   /* Tab 3: Config */
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "TOKEN & SECRET", WS_CHILD, 40, 192, 220, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Save .env", WS_CHILD, 626, 188, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_SAVE_ENV)), hInst, nullptr), g_font_bold);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "NBASE_API_KEY (Bearer Token)", WS_CHILD, 40, 220, 260, 18, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_cfg_token_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL | ES_PASSWORD, 40, 242, 466, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, g_cfg_token_edit, g_font_mono);
-  g_cfg_show_btn = CreateWindowExA(0, "BUTTON", "Show", WS_CHILD, 514, 242, 66, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_SHOW)), hInst, nullptr);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, g_cfg_show_btn, g_font_ui);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Generate", WS_CHILD, 586, 242, 82, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_GEN)), hInst, nullptr), g_font_ui);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Copy", WS_CHILD, 674, 242, 62, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_COPY_TOK)), hInst, nullptr), g_font_ui);
+  g_cfg_group.add(win32_ui::make_label(g_hwnd_main, hInst, "TOKEN & SECRET", 40, 192, 220, 20, g_theme.font_bold));
+  g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_SAVE_ENV, "Save .env", 626, 188, 110, 26, g_theme.font_bold));
+  g_cfg_group.add(win32_ui::make_label(g_hwnd_main, hInst, "NBASE_API_KEY (Bearer Token)", 40, 220, 260, 18, g_theme.font_ui));
+  g_cfg_token_edit = g_cfg_group.add(win32_ui::make_edit(g_hwnd_main, hInst, "", 40, 242, 466, 26, g_theme.font_mono, ES_AUTOHSCROLL | ES_PASSWORD));
+  g_cfg_show_btn = g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_SHOW, "Show", 514, 242, 66, 26, g_theme.font_ui));
+  g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_GEN, "Generate", 586, 242, 82, 26, g_theme.font_ui));
+  g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_COPY_TOK, "Copy", 674, 242, 62, 26, g_theme.font_ui));
 
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "SERVER & STORAGE", WS_CHILD, 40, 330, 220, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "HTTP Endpoint", WS_CHILD, 40, 358, 120, 18, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_cfg_url_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", g_url, WS_CHILD | ES_READONLY, 40, 378, 560, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, g_cfg_url_edit, g_font_mono);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Copy URL", WS_CHILD, 608, 378, 128, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_COPY_URL)), hInst, nullptr), g_font_ui);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "Data Directory", WS_CHILD, 40, 412, 120, 18, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_cfg_data_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", g_data_dir.c_str(), WS_CHILD | ES_READONLY, 40, 432, 560, 26, g_hwnd_main, nullptr, hInst, nullptr);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, g_cfg_data_edit, g_font_mono);
-  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Open Folder", WS_CHILD, 608, 432, 128, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_OPEN_DATA)), hInst, nullptr), g_font_ui);
+  g_cfg_group.add(win32_ui::make_label(g_hwnd_main, hInst, "SERVER & STORAGE", 40, 330, 220, 20, g_theme.font_bold));
+  g_cfg_group.add(win32_ui::make_label(g_hwnd_main, hInst, "HTTP Endpoint", 40, 358, 120, 18, g_theme.font_ui));
+  g_cfg_url_edit = g_cfg_group.add(win32_ui::make_edit(g_hwnd_main, hInst, g_url, 40, 378, 560, 26, g_theme.font_mono, ES_READONLY));
+  g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_COPY_URL, "Copy URL", 608, 378, 128, 26, g_theme.font_ui));
+  g_cfg_group.add(win32_ui::make_label(g_hwnd_main, hInst, "Data Directory", 40, 412, 120, 18, g_theme.font_ui));
+  g_cfg_data_edit = g_cfg_group.add(win32_ui::make_edit(g_hwnd_main, hInst, g_data_dir.c_str(), 40, 432, 560, 26, g_theme.font_mono, ES_READONLY));
+  g_cfg_group.add(win32_ui::make_button(g_hwnd_main, hInst, ID_BTN_CFG_OPEN_DATA, "Open Folder", 608, 432, 128, 26, g_theme.font_ui));
 
   win_switch_tab(0);
   SetTimer(g_hwnd_main, ID_TIMER_STATS, 3000, nullptr);
@@ -831,13 +719,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
     DispatchMessageA(&msg);
   }
 
-  DeleteObject(g_font_ui);
-  DeleteObject(g_font_bold);
-  DeleteObject(g_font_title);
-  DeleteObject(g_font_mono);
-  DeleteObject(g_br_bg);
-  DeleteObject(g_br_white);
-  DeleteObject(g_br_navy);
+  g_theme.destroy();
   nbase_http_server_stop(g_srv);
   (void)nbase_wal_checkpoint(g_db);
   nbase_close(g_db);

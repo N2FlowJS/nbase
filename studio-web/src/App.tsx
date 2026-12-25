@@ -25,6 +25,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  Button,
+  Modal,
+  ProgressBar,
+  SectionCard,
+  StatCard,
+  StatusBadge,
+} from "./components/ui";
+import {
   apiRequest,
   CollectionInfo,
   formatBytes,
@@ -704,121 +712,71 @@ export default function App() {
 
         {page === "overview" && (
           <div className="space-y-5">
-            {/* Summary Strip */}
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              {[
-                { label: "Active Vectors", value: stats?.active_vectors ?? "—", sub: `Slots: ${stats?.total_slots ?? "—"} · Tombstones: ${stats?.tombstones ?? 0}` },
-                { label: "Dimensions", value: stats?.dim ?? "—", sub: `Metric: ${stats?.metric ?? "—"}` },
-                { label: "Memory Footprint", value: stats ? formatBytes(stats.memory_bytes) : "—", sub: stats?.mmap_backed ? "mmap-backed" : "in-memory" },
-                { label: "Text Documents", value: stats?.text_docs ?? "—", sub: `HNSW: ${stats?.hnsw_enabled ? `L${stats.hnsw_max_level} (${stats.hnsw_active_nodes})` : "off"}` },
-              ].map((card) => (
-                <div key={card.label} className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-3.5 shadow-xs">
-                  <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{card.label}</div>
-                  <div className="mt-1 font-mono text-2xl font-bold text-slate-900">{String(card.value)}</div>
-                  <div className="mt-0.5 text-[11px] text-slate-500">{card.sub}</div>
-                </div>
-              ))}
+              <StatCard label="Active Vectors" value={stats?.active_vectors ?? "—"} sub={`Slots: ${stats?.total_slots ?? "—"} · Tombstones: ${stats?.tombstones ?? 0}`} />
+              <StatCard label="Dimensions" value={stats?.dim ?? "—"} sub={`Metric: ${stats?.metric ?? "—"}`} />
+              <StatCard label="Memory Footprint" value={stats ? formatBytes(stats.memory_bytes) : "—"} sub={stats?.mmap_backed ? "mmap-backed" : "in-memory"} />
+              <StatCard label="Text Documents" value={stats?.text_docs ?? "—"} sub={`HNSW: ${stats?.hnsw_enabled ? `L${stats.hnsw_max_level} (${stats.hnsw_active_nodes})` : "off"}`} />
             </div>
 
-            {/* Section Card: Persistence & Cache */}
-            <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
-                  Persistence, Cache & Latency
-                </h3>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    onClick={() => handleAdmin("save")}
-                    className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]"
-                  >
+            <SectionCard
+              title="Persistence, Cache & Latency"
+              actions={
+                <>
+                  <Button variant="primary" onClick={() => handleAdmin("save")}>
                     <Save className="h-3.5 w-3.5" /> Save Snapshot
-                  </button>
-                  <button
-                    onClick={() => handleAdmin("checkpoint")}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Checkpoint
-                  </button>
-                  <button
-                    onClick={() => handleAdmin("compact")}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Compact
-                  </button>
-                  <button
-                    onClick={() => handleAdmin("rebuild")}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    Rebuild HNSW
-                  </button>
-                </div>
+                  </Button>
+                  <Button onClick={() => handleAdmin("checkpoint")}>Checkpoint</Button>
+                  <Button onClick={() => handleAdmin("compact")}>Compact</Button>
+                  <Button onClick={() => handleAdmin("rebuild")}>Rebuild HNSW</Button>
+                </>
+              }
+              bodyClassName="grid grid-cols-1 gap-4 p-4 md:grid-cols-2"
+            >
+              <div className="grid grid-cols-3 gap-2.5 text-center">
+                {[
+                  { label: "p50 Latency", value: formatMicros(stats?.search_p50_us) },
+                  { label: "p95 Latency", value: formatMicros(stats?.search_p95_us) },
+                  { label: "p99 Latency", value: formatMicros(stats?.search_p99_us) },
+                ].map((lat) => (
+                  <div key={lat.label} className="rounded border border-slate-200 bg-slate-50 p-2.5">
+                    <div className="text-[10px] font-bold uppercase text-slate-500">{lat.label}</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">{lat.value}</div>
+                  </div>
+                ))}
               </div>
-              <div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
-                <div className="grid grid-cols-3 gap-2.5 text-center">
-                  {[
-                    { label: "p50 Latency", value: formatMicros(stats?.search_p50_us) },
-                    { label: "p95 Latency", value: formatMicros(stats?.search_p95_us) },
-                    { label: "p99 Latency", value: formatMicros(stats?.search_p99_us) },
-                  ].map((lat) => (
-                    <div key={lat.label} className="rounded border border-slate-200 bg-slate-50 p-2.5">
-                      <div className="text-[10px] font-bold uppercase text-slate-500">{lat.label}</div>
-                      <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">{lat.value}</div>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="text-[11px] font-bold uppercase text-slate-500">Cache entries:</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={cacheCap}
-                    onChange={(e) => setCacheCap(Number(e.target.value))}
-                    className="w-24 rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                  />
-                  <button onClick={() => handleApplyCache(false)} className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    Apply
-                  </button>
-                  <button onClick={() => handleApplyCache(true)} className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    Clear
-                  </button>
-                  <span className="ml-auto font-mono text-xs text-slate-500">
-                    {stats?.cache_hits ?? 0} hits / {stats?.cache_misses ?? 0} misses
-                  </span>
-                </div>
-                <div className="md:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-100 pt-3">
-                  {(() => {
-                    const hits = stats?.cache_hits ?? 0;
-                    const misses = stats?.cache_misses ?? 0;
-                    const hitPct = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : 0;
-                    const active = stats?.active_vectors ?? 0;
-                    const slots = stats?.total_slots ?? 0;
-                    const slotPct = slots > 0 ? Math.min(100, Math.round((active / slots) * 100)) : 0;
-                    return (
-                      <>
-                        <div>
-                          <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-500">
-                            <span>Cache Hit Rate</span>
-                            <span className="font-mono">{hitPct}%</span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
-                            <div className="h-full bg-[#0b3c78] transition-all" style={{ width: `${hitPct}%` }} />
-                          </div>
-                        </div>
-                        <div>
-                          <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-500">
-                            <span>Slot Utilization ({active}/{slots})</span>
-                            <span className="font-mono">{slotPct}%</span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
-                            <div className="h-full bg-emerald-600 transition-all" style={{ width: `${slotPct}%` }} />
-                          </div>
-                        </div>
-                      </>
-                    );
-                  })()}
-                </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="text-[11px] font-bold uppercase text-slate-500">Cache entries:</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cacheCap}
+                  onChange={(e) => setCacheCap(Number(e.target.value))}
+                  className="w-24 rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                />
+                <Button onClick={() => handleApplyCache(false)}>Apply</Button>
+                <Button onClick={() => handleApplyCache(true)}>Clear</Button>
+                <span className="ml-auto font-mono text-xs text-slate-500">
+                  {stats?.cache_hits ?? 0} hits / {stats?.cache_misses ?? 0} misses
+                </span>
               </div>
-            </section>
+              <div className="md:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-100 pt-3">
+                {(() => {
+                  const hits = stats?.cache_hits ?? 0;
+                  const misses = stats?.cache_misses ?? 0;
+                  const hitPct = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : 0;
+                  const active = stats?.active_vectors ?? 0;
+                  const slots = stats?.total_slots ?? 0;
+                  const slotPct = slots > 0 ? Math.min(100, Math.round((active / slots) * 100)) : 0;
+                  return (
+                    <>
+                      <ProgressBar label="Cache Hit Rate" valueLabel={`${hitPct}%`} percent={hitPct} />
+                      <ProgressBar label={`Slot Utilization (${active}/${slots})`} valueLabel={`${slotPct}%`} percent={slotPct} barClassName="bg-emerald-600" />
+                    </>
+                  );
+                })()}
+              </div>
+            </SectionCard>
 
             {/* Section Card: GitHub Release Updates */}
             <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
@@ -987,9 +945,9 @@ export default function App() {
                       <td className="px-4 py-2.5 font-mono">{c.count}</td>
                       <td className="px-4 py-2.5 font-mono">{formatBytes(c.memory_bytes)}</td>
                       <td className="px-4 py-2.5">
-                        <span className={`rounded border px-2 py-0.5 text-[10px] font-bold uppercase ${c.loaded !== false ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-amber-300 bg-amber-50 text-amber-700"}`}>
+                        <StatusBadge tone={c.loaded !== false ? "ok" : "warn"}>
                           {c.loaded !== false ? "loaded" : "unloaded"}
-                        </span>
+                        </StatusBadge>
                       </td>
                       <td className="px-4 py-2.5 text-right">
                         <button
@@ -1473,48 +1431,44 @@ export default function App() {
       </footer>
 
       {inspectVec && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setInspectVec(null)}>
-          <div className="w-full max-w-2xl rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-              <h3 className="font-mono text-sm font-bold text-[#0b3c78]">Vector #{String(inspectVec.id)}</h3>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={() => copyText("modal-vec", JSON.stringify(inspectVec, null, 2))}
-                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                >
-                  {copiedKey === "modal-vec" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                  Copy JSON
-                </button>
-                <button
-                  onClick={() => {
-                    setSearchMode("similar");
-                    setSearchSimilarId(String(inspectVec.id));
-                    setInspectVec(null);
-                    navigate("search");
-                  }}
-                  className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0b3c78] hover:bg-sky-100"
-                >
-                  Find Similar
-                </button>
-                <button
-                  onClick={() => {
-                    handleEditVector(inspectVec);
-                    setInspectVec(null);
-                  }}
-                  className="rounded bg-[#0b3c78] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#093060]"
-                >
-                  Edit
-                </button>
-                <button onClick={() => setInspectVec(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-            <pre className="max-h-[65vh] overflow-auto bg-slate-900 p-4 font-mono text-xs text-slate-100">
-              {JSON.stringify(inspectVec, null, 2)}
-            </pre>
-          </div>
-        </div>
+        <Modal
+          title={`Vector #${String(inspectVec.id)}`}
+          onClose={() => setInspectVec(null)}
+          actions={
+            <>
+              <Button size="xs" onClick={() => copyText("modal-vec", JSON.stringify(inspectVec, null, 2))}>
+                {copiedKey === "modal-vec" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                Copy JSON
+              </Button>
+              <Button
+                variant="subtle"
+                size="xs"
+                onClick={() => {
+                  setSearchMode("similar");
+                  setSearchSimilarId(String(inspectVec.id));
+                  setInspectVec(null);
+                  navigate("search");
+                }}
+              >
+                Find Similar
+              </Button>
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => {
+                  handleEditVector(inspectVec);
+                  setInspectVec(null);
+                }}
+              >
+                Edit
+              </Button>
+            </>
+          }
+        >
+          <pre className="max-h-[65vh] overflow-auto bg-slate-900 p-4 font-mono text-xs text-slate-100">
+            {JSON.stringify(inspectVec, null, 2)}
+          </pre>
+        </Modal>
       )}
 
       {toast && (

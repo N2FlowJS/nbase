@@ -1,0 +1,211 @@
+#ifndef NBASE_WIN32_UI_HPP
+#define NBASE_WIN32_UI_HPP
+
+#ifdef _WIN32
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace win32_ui {
+
+struct Theme {
+  COLORREF navy = RGB(11, 60, 120);
+  COLORREF accent = RGB(220, 38, 38);
+  COLORREF bg = RGB(243, 245, 248);
+  COLORREF border = RGB(213, 220, 230);
+  COLORREF white = RGB(255, 255, 255);
+  COLORREF text = RGB(30, 41, 59);
+  COLORREF muted = RGB(100, 116, 139);
+  COLORREF green_bg = RGB(236, 253, 245);
+  COLORREF green_bd = RGB(110, 231, 183);
+  COLORREF green_tx = RGB(4, 120, 87);
+
+  HFONT font_ui = nullptr;
+  HFONT font_bold = nullptr;
+  HFONT font_title = nullptr;
+  HFONT font_mono = nullptr;
+  HBRUSH br_bg = nullptr;
+  HBRUSH br_white = nullptr;
+  HBRUSH br_navy = nullptr;
+
+  void init() {
+    font_ui = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+    font_bold = CreateFontA(-12, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                            DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+    font_title = CreateFontA(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+    font_mono = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                            FIXED_PITCH | FF_MODERN, "Consolas");
+    br_bg = CreateSolidBrush(bg);
+    br_white = CreateSolidBrush(white);
+    br_navy = CreateSolidBrush(navy);
+  }
+
+  void destroy() {
+    if (font_ui) DeleteObject(font_ui);
+    if (font_bold) DeleteObject(font_bold);
+    if (font_title) DeleteObject(font_title);
+    if (font_mono) DeleteObject(font_mono);
+    if (br_bg) DeleteObject(br_bg);
+    if (br_white) DeleteObject(br_white);
+    if (br_navy) DeleteObject(br_navy);
+    font_ui = font_bold = font_title = font_mono = nullptr;
+    br_bg = br_white = br_navy = nullptr;
+  }
+};
+
+struct ControlGroup {
+  std::vector<HWND> items;
+
+  HWND add(HWND hwnd, HFONT font = nullptr) {
+    if (hwnd && font) {
+      SendMessageA(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    }
+    if (hwnd) {
+      items.push_back(hwnd);
+    }
+    return hwnd;
+  }
+
+  void set_visible(bool visible) const {
+    const int cmd = visible ? SW_SHOW : SW_HIDE;
+    for (HWND h : items) {
+      if (h) ShowWindow(h, cmd);
+    }
+  }
+};
+
+inline void draw_stripe(HDC hdc, int width, const Theme &t) {
+  RECT s1 = {0, 0, (width * 3) / 4, 4};
+  RECT s2 = {(width * 3) / 4, 0, width, 4};
+  FillRect(hdc, &s1, t.br_navy);
+  HBRUSH br_acc = CreateSolidBrush(t.accent);
+  FillRect(hdc, &s2, br_acc);
+  DeleteObject(br_acc);
+}
+
+inline void draw_card(HDC hdc, int x, int y, int w, int h, const Theme &t) {
+  RECT rc = {x, y, x + w, y + h};
+  FillRect(hdc, &rc, t.br_white);
+  HPEN pen = CreatePen(PS_SOLID, 1, t.border);
+  HGDIOBJ old_pen = SelectObject(hdc, pen);
+  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, x, y, x + w, y + h);
+  SelectObject(hdc, old_br);
+  SelectObject(hdc, old_pen);
+  DeleteObject(pen);
+  RECT accent = {x, y, x + 4, y + h};
+  FillRect(hdc, &accent, t.br_navy);
+}
+
+inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t) {
+  HBRUSH br = CreateSolidBrush(t.green_bg);
+  HPEN pen = CreatePen(PS_SOLID, 1, t.green_bd);
+  FillRect(hdc, &rc, br);
+  HGDIOBJ old_pen = SelectObject(hdc, pen);
+  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+  SelectObject(hdc, old_br);
+  SelectObject(hdc, old_pen);
+  DeleteObject(br);
+  DeleteObject(pen);
+  HGDIOBJ old_font = SelectObject(hdc, t.font_bold);
+  SetTextColor(hdc, t.green_tx);
+  RECT copy = rc;
+  DrawTextA(hdc, text, -1, &copy, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  SelectObject(hdc, old_font);
+}
+
+inline void draw_owner_button(const DRAWITEMSTRUCT *dis, bool is_primary, const Theme &t) {
+  HDC hdc = dis->hDC;
+  RECT rc = dis->rcItem;
+  HBRUSH bg = CreateSolidBrush(is_primary ? t.navy : t.white);
+  HPEN bd = CreatePen(PS_SOLID, 1, is_primary ? t.navy : t.border);
+  FillRect(hdc, &rc, bg);
+  HGDIOBJ old_pen = SelectObject(hdc, bd);
+  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+  SelectObject(hdc, old_br);
+  SelectObject(hdc, old_pen);
+  DeleteObject(bg);
+  DeleteObject(bd);
+
+  char txt[64] = {0};
+  GetWindowTextA(dis->hwndItem, txt, static_cast<int>(sizeof(txt)));
+  SetBkMode(hdc, TRANSPARENT);
+  SetTextColor(hdc, is_primary ? t.white : t.text);
+  HGDIOBJ old_font = SelectObject(hdc, is_primary ? t.font_bold : t.font_ui);
+  DrawTextA(hdc, txt, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  SelectObject(hdc, old_font);
+}
+
+inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
+                       HFONT font, DWORD extra_style = 0) {
+  HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | extra_style, x, y, w, h, parent,
+                              nullptr, hInst, nullptr);
+  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  return ctrl;
+}
+
+inline HWND make_button(HWND parent, HINSTANCE hInst, int id, const char *text, int x, int y, int w,
+                        int h, HFONT font, DWORD extra_style = 0) {
+  HWND ctrl = CreateWindowExA(0, "BUTTON", text, WS_CHILD | extra_style, x, y, w, h, parent,
+                              reinterpret_cast<HMENU>(static_cast<intptr_t>(id)), hInst, nullptr);
+  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  return ctrl;
+}
+
+inline HWND make_edit(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
+                      HFONT font, DWORD extra_style = ES_AUTOHSCROLL) {
+  HWND ctrl = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", text, WS_CHILD | extra_style, x, y, w, h,
+                              parent, nullptr, hInst, nullptr);
+  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  return ctrl;
+}
+
+inline HWND make_combo(HWND parent, HINSTANCE hInst, int x, int y, int w, int h, HFONT font) {
+  HWND ctrl = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, x, y, w,
+                              h, parent, nullptr, hInst, nullptr);
+  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  return ctrl;
+}
+
+inline HWND make_listbox(HWND parent, HINSTANCE hInst, int x, int y, int w, int h, HFONT font) {
+  HWND ctrl = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
+                              WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, x, y, w, h, parent,
+                              nullptr, hInst, nullptr);
+  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  return ctrl;
+}
+
+inline void copy_to_clipboard(HWND hwnd, const char *text) {
+  if (!text || !OpenClipboard(hwnd)) return;
+  EmptyClipboard();
+  const size_t len = std::strlen(text) + 1U;
+  HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, len);
+  if (hmem) {
+    void *ptr = GlobalLock(hmem);
+    if (ptr) {
+      std::memcpy(ptr, text, len);
+      GlobalUnlock(hmem);
+      SetClipboardData(CF_TEXT, hmem);
+    }
+  }
+  CloseClipboard();
+}
+
+}  // namespace win32_ui
+
+#endif  // _WIN32
+#endif  // NBASE_WIN32_UI_HPP
