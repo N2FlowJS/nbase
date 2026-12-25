@@ -41,7 +41,9 @@ html.dark body {
 
 html.dark .bg-surface { background-color: #0f172a; }
 html.dark .bg-white { background-color: #111827; }
-html.dark .bg-slate-50 { background-color: #0f172a; }
+html.dark .bg-slate-50,
+html.dark .bg-slate-50\/70,
+html.dark .bg-slate-50\/80 { background-color: #0f172a; }
 html.dark .border-slate-200,
 html.dark .border-slate-300,
 html.dark .border-slate-100 { border-color: #1e293b; }

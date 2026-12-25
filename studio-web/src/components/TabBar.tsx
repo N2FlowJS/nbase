@@ -16,7 +16,7 @@ export function TabBar<T extends string>({
   onSelect: (id: T) => void;
 }) {
   return (
-    <nav className="border-b border-slate-200 bg-slate-50/70">
+    <nav className="border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
       <div className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-5 py-2.5">
         {items.map((item) => {
           const isActive = active === item.id;
