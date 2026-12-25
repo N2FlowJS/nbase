@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Bilingual Wiki Search Suite (`tests/test_wiki_search.c`)**: Added pure C11 EN/VI Wikipedia search & multi-precision test suite (32 articles; Recall@5 `FP32=1.000`, `SQ8=0.980`, `BQ=0.480`).
+- **Hugging Face Wikipedia Benchmark (`tools/nbase_hf_bench.c`)**: Added pure C11 benchmark pulling real Wikipedia datasets & calling Ollama/Docker Model Runner OpenAI-compatible `/embeddings` with UTF-8 safe truncation and live progress output.
+- **Linux Studio Vector Card List (`apps/linux-studio/`)**: Upgraded the Vectors tab to a full-width card list matching Web Studio (ID, vector preview badge, UTF-8 text preview, metadata summary, double-click detail dialog).
+- **Overview KPIs & Index Stats (`apps/linux-studio/`, `apps/win-studio/`)**: Matched the Overview tab on both Linux GTK3 and Win32 Native Studios to Web Studio (4 KPI stat cards, `HNSW Nodes`/`HNSW Deleted`/`Cache Capacity`, Cache Hit Rate & Slot Utilization progress bars).
+- **GitHub Pages Landing Page (`docs/index.html`, `docs/docs.html`)**: Added a zero-dependency Light/Dark landing page matching `nflow v2.0` while preserving Docsify documentation at `docs/docs.html`.
+
+### Changed
+- **Benchmarks Documentation (`docs/benchmarks.md`)**: Recorded live Hugging Face Wikipedia multi-precision Recall@k results (200×384d MiniLM and EN/VI 1024d `qwen3-embedding:0.6b`).
+
+### Fixed
+- **ASan Writer Starvation (`tests/test_ivfpq.c`)**: Replaced `sched_yield()` with `nanosleep(200µs)` in `ivfpq_id_map_churn_reader`, cutting `test_ivfpq_id_map_heavy_churn_compact_and_tsan` from `16.211s` to `0.005s` and total ASan `ctest` time from `29.42s` to `8.37s`.
+
 ## [1.33.0] - 2026-12-25
 
 ### Fixed
