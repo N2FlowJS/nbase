@@ -41,7 +41,7 @@ Add `nbase` to your MCP client config (Cursor, Claude Code, or Antigravity):
 | `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
 | `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
 
-## Available Tools (14)
+## Available Tools (15)
 
 ### Health & Telemetry
 
@@ -50,6 +50,7 @@ Add `nbase` to your MCP client config (Cursor, Claude Code, or Antigravity):
 | `nbase_health` | — | Probe `GET /health` to verify `nbased` liveness. |
 | `nbase_stats` | — | Retrieve vector count, HNSW stats, memory usage, and LRU cache telemetry. |
 | `nbase_count` | — | Return total stored vector count (`GET /api/vectors/count`). |
+| `nbase_list_vectors` | — | List stored vector IDs with pagination (`limit`, `offset`). |
 
 ### Memory Read / Write
 

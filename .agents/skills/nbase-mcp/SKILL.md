@@ -38,6 +38,7 @@ Environment variables: `NBASE_URL` (default `http://127.0.0.1:1307`), `NBASE_API
 | `nbase_health` | — | — | Check `nbased` liveness (`GET /health`). Call first to verify connectivity. |
 | `nbase_stats` | — | — | Return vector count, dimensions, memory footprint, and cache hit/miss stats (`GET /stats`). |
 | `nbase_count` | — | — | Fast total active vector count (`GET /api/vectors/count`). |
+| `nbase_list_vectors` | — | `limit`, `offset` | List stored vector IDs with pagination (`GET /api/vectors`). |
 | `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id` | Store or update an agent memory (uses `/api/vectors/upsert` with vector, or `/api/vectors/text` for BM25-only). |
 | `nbase_search_text` | `query` (string) | `k` (int, default `10`) | Run Okapi BM25 full-text search with metadata & text included. |
 | `nbase_search_vector` | `vector` (float[]) | `k` (int, default `10`) | Dense HNSW vector similarity search. |
