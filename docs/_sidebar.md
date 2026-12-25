@@ -19,3 +19,8 @@
   * [API Reference (C11 & C++17)](api-reference.md)
   * [Benchmarks](benchmarks.md)
   * [Contributing](contributing.md)
+
+* Auto-Generated Reference
+  * [C11 API (generated)](generated-c-api.md)
+  * [HTTP/1.1 API (generated)](generated-http-api.md)
+  * [CLI & Daemon (generated)](generated-cli.md)
