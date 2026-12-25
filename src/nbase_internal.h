@@ -7,6 +7,34 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <sys/types.h>
+
+#ifdef _WIN32
+#include <direct.h>
+#include <fcntl.h>
+#include <io.h>
+#include <process.h>
+#ifndef O_BINARY
+#define O_BINARY _O_BINARY
+#endif
+#define NBASE_O_BINARY O_BINARY
+#undef isfinite
+#define isfinite(x) __builtin_isfinite(x)
+static inline int nbase_fsync_fd(int fd) { return _commit(fd); }
+static inline int nbase_ftruncate_fd(int fd, off_t len) { return _chsize_s(fd, (__int64)len) == 0 ? 0 : -1; }
+static inline int nbase_mkdir(const char *path, unsigned mode) { (void)mode; return _mkdir(path); }
+static inline long nbase_getpid(void) { return (long)_getpid(); }
+int nbase_rename_replace(const char *src, const char *dst);
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define NBASE_O_BINARY 0
+static inline int nbase_fsync_fd(int fd) { return fsync(fd); }
+static inline int nbase_ftruncate_fd(int fd, off_t len) { return ftruncate(fd, len); }
+static inline int nbase_mkdir(const char *path, unsigned mode) { return mkdir(path, (mode_t)mode); }
+static inline long nbase_getpid(void) { return (long)getpid(); }
+int nbase_rename_replace(const char *src, const char *dst);
+#endif
 
 #define NBASE_INVALID_SLOT UINT32_MAX
 
@@ -306,6 +334,10 @@ typedef struct nbase_store {
   bool mmap_backed;
   void *mmap_base;
   size_t mmap_size;
+#ifdef _WIN32
+  void *mmap_file;
+  void *mmap_mapping;
+#endif
 } nbase_store_t;
 
 typedef struct nbase_adj {

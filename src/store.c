@@ -2,11 +2,29 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
+
+int nbase_rename_replace(const char *src, const char *dst) {
+#ifdef _WIN32
+  return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+#else
+  return rename(src, dst);
+#endif
+}
 
 #define MAP_EMPTY 0U
 #define MAP_OCCUPIED 1U
@@ -163,7 +181,12 @@ nbase_status_t nbase_write_all_fd(int fd, const void *buf, size_t len) {
   const uint8_t *p = (const uint8_t *)buf;
   size_t remaining = len;
   while (remaining > 0) {
+#ifdef _WIN32
+    unsigned int chunk = (remaining > (size_t)INT_MAX) ? (unsigned int)INT_MAX : (unsigned int)remaining;
+    int n = write(fd, p, chunk);
+#else
     ssize_t n = write(fd, p, remaining);
+#endif
     if (n < 0) {
       if (errno == EINTR) {
         continue;
@@ -183,7 +206,12 @@ nbase_status_t nbase_read_exact(int fd, void *buf, size_t len) {
   uint8_t *p = (uint8_t *)buf;
   size_t remaining = len;
   while (remaining > 0) {
+#ifdef _WIN32
+    unsigned int chunk = (remaining > (size_t)INT_MAX) ? (unsigned int)INT_MAX : (unsigned int)remaining;
+    int n = read(fd, p, chunk);
+#else
     ssize_t n = read(fd, p, remaining);
+#endif
     if (n < 0) {
       if (errno == EINTR) {
         continue;
@@ -211,16 +239,26 @@ nbase_status_t nbase_ensure_dir(const char *dir_path) {
   memcpy(buf, dir_path, len + 1);
 
   for (size_t i = 1; i < len; i++) {
-    if (buf[i] == '/') {
+    if (buf[i] == '/'
+#ifdef _WIN32
+        || buf[i] == '\\'
+#endif
+    ) {
+      char sep = buf[i];
+#ifdef _WIN32
+      if (i == 2U && buf[1] == ':') {
+        continue;
+      }
+#endif
       buf[i] = '\0';
-      if (mkdir(buf, 0755) != 0 && errno != EEXIST) {
+      if (nbase_mkdir(buf, 0755) != 0 && errno != EEXIST) {
         free(buf);
         return NBASE_ERR_IO;
       }
-      buf[i] = '/';
+      buf[i] = sep;
     }
   }
-  if (mkdir(buf, 0755) != 0) {
+  if (nbase_mkdir(buf, 0755) != 0) {
     if (errno != EEXIST) {
       free(buf);
       return NBASE_ERR_IO;
@@ -246,7 +284,7 @@ nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header
   }
   snprintf(tmp_path, path_len + 5, "%s.tmp", file_path);
 
-  int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC | NBASE_O_BINARY, 0644);
   if (fd < 0) {
     free(tmp_path);
     return NBASE_ERR_IO;
@@ -258,13 +296,13 @@ nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header
       st = nbase_write_all_fd(fd, chunks[i].ptr, chunks[i].len);
     }
   }
-  if (st == NBASE_OK && fsync(fd) != 0) {
+  if (st == NBASE_OK && nbase_fsync_fd(fd) != 0) {
     st = NBASE_ERR_IO;
   }
   if (close(fd) != 0 && st == NBASE_OK) {
     st = NBASE_ERR_IO;
   }
-  if (st == NBASE_OK && rename(tmp_path, file_path) != 0) {
+  if (st == NBASE_OK && nbase_rename_replace(tmp_path, file_path) != 0) {
     st = NBASE_ERR_IO;
   }
   if (st != NBASE_OK) {
@@ -273,6 +311,7 @@ nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header
     return st;
   }
 
+#ifndef _WIN32
   /* Best-effort parent directory fsync for crash durability. */
   const char *slash = strrchr(file_path, '/');
   if (slash != NULL) {
@@ -293,6 +332,7 @@ nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header
       free(dir_path);
     }
   }
+#endif
 
   free(tmp_path);
   return NBASE_OK;
@@ -367,9 +407,21 @@ void nbase_store_destroy(nbase_store_t *store) {
   }
   id_map_free(&store->id_map);
   if (store->mmap_backed) {
+#ifdef _WIN32
+    if (store->mmap_base != NULL) {
+      UnmapViewOfFile(store->mmap_base);
+    }
+    if (store->mmap_mapping != NULL) {
+      CloseHandle((HANDLE)store->mmap_mapping);
+    }
+    if (store->mmap_file != NULL && store->mmap_file != INVALID_HANDLE_VALUE) {
+      CloseHandle((HANDLE)store->mmap_file);
+    }
+#else
     if (store->mmap_base != NULL && store->mmap_base != MAP_FAILED && store->mmap_size > 0) {
       munmap(store->mmap_base, store->mmap_size);
     }
+#endif
   } else {
     free(store->vectors);
     free(store->ids);
@@ -794,7 +846,7 @@ nbase_status_t nbase_store_load(const char *file_path, bool mmap_mode, nbase_sto
     return NBASE_ERR_INVALID_ARG;
   }
 
-  int fd = open(file_path, O_RDONLY);
+  int fd = open(file_path, O_RDONLY | NBASE_O_BINARY);
   if (fd < 0) {
     return (errno == ENOENT) ? NBASE_ERR_NOT_FOUND : NBASE_ERR_IO;
   }
@@ -864,6 +916,32 @@ nbase_status_t nbase_store_load(const char *file_path, bool mmap_mode, nbase_sto
       free(store);
       return NBASE_ERR_NOMEM;
     }
+#ifdef _WIN32
+    close(fd);
+    HANDLE fh = CreateFileA(
+        file_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (fh == INVALID_HANDLE_VALUE) {
+      free(store);
+      return NBASE_ERR_IO;
+    }
+    HANDLE fm = CreateFileMappingA(fh, NULL, PAGE_READONLY, 0, 0, NULL);
+    if (fm == NULL) {
+      CloseHandle(fh);
+      free(store);
+      return NBASE_ERR_IO;
+    }
+    void *mapped = MapViewOfFile(fm, FILE_MAP_READ, 0, 0, (SIZE_T)file_size);
+    if (mapped == NULL) {
+      CloseHandle(fm);
+      CloseHandle(fh);
+      free(store);
+      return NBASE_ERR_IO;
+    }
+    store->mmap_file = (void *)fh;
+    store->mmap_mapping = (void *)fm;
+    store->mmap_base = mapped;
+    store->mmap_size = (size_t)file_size;
+#else
     void *mapped = mmap(NULL, (size_t)file_size, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (mapped == MAP_FAILED) {
@@ -872,6 +950,7 @@ nbase_status_t nbase_store_load(const char *file_path, bool mmap_mode, nbase_sto
     }
     store->mmap_base = mapped;
     store->mmap_size = (size_t)file_size;
+#endif
 
     const uint8_t *base = (const uint8_t *)mapped;
     uint32_t actual_crc = nbase_crc32(base + sizeof(nbv_header_t), (size_t)expected_payload);

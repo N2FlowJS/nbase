@@ -41,7 +41,7 @@ static nbase_status_t wal_write_header(nbase_wal_t *wal) {
   if (st != NBASE_OK) {
     return st;
   }
-  if (fsync(wal->fd) != 0) {
+  if (nbase_fsync_fd(wal->fd) != 0) {
     return NBASE_ERR_IO;
   }
   return NBASE_OK;
@@ -77,7 +77,7 @@ static nbase_status_t wal_append_frame(
   if (st != NBASE_OK) {
     return st;
   }
-  if (do_sync && fsync(wal->fd) != 0) {
+  if (do_sync && nbase_fsync_fd(wal->fd) != 0) {
     return NBASE_ERR_IO;
   }
   wal->next_seq++;
@@ -90,7 +90,7 @@ nbase_status_t nbase_wal_open(const char *wal_path, nbase_wal_t **out_wal) {
   }
   *out_wal = NULL;
 
-  int fd = open(wal_path, O_RDWR | O_CREAT, 0644);
+  int fd = open(wal_path, O_RDWR | O_CREAT | NBASE_O_BINARY, 0644);
   if (fd < 0) {
     return NBASE_ERR_IO;
   }
@@ -163,7 +163,7 @@ nbase_status_t nbase_wal_reset(nbase_wal_t *wal) {
   if (!wal || wal->fd < 0) {
     return NBASE_ERR_INVALID_ARG;
   }
-  if (ftruncate(wal->fd, 0) != 0) {
+  if (nbase_ftruncate_fd(wal->fd, 0) != 0) {
     return NBASE_ERR_IO;
   }
   return wal_write_header(wal);
@@ -235,11 +235,11 @@ nbase_status_t nbase_wal_append_vec_batch_op(
     }
   }
   free(buf);
-  if (st == NBASE_OK && fsync(wal->fd) != 0) {
+  if (st == NBASE_OK && nbase_fsync_fd(wal->fd) != 0) {
     st = NBASE_ERR_IO;
   }
   if (st != NBASE_OK) {
-    if (ftruncate(wal->fd, start_offset) != 0 || fsync(wal->fd) != 0 || lseek(wal->fd, start_offset, SEEK_SET) < 0) {
+    if (nbase_ftruncate_fd(wal->fd, start_offset) != 0 || nbase_fsync_fd(wal->fd) != 0 || lseek(wal->fd, start_offset, SEEK_SET) < 0) {
       return NBASE_ERR_IO;
     }
     wal->next_seq = start_seq;
@@ -378,7 +378,7 @@ nbase_status_t nbase_wal_append_meta_batch(
       break;
     }
   }
-  if (st == NBASE_OK && fsync(wal->fd) != 0) {
+  if (st == NBASE_OK && nbase_fsync_fd(wal->fd) != 0) {
     return NBASE_ERR_IO;
   }
   return st;
@@ -430,7 +430,7 @@ nbase_status_t nbase_wal_append_text_batch(
       break;
     }
   }
-  if (st == NBASE_OK && fsync(wal->fd) != 0) {
+  if (st == NBASE_OK && nbase_fsync_fd(wal->fd) != 0) {
     return NBASE_ERR_IO;
   }
   return st;
@@ -734,7 +734,7 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
   }
 
   if (truncate_tail) {
-    if (ftruncate(wal->fd, (off_t)offset) != 0 || fsync(wal->fd) != 0) {
+    if (nbase_ftruncate_fd(wal->fd, (off_t)offset) != 0 || nbase_fsync_fd(wal->fd) != 0) {
       return NBASE_ERR_IO;
     }
     if (lseek(wal->fd, (off_t)offset, SEEK_SET) < 0) {

@@ -1,24 +1,59 @@
 #include "nbase_internal.h"
 #include "nbase_json.h"
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define strcasecmp _stricmp
+#define strncasecmp _strnicmp
+#ifndef SHUT_WR
+#define SHUT_WR SD_SEND
+#endif
+typedef SOCKET nbase_sock_t;
+#define NBASE_INVALID_SOCK INVALID_SOCKET
+static inline int nbase_sock_close(nbase_sock_t s) { return closesocket(s); }
+static inline int nbase_poll(struct pollfd *fds, ULONG nfds, int timeout) {
+  return WSAPoll(fds, nfds, timeout);
+}
+static inline bool nbase_sock_interrupted(void) { return WSAGetLastError() == WSAEINTR; }
+static inline bool nbase_sock_again(void) {
+  int e = WSAGetLastError();
+  return e == WSAEINTR || e == WSAEWOULDBLOCK;
+}
+#else
 #include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <strings.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+typedef int nbase_sock_t;
+#define NBASE_INVALID_SOCK (-1)
+static inline int nbase_sock_close(nbase_sock_t s) { return close(s); }
+static inline int nbase_poll(struct pollfd *fds, nfds_t nfds, int timeout) {
+  return poll(fds, nfds, timeout);
+}
+static inline bool nbase_sock_interrupted(void) { return errno == EINTR; }
+static inline bool nbase_sock_again(void) {
+  return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
+}
+#endif
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
-#include <netinet/in.h>
-#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>
-#include <unistd.h>
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -32,8 +67,12 @@
 
 struct nbase_http_server {
   nbase_db_t *db;
-  int listen_fd;
+  nbase_sock_t listen_fd;
+#ifndef _WIN32
   int wakeup_pipe[2];
+#else
+  bool wsa_initialized;
+#endif
   uint16_t bound_port;
   uint32_t num_workers;
   size_t max_body_bytes;
@@ -114,9 +153,17 @@ static bool http_cors_origin_valid(const char *origin) {
 static bool send_all_sock(int fd, const char *buf, size_t len) {
   size_t off = 0U;
   while (off < len) {
+#ifdef _WIN32
+    size_t chunk = len - off;
+    if (chunk > (size_t)INT_MAX) {
+      chunk = (size_t)INT_MAX;
+    }
+    int n = send((SOCKET)fd, buf + off, (int)chunk, 0);
+#else
     ssize_t n = send(fd, buf + off, len - off, MSG_NOSIGNAL);
+#endif
     if (n < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       return false;
@@ -199,7 +246,7 @@ static void send_http_response(
         sizeof(hdr),
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
-        "Content-Length: %zu\r\n"
+        "Content-Length: %llu\r\n"
         "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\n"
         "Access-Control-Allow-Origin: %s\r\n"
@@ -210,7 +257,7 @@ static void send_http_response(
         code,
         http_status_reason(code),
         content_type,
-        body_len,
+        (unsigned long long)body_len,
         srv->cors_origin,
         conn_hdr);
   } else {
@@ -219,14 +266,14 @@ static void send_http_response(
         sizeof(hdr),
         "HTTP/1.1 %d %s\r\n"
         "Content-Type: %s\r\n"
-        "Content-Length: %zu\r\n"
+        "Content-Length: %llu\r\n"
         "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\n"
         "%s\r\n",
         code,
         http_status_reason(code),
         content_type,
-        body_len,
+        (unsigned long long)body_len,
         conn_hdr);
   }
   if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
@@ -6277,12 +6324,12 @@ static ssize_t recv_with_poll(
     }
 
     struct pollfd pfd;
-    pfd.fd = fd;
+    pfd.fd = (nbase_sock_t)fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int pr = poll(&pfd, 1U, wait_ms);
+    int pr = nbase_poll(&pfd, 1U, wait_ms);
     if (pr < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       return -1;
@@ -6290,9 +6337,14 @@ static ssize_t recv_with_poll(
     if (pr == 0) {
       continue;
     }
+#ifdef _WIN32
+    size_t rcap = (cap > (size_t)INT_MAX) ? (size_t)INT_MAX : cap;
+    ssize_t n = (ssize_t)recv((SOCKET)fd, dst, (int)rcap, 0);
+#else
     ssize_t n = recv(fd, dst, cap, 0);
+#endif
     if (n < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       return -1;
@@ -6302,7 +6354,7 @@ static ssize_t recv_with_poll(
 }
 
 static void linger_drain_fd(nbase_http_server_t *srv, int fd) {
-  (void)shutdown(fd, SHUT_WR);
+  (void)shutdown((nbase_sock_t)fd, SHUT_WR);
   char trash[4096];
   size_t drained = 0U;
   uint64_t deadline = monotonic_us() + 50000ULL;
@@ -6320,12 +6372,12 @@ static void linger_drain_fd(nbase_http_server_t *srv, int fd) {
       wait_ms = 1;
     }
     struct pollfd pfd;
-    pfd.fd = fd;
+    pfd.fd = (nbase_sock_t)fd;
     pfd.events = POLLIN;
     pfd.revents = 0;
-    int pr = poll(&pfd, 1U, wait_ms);
+    int pr = nbase_poll(&pfd, 1U, wait_ms);
     if (pr < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       break;
@@ -6333,9 +6385,13 @@ static void linger_drain_fd(nbase_http_server_t *srv, int fd) {
     if (pr == 0) {
       break;
     }
+#ifdef _WIN32
+    ssize_t n = (ssize_t)recv((SOCKET)fd, trash, (int)sizeof(trash), 0);
+#else
     ssize_t n = recv(fd, trash, sizeof(trash), 0);
+#endif
     if (n < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       break;
@@ -6348,10 +6404,15 @@ static void linger_drain_fd(nbase_http_server_t *srv, int fd) {
 }
 
 static void handle_client(nbase_http_server_t *srv, int fd) {
+#ifdef _WIN32
+  DWORD tv_ms = (DWORD)srv->socket_timeout_ms;
+  (void)setsockopt((SOCKET)fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&tv_ms, (int)sizeof(tv_ms));
+#else
   struct timeval tv;
   tv.tv_sec = (time_t)(srv->socket_timeout_ms / 1000U);
   tv.tv_usec = (suseconds_t)((srv->socket_timeout_ms % 1000U) * 1000U);
   (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
 
   char *cbuf = malloc(NBASE_HTTP_MAX_HDR + 1U);
   if (!cbuf) {
@@ -6637,18 +6698,24 @@ static void *worker_loop(void *raw) {
     pthread_mutex_unlock(&srv->q_lock);
 
     handle_client(srv, client_fd);
-    close(client_fd);
+    nbase_sock_close((nbase_sock_t)client_fd);
   }
   return NULL;
 }
 
 static void *accept_loop(void *raw) {
   nbase_http_server_t *srv = (nbase_http_server_t *)raw;
+#ifdef _WIN32
+  struct pollfd pfds[1];
+  pfds[0].fd = srv->listen_fd;
+  pfds[0].events = POLLIN;
+#else
   struct pollfd pfds[2];
   pfds[0].fd = srv->listen_fd;
   pfds[0].events = POLLIN;
   pfds[1].fd = srv->wakeup_pipe[0];
   pfds[1].events = POLLIN;
+#endif
 
   while (true) {
     pthread_mutex_lock(&srv->q_lock);
@@ -6659,10 +6726,22 @@ static void *accept_loop(void *raw) {
     }
 
     pfds[0].revents = 0;
-    pfds[1].revents = 0;
-    int pr = poll(pfds, 2U, -1);
+#ifdef _WIN32
+    int pr = nbase_poll(pfds, 1U, 100);
     if (pr < 0) {
-      if (errno == EINTR) {
+      if (nbase_sock_interrupted()) {
+        continue;
+      }
+      break;
+    }
+    if (pr == 0) {
+      continue;
+    }
+#else
+    pfds[1].revents = 0;
+    int pr = nbase_poll(pfds, 2U, -1);
+    if (pr < 0) {
+      if (nbase_sock_interrupted()) {
         continue;
       }
       break;
@@ -6670,17 +6749,19 @@ static void *accept_loop(void *raw) {
     if (pfds[1].revents != 0) {
       break;
     }
+#endif
     if ((pfds[0].revents & POLLIN) == 0) {
       continue;
     }
 
-    int client_fd = accept(srv->listen_fd, NULL, NULL);
-    if (client_fd < 0) {
-      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+    nbase_sock_t client_sock = accept(srv->listen_fd, NULL, NULL);
+    if (client_sock == NBASE_INVALID_SOCK) {
+      if (nbase_sock_again()) {
         continue;
       }
       break;
     }
+    int client_fd = (int)client_sock;
 
     pthread_mutex_lock(&srv->q_lock);
     while (!srv->stop && srv->q_count == NBASE_HTTP_QUEUE_CAP) {
@@ -6688,7 +6769,7 @@ static void *accept_loop(void *raw) {
     }
     if (srv->stop) {
       pthread_mutex_unlock(&srv->q_lock);
-      close(client_fd);
+      nbase_sock_close(client_sock);
       break;
     }
     srv->queue[srv->q_tail] = client_fd;
@@ -6747,47 +6828,78 @@ nbase_status_t nbase_http_server_start(
     return NBASE_ERR_INVALID_ARG;
   }
 
-  int lfd = socket(AF_INET, SOCK_STREAM, 0);
-  if (lfd < 0) {
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+    return NBASE_ERR_IO;
+  }
+#endif
+
+  nbase_sock_t lfd = socket(AF_INET, SOCK_STREAM, 0);
+  if (lfd == NBASE_INVALID_SOCK) {
+#ifdef _WIN32
+    WSACleanup();
+#endif
     return NBASE_ERR_IO;
   }
 
   int yes = 1;
+#ifdef _WIN32
+  (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, (int)sizeof(yes));
+#else
   (void)setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#endif
 
-  if (bind(lfd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 || listen(lfd, 128) != 0) {
-    close(lfd);
+  if (bind(lfd, (const struct sockaddr *)&addr, (int)sizeof(addr)) != 0 || listen(lfd, 128) != 0) {
+    nbase_sock_close(lfd);
+#ifdef _WIN32
+    WSACleanup();
+#endif
     return NBASE_ERR_IO;
   }
 
   struct sockaddr_in bound;
-  socklen_t blen = sizeof(bound);
+  socklen_t blen = (socklen_t)sizeof(bound);
   if (getsockname(lfd, (struct sockaddr *)&bound, &blen) != 0) {
-    close(lfd);
+    nbase_sock_close(lfd);
+#ifdef _WIN32
+    WSACleanup();
+#endif
     return NBASE_ERR_IO;
   }
 
+#ifndef _WIN32
   int pfd[2];
   if (pipe(pfd) != 0) {
-    close(lfd);
+    nbase_sock_close(lfd);
     return NBASE_ERR_IO;
   }
+#endif
 
   nbase_http_server_t *srv = calloc(1, sizeof(*srv));
   pthread_t *wtids = calloc((size_t)workers, sizeof(pthread_t));
   if (!srv || !wtids) {
     free(srv);
     free(wtids);
+#ifndef _WIN32
     close(pfd[0]);
     close(pfd[1]);
-    close(lfd);
+#endif
+    nbase_sock_close(lfd);
+#ifdef _WIN32
+    WSACleanup();
+#endif
     return NBASE_ERR_NOMEM;
   }
 
   srv->db = db;
   srv->listen_fd = lfd;
+#ifdef _WIN32
+  srv->wsa_initialized = true;
+#else
   srv->wakeup_pipe[0] = pfd[0];
   srv->wakeup_pipe[1] = pfd[1];
+#endif
   srv->bound_port = ntohs(bound.sin_port);
   srv->num_workers = workers;
   srv->max_body_bytes = max_body;
@@ -6865,11 +6977,13 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   pthread_cond_broadcast(&srv->q_not_full);
   pthread_mutex_unlock(&srv->q_lock);
 
+#ifndef _WIN32
   if (srv->wakeup_pipe[1] >= 0) {
     char sig = 1;
     ssize_t wr = write(srv->wakeup_pipe[1], &sig, 1U);
     (void)wr;
   }
+#endif
 
   if (srv->accept_started) {
     pthread_join(srv->accept_thread, NULL);
@@ -6886,14 +7000,20 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
     int cfd = srv->queue[srv->q_head];
     srv->q_head = (srv->q_head + 1U) % NBASE_HTTP_QUEUE_CAP;
     srv->q_count--;
-    close(cfd);
+    nbase_sock_close((nbase_sock_t)cfd);
   }
   pthread_mutex_unlock(&srv->q_lock);
 
-  if (srv->listen_fd >= 0) {
-    close(srv->listen_fd);
-    srv->listen_fd = -1;
+  if (srv->listen_fd != NBASE_INVALID_SOCK) {
+    nbase_sock_close(srv->listen_fd);
+    srv->listen_fd = NBASE_INVALID_SOCK;
   }
+#ifdef _WIN32
+  if (srv->wsa_initialized) {
+    WSACleanup();
+    srv->wsa_initialized = false;
+  }
+#else
   if (srv->wakeup_pipe[0] >= 0) {
     close(srv->wakeup_pipe[0]);
     srv->wakeup_pipe[0] = -1;
@@ -6902,6 +7022,7 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
     close(srv->wakeup_pipe[1]);
     srv->wakeup_pipe[1] = -1;
   }
+#endif
 
   pthread_cond_destroy(&srv->q_not_full);
   pthread_cond_destroy(&srv->q_not_empty);

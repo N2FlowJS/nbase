@@ -1826,7 +1826,7 @@ nbase_status_t nbase_clustered_load(const char *file_path, nbase_clustered_t **o
   }
   *out_cl = NULL;
 
-  int fd = open(file_path, O_RDONLY);
+  int fd = open(file_path, O_RDONLY | NBASE_O_BINARY);
   if (fd < 0) {
     return (errno == ENOENT) ? NBASE_ERR_NOT_FOUND : NBASE_ERR_IO;
   }

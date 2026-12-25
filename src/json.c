@@ -4,6 +4,10 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#ifdef _WIN32
+#undef isfinite
+#define isfinite(x) __builtin_isfinite(x)
+#endif
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>

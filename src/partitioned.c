@@ -615,7 +615,7 @@ nbase_pdb_search_opts_t nbase_pdb_search_opts_default(void) {
 }
 
 static nbase_status_t pdb_load_manifest(nbase_pdb_t *pdb, const char *mpath) {
-  int fd = open(mpath, O_RDONLY);
+  int fd = open(mpath, O_RDONLY | NBASE_O_BINARY);
   if (fd < 0) {
     return (errno == ENOENT) ? NBASE_ERR_NOT_FOUND : NBASE_ERR_IO;
   }

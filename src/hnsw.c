@@ -1271,7 +1271,7 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
     return NBASE_ERR_INVALID_ARG;
   }
 
-  int fd = open(file_path, O_RDONLY);
+  int fd = open(file_path, O_RDONLY | NBASE_O_BINARY);
   if (fd < 0) {
     return (errno == ENOENT) ? NBASE_ERR_NOT_FOUND : NBASE_ERR_IO;
   }

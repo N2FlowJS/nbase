@@ -8,7 +8,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 static volatile sig_atomic_t g_stop_requested = 0;
 
@@ -259,6 +266,10 @@ int main(int argc, char **argv) {
     }
   }
 
+#ifdef _WIN32
+  (void)signal(SIGINT, handle_signal);
+  (void)signal(SIGTERM, handle_signal);
+#else
   (void)signal(SIGPIPE, SIG_IGN);
   struct sigaction sa;
   memset(&sa, 0, sizeof(sa));
@@ -266,6 +277,7 @@ int main(int argc, char **argv) {
   sigemptyset(&sa.sa_mask);
   (void)sigaction(SIGINT, &sa, NULL);
   (void)sigaction(SIGTERM, &sa, NULL);
+#endif
 
   nbase_db_t *db = NULL;
   bool has_wal = false;
@@ -354,10 +366,14 @@ int main(int argc, char **argv) {
   fflush(stdout);
 
   while (!g_stop_requested) {
+#ifdef _WIN32
+    Sleep(100);
+#else
     struct timespec ts;
     ts.tv_sec = 0;
     ts.tv_nsec = 100000000L;
     (void)nanosleep(&ts, NULL);
+#endif
   }
 
   printf("nbased shutting down...\n");

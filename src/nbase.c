@@ -7,7 +7,14 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <unistd.h>
+#endif
 
 typedef struct db_cache_entry {
   uint64_t hash;
@@ -135,7 +142,7 @@ static char *join_path(const char *dir, const char *file) {
 }
 
 const char *nbase_version(void) {
-  return "1.24.0";
+  return "1.25.0";
 }
 
 const char *nbase_strerror(nbase_status_t status) {
@@ -281,7 +288,13 @@ static uint32_t default_worker_count(uint32_t requested) {
   if (requested > 0U) {
     return requested > 64U ? 64U : requested;
   }
+#ifdef _WIN32
+  SYSTEM_INFO si;
+  GetSystemInfo(&si);
+  long ncpu = (long)si.dwNumberOfProcessors;
+#else
   long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
   if (ncpu <= 1L) {
     return 1U;
   }
@@ -338,7 +351,7 @@ static nbase_status_t db_preserve_corrupt_hnsw(const char *idx_path, char **out_
   if (!backup_path) {
     return NBASE_ERR_NOMEM;
   }
-  long pid = (long)getpid();
+  long pid = nbase_getpid();
   for (uint32_t attempt = 0U; attempt < 100U; attempt++) {
     (void)snprintf(backup_path, path_len + 48U, "%s.corrupt.%ld.%u", idx_path, pid, attempt);
     if (access(backup_path, F_OK) == 0) {

@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0] - 2026-12-25
+
 ### Added & Changed
+- **Native Windows x64 Portability & Cross-Platform Installers (`CMakeLists.txt`, `src/nbase_internal.h`, `src/store.c`, `src/nbase.c`, `src/wal.c`, `src/http_server.c`, `src/json.c`, `apps/nbased.c`, `apps/nbase_cli.c`, `packaging/windows/`, `.github/workflows/release.yml`)**:
+  - Added a zero-dependency Windows compatibility layer (`Winsock2`/`WSAPoll`, `CreateFileMappingA`/`MapViewOfFile`, `MoveFileExA`, `_commit`, `_chsize_s`, `_mkdir`, `GetSystemInfo`, `O_BINARY`, and `getline` fallback for `nbase-cli`), enabling standalone `nbased.exe`, `nbase-cli.exe`, `libnbase.dll`, and `libnbase.a` builds via MinGW-w64.
+  - Added CPack packaging for Linux (`.deb`, `.rpm`, `.tar.gz`) and Windows (`.zip` bundled with `install.ps1` and `install.bat` user installer scripts), and updated the GitHub Actions release workflow to publish both Linux and Windows artifacts.
 - **C++17 `PartitionedDatabase` `uint64_t` Boundary ID Tests (`tests/test_cpp.cpp`)**:
   - Added `test_partitioned_uint64_boundaries` verifying `0`, `UINT64_MAX - 1`, and `UINT64_MAX` across multi-partition LRU eviction (`partition_capacity = 2`, `max_active_partitions = 1`), `list_ids`, `contains_batch`, `get_batch`, `upsert`, `search`, `find_similar`, `search_text`, `search_hybrid`, filtered `extract_relationships`, `delete_by_filter`, `delete_batch`, and reopen persistence.
 - **nbase Studio Rerank Weight Field Limit Parity (`studio/app.js`, `studio/index.html`, `docs/studio.md`, `docs/server.md`, `README.md`)**:

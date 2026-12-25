@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libnbase VERSION 1.24.0 LANGUAGES C)
+project(libnbase VERSION 1.25.0 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -60,16 +60,24 @@ add_library(nbase_obj OBJECT
 
 set_target_properties(nbase_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(nbase_obj PRIVATE _POSIX_C_SOURCE=200809L)
+if(WIN32)
+  target_compile_definitions(nbase_obj PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+endif()
 target_compile_options(nbase_obj PRIVATE ${NBASE_COMPILE_OPTIONS})
 target_include_directories(nbase_obj
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
   PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+set(NBASE_PLATFORM_LIBS "")
+if(WIN32)
+  list(APPEND NBASE_PLATFORM_LIBS ws2_32)
+endif()
+
 add_library(nbase_static STATIC $<TARGET_OBJECTS:nbase_obj>)
 set_target_properties(nbase_static PROPERTIES OUTPUT_NAME nbase)
 target_include_directories(nbase_static PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(nbase_static PRIVATE m Threads::Threads)
+target_link_libraries(nbase_static PUBLIC ${NBASE_PLATFORM_LIBS} PRIVATE m Threads::Threads)
 target_link_options(nbase_static INTERFACE ${NBASE_LINK_OPTIONS})
 
 add_library(nbase_shared SHARED $<TARGET_OBJECTS:nbase_obj>)
@@ -79,7 +87,7 @@ set_target_properties(nbase_shared PROPERTIES
   SOVERSION 1
 )
 target_include_directories(nbase_shared PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(nbase_shared PRIVATE m Threads::Threads)
+target_link_libraries(nbase_shared PRIVATE m Threads::Threads ${NBASE_PLATFORM_LIBS})
 target_link_options(nbase_shared PRIVATE ${NBASE_LINK_OPTIONS})
 
 if(NBASE_BUILD_TESTS)
@@ -183,17 +191,23 @@ endif()
 if(NBASE_BUILD_APPS)
   add_executable(nbased apps/nbased.c)
   target_compile_definitions(nbased PRIVATE _POSIX_C_SOURCE=200809L)
+  if(WIN32)
+    target_compile_definitions(nbased PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+  endif()
   target_compile_options(nbased PRIVATE ${NBASE_COMPILE_OPTIONS})
   target_include_directories(nbased PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-  target_link_libraries(nbased PRIVATE nbase_static m Threads::Threads)
+  target_link_libraries(nbased PRIVATE nbase_static m Threads::Threads ${NBASE_PLATFORM_LIBS})
   target_link_options(nbased PRIVATE ${NBASE_LINK_OPTIONS})
 
   add_executable(nbase_cli apps/nbase_cli.c)
   set_target_properties(nbase_cli PROPERTIES OUTPUT_NAME nbase-cli)
   target_compile_definitions(nbase_cli PRIVATE _POSIX_C_SOURCE=200809L)
+  if(WIN32)
+    target_compile_definitions(nbase_cli PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+  endif()
   target_compile_options(nbase_cli PRIVATE ${NBASE_COMPILE_OPTIONS})
   target_include_directories(nbase_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
-  target_link_libraries(nbase_cli PRIVATE nbase_static m Threads::Threads)
+  target_link_libraries(nbase_cli PRIVATE nbase_static m Threads::Threads ${NBASE_PLATFORM_LIBS})
   target_link_options(nbase_cli PRIVATE ${NBASE_LINK_OPTIONS})
 
   install(TARGETS nbased nbase_cli
@@ -227,11 +241,27 @@ install(TARGETS nbase_static nbase_shared
 install(FILES include/nbase.h include/nbase.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libnbase.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+if(WIN32)
+  install(FILES packaging/windows/install.ps1 packaging/windows/install.bat DESTINATION .)
+endif()
 
 set(CPACK_PACKAGE_NAME "nbase")
 set(CPACK_PACKAGE_VENDOR "n2flowjs")
+set(CPACK_PACKAGE_CONTACT "n2flowjs <opensource@n2flowjs.dev>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Pure-C11/C++17 vector, metadata, graph and full-text database engine")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_FILE_NAME "nbase-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}")
-set(CPACK_GENERATOR "TGZ")
+if(WIN32)
+  set(CPACK_GENERATOR "ZIP")
+else()
+  set(CPACK_GENERATOR "TGZ;DEB;RPM")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "n2flowjs <opensource@n2flowjs.dev>")
+  set(CPACK_DEBIAN_PACKAGE_SECTION "database")
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+  set(CPACK_RPM_PACKAGE_LICENSE "MIT")
+  set(CPACK_RPM_PACKAGE_GROUP "Applications/Databases")
+  set(CPACK_RPM_PACKAGE_RELEASE "1")
+  set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+endif()
 include(CPack)

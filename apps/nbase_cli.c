@@ -9,6 +9,49 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#undef isfinite
+#define isfinite(x) __builtin_isfinite(x)
+static ssize_t nbase_cli_getline(char **lineptr, size_t *n, FILE *fp) {
+  if (!lineptr || !n || !fp) {
+    return -1;
+  }
+  if (*lineptr == NULL || *n == 0U) {
+    *n = 256U;
+    *lineptr = malloc(*n);
+    if (!*lineptr) {
+      return -1;
+    }
+  }
+  size_t pos = 0U;
+  int ch = 0;
+  while ((ch = fgetc(fp)) != EOF) {
+    if (pos + 2U > *n) {
+      if (*n > SIZE_MAX / 2U) {
+        return -1;
+      }
+      size_t new_cap = *n * 2U;
+      char *tmp = realloc(*lineptr, new_cap);
+      if (!tmp) {
+        return -1;
+      }
+      *lineptr = tmp;
+      *n = new_cap;
+    }
+    (*lineptr)[pos++] = (char)ch;
+    if (ch == '\n') {
+      break;
+    }
+  }
+  if (pos == 0U && ch == EOF) {
+    return -1;
+  }
+  (*lineptr)[pos] = '\0';
+  return (ssize_t)pos;
+}
+#define getline nbase_cli_getline
+#endif
+
 #define NBASE_CLI_IMPORT_BATCH 1024U
 
 static void print_usage(const char *prog) {
