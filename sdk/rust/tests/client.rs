@@ -464,3 +464,47 @@ fn patch_clear_text_and_replace_metadata_flags() {
     assert_eq!(body["items"][0]["replaceMetadata"], json!(true));
     assert!(body["items"][0]["text"].is_null());
 }
+
+#[test]
+fn multi_collection_crud_and_scoping() {
+    let server = server(|_| (200, r#"{"success":true}"#.to_string()));
+    let client = NBaseClient::new(&server.url).with_api_key("secret");
+
+    client.list_collections().expect("list collections");
+    client
+        .create_collection("qwen3", 1024, "cosine", Some(128))
+        .expect("create collection");
+    client.get_collection("qwen3").expect("get collection");
+    client
+        .delete_collection("qwen3")
+        .expect("delete collection");
+
+    let scoped = client.collection("qwen3");
+    scoped.stats().expect("scoped stats");
+    scoped
+        .search(&[1.0, 0.0], 3, SearchOptions::default())
+        .expect("scoped search");
+    scoped.health().expect("unscoped health");
+    scoped.list_collections().expect("unscoped list");
+
+    let requests = server.requests.lock().expect("requests lock");
+    let paths: Vec<String> = requests
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    assert_eq!(
+        paths,
+        vec![
+            "GET /api/collections",
+            "POST /api/collections",
+            "GET /api/collections/qwen3",
+            "DELETE /api/collections/qwen3",
+            "GET /api/collections/qwen3/stats",
+            "POST /api/collections/qwen3/search",
+            "GET /health",
+            "GET /api/collections",
+        ]
+    );
+    assert!(client.get_collection("../bad").is_err());
+    assert!(client.create_collection("ok", 0, "cosine", None).is_err());
+}

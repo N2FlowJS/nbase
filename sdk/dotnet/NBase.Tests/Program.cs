@@ -13,6 +13,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("export and import NDJSON", ExportAndImportNdjson),
     ("patch and metadata helpers serialize bodies", PatchAndMetadataHelpers),
     ("rejects non-success statuses without retrying", RejectsRedirects),
+    ("supports multi-collection CRUD and path scoping", MultiCollectionCrudAndScoping),
 };
 
 var failures = 0;
@@ -337,6 +338,39 @@ static async Task<T> ThrowsAsync<T>(Func<Task> action, string context) where T :
         throw new Exception($"{context}: expected {typeof(T).Name}, got {error.GetType().Name}: {error.Message}");
     }
     throw new Exception($"{context}: expected {typeof(T).Name}, no exception was thrown");
+}
+
+static async Task MultiCollectionCrudAndScoping()
+{
+    var handler = new FakeHandler(_ => (HttpStatusCode.OK, "{\"success\":true}"));
+    using var client = new NBaseClient("http://127.0.0.1:1307", "secret", handler: handler);
+    await client.ListCollectionsAsync();
+    await client.CreateCollectionAsync("qwen3", 1024, "cosine", 128);
+    await client.GetCollectionAsync("qwen3");
+    await client.DeleteCollectionAsync("qwen3");
+
+    var scoped = client.WithCollection("qwen3");
+    await scoped.StatsAsync();
+    await scoped.SearchAsync(new[] { 1.0f, 0.0f }, 3);
+    await scoped.HealthAsync();
+    await scoped.ListCollectionsAsync();
+
+    var actual = handler.Requests.Select(r => $"{r.Method} {r.PathAndQuery}").ToArray();
+    var expected = new[]
+    {
+        "GET /api/collections",
+        "POST /api/collections",
+        "GET /api/collections/qwen3",
+        "DELETE /api/collections/qwen3",
+        "GET /api/collections/qwen3/stats",
+        "POST /api/collections/qwen3/search",
+        "GET /health",
+        "GET /api/collections",
+    };
+    if (!actual.SequenceEqual(expected))
+    {
+        throw new InvalidOperationException($"Unexpected paths: {string.Join(", ", actual)}");
+    }
 }
 
 internal sealed record CapturedRequest(
