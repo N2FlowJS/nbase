@@ -75,7 +75,12 @@ typedef struct http_collection {
   char *save_dir;
   bool is_default;
   bool deleting;
+  bool transitioning;
   uint64_t refcount;
+  uint64_t last_used;
+  uint32_t dim;
+  nbase_metric_t metric;
+  uint64_t cached_count;
 } http_collection_t;
 
 struct nbase_http_server {
@@ -128,6 +133,8 @@ struct nbase_http_server {
   size_t collection_count;
   size_t collection_cap;
   char *collections_root;
+  uint32_t max_active_collections;
+  uint64_t coll_lru_clock;
 
   pthread_t accept_thread;
   bool accept_started;
@@ -6105,7 +6112,18 @@ static bool coll_registry_append_locked(
   slot->save_dir = dir_dup;
   slot->is_default = is_default;
   slot->deleting = false;
+  slot->transitioning = false;
   slot->refcount = 0ULL;
+  slot->last_used = ++srv->coll_lru_clock;
+  if (db != NULL) {
+    nbase_stats_t st;
+    memset(&st, 0, sizeof(st));
+    if (nbase_stats(db, &st) == NBASE_OK) {
+      slot->dim = st.dim;
+      slot->metric = st.metric;
+      slot->cached_count = st.active_vectors;
+    }
+  }
   return true;
 }
 
@@ -6121,18 +6139,133 @@ static http_collection_t *coll_find_locked(nbase_http_server_t *srv, const char 
   return NULL;
 }
 
+static void coll_evict_lru_locked(nbase_http_server_t *srv, const char *skip_name) {
+  if (srv->max_active_collections == 0U) {
+    return;
+  }
+  while (true) {
+    size_t loaded_nondef = 0U;
+    size_t victim_idx = SIZE_MAX;
+    uint64_t oldest = UINT64_MAX;
+    for (size_t i = 0U; i < srv->collection_count; i++) {
+      http_collection_t *c = &srv->collections[i];
+      if (c->is_default || c->deleting || c->db == NULL) {
+        continue;
+      }
+      loaded_nondef++;
+      if (c->save_dir != NULL && !c->transitioning && c->refcount == 0ULL &&
+          (!skip_name || strcmp(c->name, skip_name) != 0) && c->last_used < oldest) {
+        oldest = c->last_used;
+        victim_idx = i;
+      }
+    }
+    if (loaded_nondef <= (size_t)srv->max_active_collections || victim_idx == SIZE_MAX) {
+      break;
+    }
+    http_collection_t *v = &srv->collections[victim_idx];
+    char *vname = dup_cstr(v->name);
+    nbase_db_t *vdb = v->db;
+    nbase_stats_t vst;
+    memset(&vst, 0, sizeof(vst));
+    if (nbase_stats(vdb, &vst) == NBASE_OK) {
+      v->dim = vst.dim;
+      v->metric = vst.metric;
+      v->cached_count = vst.active_vectors;
+    }
+    v->db = NULL;
+    v->transitioning = true;
+    pthread_mutex_unlock(&srv->coll_lock);
+
+    (void)nbase_wal_checkpoint(vdb);
+    nbase_close(vdb);
+
+    pthread_mutex_lock(&srv->coll_lock);
+    if (vname) {
+      http_collection_t *v2 = coll_find_locked(srv, vname, NULL);
+      if (v2) {
+        v2->transitioning = false;
+      }
+      free(vname);
+    }
+    pthread_cond_broadcast(&srv->coll_cond);
+  }
+}
+
 static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t **out_db, const char **out_dir) {
   pthread_mutex_lock(&srv->coll_lock);
-  http_collection_t *col = coll_find_locked(srv, name, NULL);
-  if (!col || col->deleting) {
+  while (true) {
+    http_collection_t *col = coll_find_locked(srv, name, NULL);
+    if (!col || col->deleting) {
+      pthread_mutex_unlock(&srv->coll_lock);
+      return false;
+    }
+    if (col->transitioning) {
+      pthread_cond_wait(&srv->coll_cond, &srv->coll_lock);
+      continue;
+    }
+    if (col->db == NULL) {
+      if (!col->save_dir) {
+        pthread_mutex_unlock(&srv->coll_lock);
+        return false;
+      }
+      char *dir_copy = dup_cstr(col->save_dir);
+      if (!dir_copy) {
+        pthread_mutex_unlock(&srv->coll_lock);
+        return false;
+      }
+      col->transitioning = true;
+      pthread_mutex_unlock(&srv->coll_lock);
+
+      nbase_db_t *reopened = NULL;
+      nbase_status_t st = nbase_open_wal(dir_copy, &reopened);
+      free(dir_copy);
+
+      pthread_mutex_lock(&srv->coll_lock);
+      col = coll_find_locked(srv, name, NULL);
+      if (!col) {
+        if (reopened) {
+          nbase_close(reopened);
+        }
+        pthread_cond_broadcast(&srv->coll_cond);
+        pthread_mutex_unlock(&srv->coll_lock);
+        return false;
+      }
+      col->transitioning = false;
+      if (st != NBASE_OK || !reopened) {
+        if (reopened) {
+          nbase_close(reopened);
+        }
+        pthread_cond_broadcast(&srv->coll_cond);
+        pthread_mutex_unlock(&srv->coll_lock);
+        return false;
+      }
+      col->db = reopened;
+      nbase_stats_t rst;
+      memset(&rst, 0, sizeof(rst));
+      if (nbase_stats(reopened, &rst) == NBASE_OK) {
+        col->dim = rst.dim;
+        col->metric = rst.metric;
+        col->cached_count = rst.active_vectors;
+      }
+      pthread_cond_broadcast(&srv->coll_cond);
+      if (col->deleting) {
+        pthread_mutex_unlock(&srv->coll_lock);
+        return false;
+      }
+    }
+    col->refcount++;
+    col->last_used = ++srv->coll_lru_clock;
+    coll_evict_lru_locked(srv, name);
+    col = coll_find_locked(srv, name, NULL);
+    if (!col || !col->db) {
+      pthread_mutex_unlock(&srv->coll_lock);
+      return false;
+    }
+    *out_db = col->db;
+    *out_dir = col->save_dir;
     pthread_mutex_unlock(&srv->coll_lock);
-    return false;
+    return true;
   }
-  col->refcount++;
-  *out_db = col->db;
-  *out_dir = col->save_dir;
-  pthread_mutex_unlock(&srv->coll_lock);
-  return true;
 }
 
 static void coll_release(nbase_http_server_t *srv, const char *name) {
@@ -6235,22 +6368,35 @@ static void coll_load_existing(nbase_http_server_t *srv) {
 #endif
 }
 
-static void append_collection_json(nbase_sbuf_t *sb, const char *name, bool is_default, nbase_db_t *db) {
-  nbase_stats_t st;
-  memset(&st, 0, sizeof(st));
-  (void)nbase_stats(db, &st);
+static void append_collection_json(nbase_sbuf_t *sb, const http_collection_t *col) {
+  uint32_t dim = col->dim;
+  nbase_metric_t metric = col->metric;
+  uint64_t count = col->cached_count;
+  uint64_t mem = 0ULL;
+  bool loaded = (col->db != NULL);
+  if (loaded) {
+    nbase_stats_t st;
+    memset(&st, 0, sizeof(st));
+    if (nbase_stats(col->db, &st) == NBASE_OK) {
+      dim = st.dim;
+      metric = st.metric;
+      count = st.active_vectors;
+      mem = st.memory_bytes;
+    }
+  }
   nbase_sbuf_append(sb, "{\"name\":");
-  nbase_sbuf_append_json_str(sb, name);
+  nbase_sbuf_append_json_str(sb, col->name);
   nbase_sbuf_appendf(
       sb,
       ",\"dim\":%u,\"metric\":\"%s\",\"count\":%llu,\"active_vectors\":%llu,"
-      "\"memory_bytes\":%llu,\"is_default\":%s}",
-      st.dim,
-      metric_name_str(st.metric),
-      (unsigned long long)st.active_vectors,
-      (unsigned long long)st.active_vectors,
-      (unsigned long long)st.memory_bytes,
-      is_default ? "true" : "false");
+      "\"memory_bytes\":%llu,\"loaded\":%s,\"is_default\":%s}",
+      dim,
+      metric_name_str(metric),
+      (unsigned long long)count,
+      (unsigned long long)count,
+      (unsigned long long)mem,
+      loaded ? "true" : "false",
+      col->is_default ? "true" : "false");
 }
 
 static void handle_collections_list(const http_conn_t *c) {
@@ -6268,7 +6414,7 @@ static void handle_collections_list(const http_conn_t *c) {
     if (emitted > 0U) {
       nbase_sbuf_append(&sb, ",");
     }
-    append_collection_json(&sb, srv->collections[i].name, srv->collections[i].is_default, srv->collections[i].db);
+    append_collection_json(&sb, &srv->collections[i]);
     emitted++;
   }
   pthread_mutex_unlock(&srv->coll_lock);
@@ -6389,9 +6535,23 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
     return;
   }
   bool added = coll_registry_append_locked(srv, name_buf, cdb, coll_dir, false);
+  if (added) {
+    coll_evict_lru_locked(srv, name_buf);
+  }
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  if (added) {
+    http_collection_t *created_col = coll_find_locked(srv, name_buf, NULL);
+    nbase_sbuf_append(&sb, "{\"success\":true,\"collection\":");
+    if (created_col) {
+      append_collection_json(&sb, created_col);
+    }
+    nbase_sbuf_append(&sb, "}");
+  }
   pthread_mutex_unlock(&srv->coll_lock);
 
   if (!added) {
+    nbase_sbuf_free(&sb);
     nbase_close(cdb);
     if (coll_dir) {
       coll_remove_dir_recursive(coll_dir);
@@ -6402,31 +6562,26 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
   }
   free(coll_dir);
 
-  nbase_sbuf_t sb;
-  nbase_sbuf_init(&sb);
-  nbase_sbuf_append(&sb, "{\"success\":true,\"collection\":");
-  append_collection_json(&sb, name_buf, false, cdb);
-  nbase_sbuf_append(&sb, "}");
   send_sbuf_json(c, 201, &sb);
   nbase_sbuf_free(&sb);
 }
 
 static void handle_collection_get(const http_conn_t *c, const char *name) {
   nbase_http_server_t *srv = c->srv;
-  nbase_db_t *cdb = NULL;
-  const char *cdir = NULL;
-  if (!coll_acquire(srv, name, &cdb, &cdir)) {
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  pthread_mutex_lock(&srv->coll_lock);
+  http_collection_t *col = coll_find_locked(srv, name, NULL);
+  if (!col || col->deleting) {
+    pthread_mutex_unlock(&srv->coll_lock);
+    nbase_sbuf_free(&sb);
     send_error_json(c, 404, "collection not found");
     return;
   }
-  (void)cdir;
-  bool is_def = (strcmp(name, "default") == 0);
-  nbase_sbuf_t sb;
-  nbase_sbuf_init(&sb);
   nbase_sbuf_append(&sb, "{\"success\":true,\"collection\":");
-  append_collection_json(&sb, name, is_def, cdb);
+  append_collection_json(&sb, col);
   nbase_sbuf_append(&sb, "}");
-  coll_release(srv, name);
+  pthread_mutex_unlock(&srv->coll_lock);
   send_sbuf_json(c, 200, &sb);
   nbase_sbuf_free(&sb);
 }
@@ -6446,7 +6601,7 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
     return;
   }
   col->deleting = true;
-  while (col->refcount > 0ULL) {
+  while (col->refcount > 0ULL || col->transitioning) {
     pthread_cond_wait(&srv->coll_cond, &srv->coll_lock);
     col = coll_find_locked(srv, name, &idx);
     if (!col) {
@@ -6464,7 +6619,9 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
   srv->collection_count--;
   pthread_mutex_unlock(&srv->coll_lock);
 
-  nbase_close(old_db);
+  if (old_db) {
+    nbase_close(old_db);
+  }
   if (old_dir) {
     coll_remove_dir_recursive(old_dir);
     free(old_dir);
@@ -7565,6 +7722,7 @@ nbase_http_config_t nbase_http_config_default(void) {
   cfg.max_requests_per_sec = 0U;
   cfg.cors_origin = NULL;
   cfg.studio_dir = NULL;
+  cfg.max_active_collections = 0U;
   return cfg;
 }
 
@@ -7677,6 +7835,7 @@ nbase_status_t nbase_http_server_start(
   srv->max_response_bytes = max_response;
   srv->socket_timeout_ms = timeout_ms;
   srv->max_rps = eff.max_requests_per_sec;
+  srv->max_active_collections = eff.max_active_collections;
   srv->worker_threads = wtids;
 
   atomic_init(&srv->req_total, 0ULL);
@@ -7736,6 +7895,9 @@ nbase_status_t nbase_http_server_start(
     return NBASE_ERR_NOMEM;
   }
   coll_load_existing(srv);
+  pthread_mutex_lock(&srv->coll_lock);
+  coll_evict_lru_locked(srv, NULL);
+  pthread_mutex_unlock(&srv->coll_lock);
 
   for (uint32_t t = 0U; t < workers; t++) {
     if (pthread_create(&srv->worker_threads[t], NULL, worker_loop, srv) != 0) {

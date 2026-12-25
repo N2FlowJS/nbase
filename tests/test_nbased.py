@@ -2417,6 +2417,64 @@ class NbasedIntegrationTests(unittest.TestCase):
 
                 self.assertEqual(proc2.stop(signal.SIGTERM), 0, msg=proc2.stderr)
 
+    def test_multi_collection_lru_eviction_and_lazy_reload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with NbasedProcess(
+                ["--dim", "3", "--data-dir", tmpdir, "--max-active-collections", "1"]
+            ) as proc:
+                port = proc.wait_ready()
+
+                # Create c1 (dim=4) and insert vector
+                code, _, _ = request_json(
+                    port, "POST", "/api/collections", payload={"name": "c1", "dim": 4, "metric": "cosine"}
+                )
+                self.assertEqual(code, 201)
+                code, _, _ = request_json(
+                    port, "POST", "/api/collections/c1/vectors",
+                    payload={"id": 1, "vector": [1.0, 0.0, 0.0, 0.0], "text": "from c1"}
+                )
+                self.assertEqual(code, 201)
+
+                # Create c2 (dim=2) -> should evict c1 (max_active_collections=1)
+                code, _, _ = request_json(
+                    port, "POST", "/api/collections", payload={"name": "c2", "dim": 2, "metric": "euclidean"}
+                )
+                self.assertEqual(code, 201)
+                code, _, _ = request_json(
+                    port, "POST", "/api/collections/c2/vectors",
+                    payload={"id": 2, "vector": [0.5, 0.5], "text": "from c2"}
+                )
+                self.assertEqual(code, 201)
+
+                # Listing must show c1 unloaded (preserving dim/count) and c2 loaded
+                code, _, listed = request_json(port, "GET", "/api/collections")
+                self.assertEqual(code, 200)
+                by_name = {c["name"]: c for c in listed["collections"]}
+                self.assertTrue(by_name["default"]["loaded"])
+                self.assertFalse(by_name["c1"]["loaded"])
+                self.assertEqual(by_name["c1"]["dim"], 4)
+                self.assertEqual(by_name["c1"]["count"], 1)
+                self.assertTrue(by_name["c2"]["loaded"])
+
+                # Accessing c1 lazily reloads it and evicts c2
+                code, _, rec1 = request_json(port, "GET", "/api/collections/c1/vectors/1?includeText=true")
+                self.assertEqual(code, 200)
+                self.assertEqual(rec1["text"], "from c1")
+
+                code, _, listed2 = request_json(port, "GET", "/api/collections")
+                self.assertEqual(code, 200)
+                by_name2 = {c["name"]: c for c in listed2["collections"]}
+                self.assertTrue(by_name2["c1"]["loaded"])
+                self.assertFalse(by_name2["c2"]["loaded"])
+                self.assertEqual(by_name2["c2"]["dim"], 2)
+                self.assertEqual(by_name2["c2"]["count"], 1)
+
+                # Delete unloaded collection c2 cleanly
+                code, _, _ = request_json(port, "DELETE", "/api/collections/c2")
+                self.assertEqual(code, 200)
+
+                self.assertEqual(proc.stop(signal.SIGTERM), 0, msg=proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

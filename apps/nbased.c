@@ -53,6 +53,7 @@ static void print_usage(const char *prog) {
       "  --rate-limit <rps>   Max /api/* requests per sec (env NBASE_RATE_LIMIT, 0=off)\n"
       "  --cors-origin <orig> CORS Access-Control-Allow-Origin (env NBASE_CORS_ORIGIN / NBASE_CORS_ORIGINS)\n"
       "  --studio-dir <dir>   Serve nbase Studio static files from directory (env NBASE_STUDIO_DIR)\n"
+      "  --max-active-collections <n> Max loaded non-default collections in RAM (env NBASE_MAX_ACTIVE_COLLECTIONS, 0=unlimited)\n"
       "  --version            Print version and exit\n"
       "  --help               Show this help\n",
       prog);
@@ -135,6 +136,7 @@ int main(int argc, char **argv) {
   const char *rl_env = getenv_nonempty("NBASE_RATE_LIMIT", NULL);
   const char *cors_origin = getenv_nonempty("NBASE_CORS_ORIGIN", "NBASE_CORS_ORIGINS");
   const char *studio_dir = getenv_nonempty("NBASE_STUDIO_DIR", NULL);
+  const char *max_colls_env = getenv_nonempty("NBASE_MAX_ACTIVE_COLLECTIONS", NULL);
 
   if (!host || host[0] == '\0') {
     host = "127.0.0.1";
@@ -187,6 +189,14 @@ int main(int argc, char **argv) {
   if (rl_env && rl_env[0] != '\0') {
     if (!parse_u32_arg(rl_env, &rate_limit)) {
       fprintf(stderr, "Invalid NBASE_RATE_LIMIT: %s\n", rl_env);
+      return 1;
+    }
+  }
+
+  uint32_t max_active_collections = 0U;
+  if (max_colls_env && max_colls_env[0] != '\0') {
+    if (!parse_u32_arg(max_colls_env, &max_active_collections)) {
+      fprintf(stderr, "Invalid NBASE_MAX_ACTIVE_COLLECTIONS: %s\n", max_colls_env);
       return 1;
     }
   }
@@ -250,6 +260,11 @@ int main(int argc, char **argv) {
       cors_origin = argv[++i];
     } else if (strcmp(argv[i], "--studio-dir") == 0) {
       studio_dir = argv[++i];
+    } else if (strcmp(argv[i], "--max-active-collections") == 0) {
+      if (!parse_u32_arg(argv[++i], &max_active_collections)) {
+        fprintf(stderr, "Invalid --max-active-collections\n");
+        return 1;
+      }
     } else {
       fprintf(stderr, "Unknown option: %s\n", argv[i]);
       print_usage(argv[0]);
@@ -350,6 +365,7 @@ int main(int argc, char **argv) {
   hcfg.max_requests_per_sec = rate_limit;
   hcfg.cors_origin = (cors_origin && cors_origin[0] != '\0') ? cors_origin : NULL;
   hcfg.studio_dir = (studio_dir && studio_dir[0] != '\0') ? studio_dir : NULL;
+  hcfg.max_active_collections = max_active_collections;
 
   nbase_http_server_t *srv = NULL;
   nbase_status_t st = nbase_http_server_start(db, &hcfg, &srv);

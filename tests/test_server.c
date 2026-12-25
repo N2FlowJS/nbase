@@ -4012,8 +4012,99 @@ static void test_http_server_import_export_edge_cases(void) {
   nbase_close(db);
 }
 
+static void test_http_server_collections_lru_and_lazy_reload(void) {
+  char tmpdir[256];
+  ASSERT_TRUE(test_make_tmpdir(tmpdir, sizeof(tmpdir)));
+
+  nbase_config_t cfg = nbase_config_default(3U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, tmpdir), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = tmpdir;
+  hcfg.max_active_collections = 1U;
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+
+  http_resp_t r;
+
+  /* Create c1 (dim=4) and insert 1 vector */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL, "{\"name\":\"c1\",\"dim\":4,\"metric\":\"cosine\"}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/c1/vectors", NULL,
+                       "{\"id\":10,\"vector\":[1,0,0,0],\"text\":\"hello c1\"}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  /* Create c2 (dim=2) -> evicts c1 because max_active_collections == 1 */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL, "{\"name\":\"c2\",\"dim\":2,\"metric\":\"euclidean\"}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/c2/vectors", NULL,
+                       "{\"id\":20,\"vector\":[0.5,0.5],\"text\":\"hello c2\"}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  /* c1 is unloaded while keeping its cached dim/count metadata */
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c1", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"loaded\":false") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"dim\":4") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"loaded\":true") != NULL);
+  free(r.body);
+
+  /* Reading c1 lazily reloads it and evicts c2 */
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c1/vectors/10?includeText=true", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "hello c1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c1", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"loaded\":true") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"loaded\":false") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"dim\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":1") != NULL);
+  free(r.body);
+
+  /* Delete unloaded collection c2 cleanly */
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/c2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/c2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  /* default cannot be deleted */
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/default", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+  test_rm_rf(tmpdir);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
+  RUN_TEST(test_http_server_collections_lru_and_lazy_reload);
   RUN_TEST(test_http_server_concurrent_clients_tsan);
   RUN_TEST(test_http_server_cors_and_ratelimit);
   RUN_TEST(test_http_server_keepalive_and_hybrid);
