@@ -907,6 +907,109 @@ bool test_partitioned_database() {
   return true;
 }
 
+bool test_partitioned_uint64_boundaries() {
+  TempDir tmp;
+  CPP_CHECK(tmp.valid());
+
+  const uint32_t dim = 3U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.metric = NBASE_METRIC_COSINE;
+  cfg.seed = 9001ULL;
+  cfg.partition_capacity = 2ULL;
+  cfg.max_active_partitions = 1U;
+
+  const uint64_t umax = std::numeric_limits<uint64_t>::max();
+  const uint64_t umax_m1 = umax - 1ULL;
+  const std::string pdb_dir = tmp.path() + "/pdb_u64";
+
+  nbase::PartitionedDatabase pdb = nbase::PartitionedDatabase::open(pdb_dir, cfg);
+  pdb.add(0ULL, std::vector<float>{1.0f, 0.0f, 0.0f});
+  pdb.add(10ULL, std::vector<float>{0.0f, 1.0f, 0.0f});
+  pdb.add(umax_m1, std::vector<float>{0.5f, 0.5f, 0.0f});
+  pdb.add(umax, std::vector<float>{0.99f, 0.01f, 0.0f});
+
+  nbase_meta_field_t mf_edge[2] = {
+      make_str_field("tier", "edge"),
+      make_bool_field("keep", true),
+  };
+  nbase_meta_field_t mf_mid = make_str_field("tier", "mid");
+  nbase_meta_field_t mf_drop = make_str_field("tier", "drop");
+  pdb.set_meta(0ULL, mf_edge, 2U);
+  pdb.set_meta(10ULL, &mf_mid, 1U);
+  pdb.set_meta(umax_m1, &mf_drop, 1U);
+  pdb.set_meta(umax, mf_edge, 2U);
+
+  pdb.set_text(0ULL, "cpp boundary zero consensus");
+  pdb.set_text(10ULL, "cpp middle vector");
+  pdb.set_text(umax_m1, "cpp drop near max");
+  pdb.set_text(umax, "cpp boundary max consensus");
+
+  pdb.upsert(umax, std::vector<float>{0.95f, 0.05f, 0.0f});
+
+  uint64_t total_ids = 0ULL;
+  std::vector<uint64_t> ids = pdb.list_ids(0ULL, 10U, &total_ids);
+  CPP_CHECK(total_ids == 4ULL && ids.size() == 4U);
+  CPP_CHECK(ids[0] == 0ULL && ids[1] == 10ULL && ids[2] == umax_m1 && ids[3] == umax);
+
+  uint32_t exist_cnt = 0U;
+  std::vector<bool> cb = pdb.contains_batch({0ULL, umax, 999ULL}, &exist_cnt);
+  CPP_CHECK(exist_cnt == 2U && cb == (std::vector<bool>{true, true, false}));
+
+  std::vector<float> bvecs;
+  std::vector<bool> bfound;
+  pdb.get_batch({0ULL, umax, 999ULL}, dim, bvecs, bfound);
+  CPP_CHECK(bfound == (std::vector<bool>{true, true, false}));
+  CPP_CHECK(bvecs.size() == 9U && std::fabs(bvecs[0] - 1.0f) < 1e-6f &&
+            std::fabs(bvecs[3] - 0.95f) < 1e-5f);
+
+  nbase_pdb_search_opts_t sopts = nbase_pdb_search_opts_default();
+  sopts.search_all_partitions = true;
+  auto sres = pdb.search(std::vector<float>{1.0f, 0.0f, 0.0f}, 2U, &sopts);
+  CPP_CHECK(sres.size() == 2U && sres[0].id == 0ULL && sres[1].id == umax);
+
+  auto sim = pdb.find_similar(umax, 2U, &sopts);
+  CPP_CHECK(sim.size() == 2U && sim[0].id == 0ULL);
+
+  auto thits = pdb.search_text("consensus", 4U, &sopts);
+  CPP_CHECK(thits.size() == 2U &&
+            ((thits[0].id == 0ULL && thits[1].id == umax) ||
+             (thits[0].id == umax && thits[1].id == 0ULL)));
+
+  auto hhits = pdb.search_hybrid(
+      std::vector<float>{1.0f, 0.0f, 0.0f}, "consensus", 2U, 0.5f, 60.0f, &sopts);
+  CPP_CHECK(hhits.size() == 2U && hhits[0].id == 0ULL && hhits[1].id == umax);
+
+  nbase_meta_cond_t edge_cond = make_str_cond("tier", NBASE_OP_EQ, "edge");
+  nbase_meta_filter_t edge_flt = {&edge_cond, 1U};
+  nbase_pdb_search_opts_t eopts = nbase_pdb_search_opts_default();
+  eopts.search_all_partitions = true;
+  eopts.search.meta_filter = &edge_flt;
+  std::vector<nbase_edge_t> edges = pdb.extract_relationships(1U, 0.25f, &eopts);
+  CPP_CHECK(edges.size() == 1U &&
+            ((edges[0].src_id == 0ULL && edges[0].dst_id == umax) ||
+             (edges[0].src_id == umax && edges[0].dst_id == 0ULL)));
+
+  nbase_pdb_stats_t st_before = pdb.stats();
+  CPP_CHECK(st_before.eviction_count >= 1ULL && st_before.total_partitions == 2ULL);
+  pdb.save();
+  pdb.reset();
+
+  nbase::PartitionedDatabase reopened = nbase::PartitionedDatabase::open(pdb_dir, cfg);
+  nbase_meta_cond_t drop_cond = make_str_cond("tier", NBASE_OP_EQ, "drop");
+  nbase_meta_filter_t drop_flt = {&drop_cond, 1U};
+  CPP_CHECK(reopened.delete_by_filter(drop_flt) == 1U);
+  CPP_CHECK(reopened.delete_batch({0ULL, 10ULL}) == 2U);
+  reopened.save();
+  reopened.reset();
+
+  nbase::PartitionedDatabase final_pdb = nbase::PartitionedDatabase::open(pdb_dir, cfg);
+  CPP_CHECK(final_pdb.count() == 1ULL);
+  CPP_CHECK(final_pdb.contains(umax) && !final_pdb.contains(0ULL) && !final_pdb.contains(umax_m1));
+  CPP_CHECK(final_pdb.get_meta(umax, "keep").b);
+  CPP_CHECK(final_pdb.get_text(umax) == "cpp boundary max consensus");
+  return true;
+}
+
 bool test_clustered_database() {
   TempDir tmp;
   CPP_CHECK(tmp.valid());
@@ -1614,6 +1717,7 @@ int main() {
   run_test("test_database_raii_crud_search_meta_text_and_wal",
            test_database_raii_crud_search_meta_text_and_wal);
   run_test("test_partitioned_database", test_partitioned_database);
+  run_test("test_partitioned_uint64_boundaries", test_partitioned_uint64_boundaries);
   run_test("test_clustered_database", test_clustered_database);
   run_test("test_ivfpq_and_lsh", test_ivfpq_and_lsh);
   run_test("test_quantizers_bm25_and_http_server", test_quantizers_bm25_and_http_server);
