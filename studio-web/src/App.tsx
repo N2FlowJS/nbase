@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  Check,
   Code2,
+  Copy,
   Database,
   Download,
+  Edit3,
   Layers,
+  Menu,
   Plus,
   RefreshCw,
   Search,
   Settings,
+  Shuffle,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   apiRequest,
@@ -37,11 +43,31 @@ const METRICS = [
   "hamming",
 ];
 
+const API_PRESETS: Array<{ label: string; method: string; path: string; body?: string }> = [
+  { label: "Health", method: "GET", path: "/health" },
+  { label: "Stats", method: "GET", path: "/stats" },
+  { label: "Metrics", method: "GET", path: "/metrics" },
+  { label: "Collections", method: "GET", path: "/api/collections" },
+  { label: "List Vectors", method: "GET", path: "/api/vectors?limit=10&includeMetadata=true&includeText=true" },
+  { label: "Search", method: "POST", path: "/api/search", body: '{\n  "query": [0.1, 0.2, 0.3],\n  "k": 5,\n  "includeMetadata": true,\n  "includeText": true\n}' },
+  { label: "Save", method: "POST", path: "/api/admin/save" },
+  { label: "Check Update", method: "GET", path: "/api/admin/update?tag=latest" },
+];
+
+function generateRandomVector(dim: number): string {
+  const safeDim = dim > 0 && dim <= 65536 ? dim : 3;
+  const arr = Array.from({ length: safeDim }, () => Number((Math.random() * 2 - 1).toFixed(4)));
+  const norm = Math.sqrt(arr.reduce((s, v) => s + v * v, 0)) || 1;
+  return JSON.stringify(arr.map((v) => Number((v / norm).toFixed(4))));
+}
+
 export default function App() {
   const [page, setPage] = useState<Page>("overview");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [baseUrl, setBaseUrl] = useState<string>(() => localStorage.getItem("nbase-url") || window.location.origin);
   const [apiKey, setApiKey] = useState<string>(() => sessionStorage.getItem("nbase-api-key") || "");
   const [collection, setCollection] = useState<string>(() => localStorage.getItem("nbase-collection") || "default");
+  const [refreshSec, setRefreshSec] = useState<number>(() => Number(localStorage.getItem("nbase-refresh-sec") || "30"));
 
   const [connected, setConnected] = useState(false);
   const [connError, setConnError] = useState("");
@@ -49,16 +75,23 @@ export default function App() {
   const [stats, setStats] = useState<StatsInfo | null>(null);
   const [collections, setCollections] = useState<CollectionInfo[]>([]);
   const [metricsRaw, setMetricsRaw] = useState("");
-  const [toast, setToast] = useState("");
+  const [metricsFilter, setMetricsFilter] = useState("");
+  const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
+  const [copiedKey, setCopiedKey] = useState("");
 
   // Vectors state
   const [vectors, setVectors] = useState<VectorRecord[]>([]);
   const [vecTotal, setVecTotal] = useState(0);
   const [vecOffset, setVecOffset] = useState(0);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [vecLookupId, setVecLookupId] = useState("");
   const [vecIdInput, setVecIdInput] = useState("1");
   const [vecJsonInput, setVecJsonInput] = useState("[0.1, 0.2, 0.3]");
   const [vecMetaInput, setVecMetaInput] = useState("");
   const [vecTextInput, setVecTextInput] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importing, setImporting] = useState(false);
 
   // Collections create form
   const [newColName, setNewColName] = useState("");
@@ -66,9 +99,12 @@ export default function App() {
   const [newColMetric, setNewColMetric] = useState("cosine");
 
   // Search state
-  const [searchMode, setSearchMode] = useState<"vector" | "text" | "hybrid">("vector");
+  const [searchMode, setSearchMode] = useState<"vector" | "text" | "hybrid" | "similar">("vector");
   const [searchVec, setSearchVec] = useState("[0.1, 0.2, 0.3]");
   const [searchText, setSearchText] = useState("");
+  const [searchSimilarId, setSearchSimilarId] = useState("");
+  const [searchFilter, setSearchFilter] = useState("");
+  const [searchMaxDist, setSearchMaxDist] = useState("");
   const [searchK, setSearchK] = useState(10);
   const [searchAlpha, setSearchAlpha] = useState(0.5);
   const [searchResults, setSearchResults] = useState<VectorRecord[]>([]);
@@ -83,13 +119,24 @@ export default function App() {
   // API explorer state
   const [reqMethod, setReqMethod] = useState("GET");
   const [reqPath, setReqPath] = useState("/stats");
+  const [reqScopeCol, setReqScopeCol] = useState(true);
   const [reqBody, setReqBody] = useState("");
   const [reqOutput, setReqOutput] = useState("");
   const [reqStatus, setReqStatus] = useState("");
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? "" : cur)), 3200);
+  const showToast = (msg: string, kind: "ok" | "err" = "ok") => {
+    setToast({ msg, kind });
+    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3400);
+  };
+
+  const copyText = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((c) => (c === key ? "" : c)), 1500);
+    } catch {
+      showToast("Clipboard permission denied", "err");
+    }
   };
 
   const api = useCallback(
@@ -133,8 +180,9 @@ export default function App() {
         );
         setVectors(Array.isArray(res.results) ? res.results : []);
         setVecTotal(Number(res.total || 0));
+        setSelectedIds([]);
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "Failed to load vectors");
+        showToast(err instanceof Error ? err.message : "Failed to load vectors", "err");
       }
     },
     [api, vecOffset]
@@ -142,9 +190,10 @@ export default function App() {
 
   useEffect(() => {
     loadAll();
-    const timer = setInterval(loadAll, 30000);
+    if (refreshSec <= 0) return;
+    const timer = setInterval(loadAll, refreshSec * 1000);
     return () => clearInterval(timer);
-  }, [loadAll]);
+  }, [loadAll, refreshSec]);
 
   useEffect(() => {
     if (page === "vectors" && connected) {
@@ -155,17 +204,18 @@ export default function App() {
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      const name = newColName.trim();
       await apiRequest(baseUrl, apiKey, "/api/collections", {
         method: "POST",
-        body: JSON.stringify({ name: newColName.trim(), dim: Number(newColDim), metric: newColMetric }),
+        body: JSON.stringify({ name, dim: Number(newColDim), metric: newColMetric }),
       });
-      showToast(`Created collection "${newColName.trim()}" (${newColDim}d)`);
-      setCollection(newColName.trim());
-      localStorage.setItem("nbase-collection", newColName.trim());
+      showToast(`Created collection "${name}" (${newColDim}d)`);
+      setCollection(name);
+      localStorage.setItem("nbase-collection", name);
       setNewColName("");
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Failed to create collection");
+      showToast(err instanceof Error ? err.message : "Failed to create collection", "err");
     }
   };
 
@@ -181,7 +231,7 @@ export default function App() {
       }
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Failed to delete collection");
+      showToast(err instanceof Error ? err.message : "Failed to delete collection", "err");
     }
   };
 
@@ -198,8 +248,36 @@ export default function App() {
       showToast(`Saved vector #${vecIdInput}`);
       await Promise.all([loadAll(), loadVectors(vecOffset)]);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Invalid vector/metadata JSON");
+      showToast(err instanceof Error ? err.message : "Invalid vector/metadata JSON", "err");
     }
+  };
+
+  const handleLookupVector = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = vecLookupId.trim();
+    if (!id) {
+      await loadVectors(0);
+      return;
+    }
+    try {
+      const rec = await api<VectorRecord>(
+        `/api/vectors/${encodeURIComponent(id)}?includeVectors=true&includeMetadata=true&includeText=true`
+      );
+      setVectors([rec]);
+      setVecTotal(1);
+      setSelectedIds([]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : `Vector #${id} not found`, "err");
+    }
+  };
+
+  const handleEditVector = (v: VectorRecord) => {
+    setVecIdInput(String(v.id));
+    setVecJsonInput(v.vector ? JSON.stringify(v.vector) : "[]");
+    setVecMetaInput(v.metadata ? JSON.stringify(v.metadata) : "");
+    setVecTextInput(v.text || "");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    showToast(`Loaded vector #${v.id} into form`);
   };
 
   const handleDeleteVector = async (id: string | number) => {
@@ -208,8 +286,53 @@ export default function App() {
       showToast(`Deleted vector #${id}`);
       await Promise.all([loadAll(), loadVectors(vecOffset)]);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Failed to delete vector");
+      showToast(err instanceof Error ? err.message : "Failed to delete vector", "err");
     }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    if (!window.confirm(`Delete ${selectedIds.length} selected vector(s)?`)) return;
+    try {
+      await api("/api/vectors/delete-batch", {
+        method: "POST",
+        body: JSON.stringify({ ids: selectedIds.map((id) => Number(id)) }),
+      });
+      showToast(`Deleted ${selectedIds.length} vector(s)`);
+      setSelectedIds([]);
+      await Promise.all([loadAll(), loadVectors(vecOffset)]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Bulk delete failed", "err");
+    }
+  };
+
+  const handleImportSubmit = async () => {
+    if (!importText.trim()) return;
+    setImporting(true);
+    try {
+      const res = await api<{ imported?: number; failed?: number }>("/api/vectors/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-ndjson" },
+        body: importText,
+      });
+      showToast(`Imported ${res.imported ?? 0} record(s)${res.failed ? `, ${res.failed} failed` : ""}`);
+      setImportText("");
+      setImportOpen(false);
+      await Promise.all([loadAll(), loadVectors(0)]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Import failed", "err");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setImportText(text);
+    setImportOpen(true);
+    e.target.value = "";
   };
 
   const handleExport = async () => {
@@ -224,8 +347,9 @@ export default function App() {
       a.download = `nbase-${collection}.ndjson`;
       a.click();
       URL.revokeObjectURL(a.href);
+      showToast(`Exported nbase-${collection}.ndjson`);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Export failed");
+      showToast(err instanceof Error ? err.message : "Export failed", "err");
     }
   };
 
@@ -233,21 +357,29 @@ export default function App() {
     e.preventDefault();
     const t0 = performance.now();
     try {
+      const extra: Record<string, unknown> = {
+        k: Number(searchK),
+        includeMetadata: true,
+        includeText: true,
+      };
+      if (searchFilter.trim()) extra.filter = JSON.parse(searchFilter);
+      if (searchMaxDist.trim()) extra.maxDistance = Number(searchMaxDist);
+
       let res: { results?: VectorRecord[] };
       if (searchMode === "vector") {
         res = await api("/api/search", {
           method: "POST",
-          body: JSON.stringify({
-            query: JSON.parse(searchVec),
-            k: Number(searchK),
-            includeMetadata: true,
-            includeText: true,
-          }),
+          body: JSON.stringify({ query: JSON.parse(searchVec), ...extra }),
         });
       } else if (searchMode === "text") {
         res = await api("/api/search/text", {
           method: "POST",
-          body: JSON.stringify({ query: searchText, k: Number(searchK), includeMetadata: true, includeText: true }),
+          body: JSON.stringify({ query: searchText, ...extra }),
+        });
+      } else if (searchMode === "similar") {
+        res = await api(`/api/vectors/${encodeURIComponent(searchSimilarId.trim())}/similar`, {
+          method: "POST",
+          body: JSON.stringify(extra),
         });
       } else {
         res = await api("/api/search/hybrid", {
@@ -255,17 +387,15 @@ export default function App() {
           body: JSON.stringify({
             query: JSON.parse(searchVec),
             text: searchText,
-            k: Number(searchK),
             alpha: Number(searchAlpha),
-            includeMetadata: true,
-            includeText: true,
+            ...extra,
           }),
         });
       }
       setSearchMs(performance.now() - t0);
       setSearchResults(Array.isArray(res?.results) ? res.results : []);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Search failed");
+      showToast(err instanceof Error ? err.message : "Search failed", "err");
     }
   };
 
@@ -275,7 +405,7 @@ export default function App() {
       showToast(`Action "${action}" succeeded`);
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : `Failed: ${action}`);
+      showToast(err instanceof Error ? err.message : `Failed: ${action}`, "err");
     }
   };
 
@@ -288,7 +418,7 @@ export default function App() {
       showToast(clear ? "Cache cleared" : `Cache capacity set to ${cacheCap}`);
       await loadAll();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Cache update failed");
+      showToast(err instanceof Error ? err.message : "Cache update failed", "err");
     }
   };
 
@@ -330,20 +460,22 @@ export default function App() {
 
   const handleExplorerSend = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetPath = reqScopeCol ? scopePath(reqPath, collection) : reqPath;
+    const t0 = performance.now();
     try {
-      const raw = await apiRequest<string>(baseUrl, apiKey, reqPath, {
+      const raw = await apiRequest<string>(baseUrl, apiKey, targetPath, {
         method: reqMethod,
         body: reqMethod === "GET" || reqMethod === "HEAD" ? undefined : reqBody || undefined,
         responseType: "text",
       });
-      setReqStatus("200 OK");
+      setReqStatus(`OK · ${(performance.now() - t0).toFixed(1)} ms`);
       try {
         setReqOutput(JSON.stringify(JSON.parse(raw), null, 2));
       } catch {
         setReqOutput(raw);
       }
     } catch (err) {
-      setReqStatus("Error");
+      setReqStatus(`Error · ${(performance.now() - t0).toFixed(1)} ms`);
       setReqOutput(err instanceof Error ? err.message : String(err));
     }
   };
@@ -351,6 +483,7 @@ export default function App() {
   const saveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     localStorage.setItem("nbase-url", baseUrl);
+    localStorage.setItem("nbase-refresh-sec", String(refreshSec));
     sessionStorage.setItem("nbase-api-key", apiKey);
     showToast("Connection settings saved");
     loadAll();
@@ -365,69 +498,119 @@ export default function App() {
     { id: "settings", label: "Settings", icon: <Settings className="h-4 w-4" /> },
   ];
 
-  const metricsList = parseMetrics(metricsRaw);
+  const metricsList = parseMetrics(metricsRaw).filter((m) =>
+    !metricsFilter.trim() || m.name.toLowerCase().includes(metricsFilter.trim().toLowerCase())
+  );
 
-  return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900">
-      {/* Sidebar */}
-      <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white p-4">
-        <div className="mb-5 flex items-center gap-2.5 px-1">
+  const allSelected = vectors.length > 0 && vectors.every((v) => selectedIds.includes(String(v.id)));
+  const toggleSelectAll = () => {
+    setSelectedIds(allSelected ? [] : vectors.map((v) => String(v.id)));
+  };
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  };
+
+  const sidebarContent = (
+    <>
+      <div className="mb-5 flex items-center justify-between px-1">
+        <div className="flex items-center gap-2.5">
           <img src="./logo.svg" alt="nbase" className="h-8 w-8 rounded-lg" />
           <div className="font-bold tracking-tight text-slate-900">
             nbase <span className="font-normal text-slate-400">studio</span>
           </div>
         </div>
-
-        <label className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-          Collection
-        </label>
-        <select
-          value={collection}
-          onChange={(e) => {
-            setCollection(e.target.value);
-            localStorage.setItem("nbase-collection", e.target.value);
-            setVecOffset(0);
-          }}
-          className="mb-5 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium focus:border-brand-500 focus:outline-none"
+        <button
+          className="rounded p-1 text-slate-400 hover:bg-slate-100 md:hidden"
+          onClick={() => setMobileNavOpen(false)}
+          aria-label="Close navigation"
         >
-          {(collections.length ? collections : [{ name: "default", dim: stats?.dim || 0 }]).map((c) => (
-            <option key={c.name} value={c.name}>
-              {c.name} {c.dim ? `(${c.dim}d)` : ""}
-            </option>
-          ))}
-        </select>
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <nav className="flex flex-1 flex-col gap-1">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setPage(item.id)}
-              className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                page === item.id
-                  ? "bg-brand-50 text-brand-600"
-                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-              }`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-              {item.id === "vectors" && stats && (
-                <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-                  {stats.active_vectors}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
+      <label className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        Collection
+      </label>
+      <select
+        value={collection}
+        onChange={(e) => {
+          setCollection(e.target.value);
+          localStorage.setItem("nbase-collection", e.target.value);
+          setVecOffset(0);
+        }}
+        className="mb-5 w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-sm font-medium focus:border-brand-500 focus:outline-none"
+      >
+        {(collections.length ? collections : [{ name: "default", dim: stats?.dim || 0 }]).map((c) => (
+          <option key={c.name} value={c.name}>
+            {c.name} {c.dim ? `(${c.dim}d)` : ""}
+          </option>
+        ))}
+      </select>
 
-        <div className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400">
-          {health ? `v${health.version} · ${health.simd}` : "Disconnected"}
-        </div>
+      <nav className="flex flex-1 flex-col gap-1">
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            onClick={() => {
+              setPage(item.id);
+              setMobileNavOpen(false);
+            }}
+            className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
+              page === item.id
+                ? "bg-brand-50 text-brand-600"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+            {item.id === "vectors" && stats && (
+              <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                {stats.active_vectors}
+              </span>
+            )}
+            {item.id === "collections" && collections.length > 0 && (
+              <span className="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
+                {collections.length}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      <div className="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-400">
+        {health ? `v${health.version} · ${health.simd}` : "Disconnected"}
+      </div>
+    </>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-slate-50 text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white p-4 md:flex">
+        {sidebarContent}
       </aside>
+
+      {/* Mobile Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 flex md:hidden">
+          <div className="fixed inset-0 bg-slate-900/40" onClick={() => setMobileNavOpen(false)} />
+          <aside className="relative z-50 flex w-64 flex-col bg-white p-4 shadow-xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
 
       {/* Main Content */}
       <main className="flex flex-1 flex-col overflow-x-hidden">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-3.5">
+        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6">
           <div className="flex items-center gap-2 text-sm">
+            <button
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 md:hidden"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
             <span className="text-slate-400">{collection}</span>
             <span className="text-slate-300">/</span>
             <span className="font-semibold capitalize text-slate-800">{page}</span>
@@ -454,15 +637,15 @@ export default function App() {
           </div>
         </header>
 
-        <div className="mx-auto w-full max-w-6xl space-y-6 p-6">
+        <div className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-6">
           {page === "overview" && (
             <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 {[
-                  { label: "Active Vectors", value: stats?.active_vectors ?? "—", sub: `Slots: ${stats?.total_slots ?? "—"}` },
+                  { label: "Active Vectors", value: stats?.active_vectors ?? "—", sub: `Slots: ${stats?.total_slots ?? "—"} · Tombstones: ${stats?.tombstones ?? 0}` },
                   { label: "Dimensions", value: stats?.dim ?? "—", sub: `Metric: ${stats?.metric ?? "—"}` },
                   { label: "Memory Footprint", value: stats ? formatBytes(stats.memory_bytes) : "—", sub: stats?.mmap_backed ? "mmap-backed" : "in-memory" },
-                  { label: "Text Documents", value: stats?.text_docs ?? "—", sub: `HNSW: ${stats?.hnsw_enabled ? `L${stats.hnsw_max_level}` : "off"}` },
+                  { label: "Text Documents", value: stats?.text_docs ?? "—", sub: `HNSW: ${stats?.hnsw_enabled ? `L${stats.hnsw_max_level} (${stats.hnsw_active_nodes})` : "off"}` },
                 ].map((card) => (
                   <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                     <div className="text-xs font-medium uppercase tracking-wide text-slate-400">{card.label}</div>
@@ -526,8 +709,8 @@ export default function App() {
                     <input
                       value={updateTag}
                       onChange={(e) => setUpdateTag(e.target.value)}
-                      placeholder="latest or v1.26.0"
-                      className="w-36 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+                      placeholder={`latest or v${health?.version || "1.27.0"}`}
+                      className="w-40 rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
                     />
                     <button onClick={handleCheckUpdate} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-50">
                       Check update
@@ -543,17 +726,25 @@ export default function App() {
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900">Prometheus Metrics (`/metrics`)</h2>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900">Prometheus Metrics (`/metrics`)</h2>
+                  <input
+                    value={metricsFilter}
+                    onChange={(e) => setMetricsFilter(e.target.value)}
+                    placeholder="Filter metric…"
+                    className="w-48 rounded-lg border border-slate-200 px-2.5 py-1 text-xs"
+                  />
+                </div>
                 {metricsList.length === 0 ? (
-                  <p className="text-xs text-slate-400">No metrics available.</p>
+                  <p className="text-xs text-slate-400">No metrics matched.</p>
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {metricsList.slice(0, 16).map((m) => (
-                      <div key={m.name} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+                    {metricsList.slice(0, 24).map((m) => (
+                      <div key={m.name} className="rounded-lg border border-slate-100 bg-slate-50 px-3.5 py-2.5">
                         <div className="truncate font-mono text-[11px] text-slate-500" title={m.name}>
                           {m.name}
                         </div>
-                        <div className="font-mono text-sm font-semibold text-slate-800">{m.value}</div>
+                        <div className="mt-0.5 font-mono text-sm font-semibold text-slate-800">{m.value}</div>
                       </div>
                     ))}
                   </div>
@@ -607,7 +798,7 @@ export default function App() {
                 </button>
               </form>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
@@ -623,7 +814,14 @@ export default function App() {
                   <tbody className="divide-y divide-slate-100">
                     {collections.map((c) => (
                       <tr key={c.name} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-medium">{c.name}</td>
+                        <td className="px-4 py-3 font-medium">
+                          {c.name}
+                          {c.is_default && (
+                            <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-500">
+                              default
+                            </span>
+                          )}
+                        </td>
                         <td className="px-4 py-3 font-mono">{c.dim}</td>
                         <td className="px-4 py-3">{c.metric}</td>
                         <td className="px-4 py-3 font-mono">{c.count}</td>
@@ -648,6 +846,7 @@ export default function App() {
                             <button
                               onClick={() => handleDeleteCollection(c.name)}
                               className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50"
+                              title="Delete collection"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
@@ -673,59 +872,155 @@ export default function App() {
                   <input value={vecTextInput} onChange={(e) => setVecTextInput(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Vector JSON ({stats?.dim ?? "?"}d)</label>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-medium text-slate-500">Vector JSON ({stats?.dim ?? "?"}d)</label>
+                    <button
+                      type="button"
+                      onClick={() => setVecJsonInput(generateRandomVector(stats?.dim || 3))}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-brand-600 hover:underline"
+                    >
+                      <Shuffle className="h-3 w-3" /> Random {stats?.dim || 3}d
+                    </button>
+                  </div>
                   <input value={vecJsonInput} onChange={(e) => setVecJsonInput(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" required />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-slate-500">Metadata JSON (optional)</label>
-                  <input value={vecMetaInput} onChange={(e) => setVecMetaInput(e.target.value)} placeholder='{"tag":"demo"}' className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" />
+                  <input value={vecMetaInput} onChange={(e) => setVecMetaInput(e.target.value)} placeholder='{"category":"docs"}' className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" />
                 </div>
-                <div className="flex gap-2 md:col-span-2">
+                <div className="flex flex-wrap items-center gap-2 md:col-span-2">
                   <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
                     <Upload className="h-4 w-4" /> Upsert vector
                   </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium hover:bg-slate-50">
+                    <Upload className="h-4 w-4" /> Import NDJSON
+                    <input type="file" accept=".ndjson,.jsonl,.txt" onChange={handleImportFile} className="hidden" />
+                  </label>
                   <button type="button" onClick={handleExport} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium hover:bg-slate-50">
                     <Download className="h-4 w-4" /> Export NDJSON
                   </button>
                 </div>
               </form>
 
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              {importOpen && (
+                <div className="space-y-3 rounded-xl border border-brand-500/30 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold text-slate-900">Import NDJSON into "{collection}"</h3>
+                    <button onClick={() => setImportOpen(false)} className="text-slate-400 hover:text-slate-600">
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <textarea
+                    rows={5}
+                    value={importText}
+                    onChange={(e) => setImportText(e.target.value)}
+                    placeholder='{"id":1,"vector":[0.1,0.2,0.3],"text":"hello","metadata":{"tag":"a"}}'
+                    className="w-full rounded-lg border border-slate-200 p-3 font-mono text-xs"
+                  />
+                  <button
+                    disabled={importing}
+                    onClick={handleImportSubmit}
+                    className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50"
+                  >
+                    {importing ? "Importing…" : "Run Import"}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <form onSubmit={handleLookupVector} className="flex items-center gap-2">
+                  <input
+                    value={vecLookupId}
+                    onChange={(e) => setVecLookupId(e.target.value)}
+                    placeholder="Lookup by ID…"
+                    className="w-40 rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs"
+                  />
+                  <button type="submit" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium hover:bg-slate-50">
+                    Find
+                  </button>
+                  {vecLookupId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVecLookupId("");
+                        loadVectors(0);
+                      }}
+                      className="text-xs text-slate-500 hover:underline"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </form>
+                {selectedIds.length > 0 && (
+                  <button
+                    onClick={handleBulkDelete}
+                    className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete {selectedIds.length} selected
+                  </button>
+                )}
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase text-slate-500">
                     <tr>
+                      <th className="w-10 px-4 py-3">
+                        <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} />
+                      </th>
                       <th className="px-4 py-3">ID</th>
                       <th className="px-4 py-3">Vector preview</th>
                       <th className="px-4 py-3">Metadata</th>
                       <th className="px-4 py-3">Text</th>
-                      <th className="px-4 py-3 text-right">Action</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {vectors.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                        <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
                           No vectors stored in "{collection}" yet.
                         </td>
                       </tr>
                     ) : (
-                      vectors.map((v) => (
-                        <tr key={String(v.id)} className="hover:bg-slate-50">
-                          <td className="px-4 py-3 font-mono font-medium">{String(v.id)}</td>
-                          <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-500">
-                            {v.vector ? `[${v.vector.slice(0, 5).map((x) => x.toFixed(3)).join(", ")}${v.vector.length > 5 ? ", …" : ""}]` : "—"}
-                          </td>
-                          <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-600">
-                            {v.metadata ? JSON.stringify(v.metadata) : "—"}
-                          </td>
-                          <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-600">{v.text || "—"}</td>
-                          <td className="px-4 py-3 text-right">
-                            <button onClick={() => handleDeleteVector(v.id)} className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50">
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      ))
+                      vectors.map((v) => {
+                        const idStr = String(v.id);
+                        return (
+                          <tr key={idStr} className="hover:bg-slate-50">
+                            <td className="px-4 py-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.includes(idStr)}
+                                onChange={() => toggleSelectId(idStr)}
+                              />
+                            </td>
+                            <td className="px-4 py-3 font-mono font-medium">{idStr}</td>
+                            <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-500">
+                              {v.vector ? `[${v.vector.slice(0, 5).map((x) => x.toFixed(3)).join(", ")}${v.vector.length > 5 ? ", …" : ""}]` : "—"}
+                            </td>
+                            <td className="max-w-xs truncate px-4 py-3 font-mono text-xs text-slate-600">
+                              {v.metadata ? JSON.stringify(v.metadata) : "—"}
+                            </td>
+                            <td className="max-w-xs truncate px-4 py-3 text-xs text-slate-600">{v.text || "—"}</td>
+                            <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <button
+                                onClick={() => handleEditVector(v)}
+                                className="mr-1.5 rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-100"
+                                title="Load into upsert form"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                onClick={() => handleDeleteVector(v.id)}
+                                className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50"
+                                title="Delete vector"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -749,8 +1044,8 @@ export default function App() {
           {page === "search" && (
             <div className="space-y-4">
               <form onSubmit={handleSearch} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex gap-2">
-                  {(["vector", "text", "hybrid"] as const).map((m) => (
+                <div className="flex flex-wrap items-center gap-2">
+                  {(["vector", "text", "hybrid", "similar"] as const).map((m) => (
                     <button
                       type="button"
                       key={m}
@@ -759,9 +1054,18 @@ export default function App() {
                         searchMode === m ? "bg-brand-500 text-white" : "border border-slate-200 text-slate-600 hover:bg-slate-50"
                       }`}
                     >
-                      {m}
+                      {m === "similar" ? "Similar by ID" : m}
                     </button>
                   ))}
+                  {(searchMode === "vector" || searchMode === "hybrid") && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchVec(generateRandomVector(stats?.dim || 3))}
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-brand-600 hover:bg-slate-50"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" /> Random {stats?.dim || 3}d
+                    </button>
+                  )}
                 </div>
                 {(searchMode === "vector" || searchMode === "hybrid") && (
                   <input value={searchVec} onChange={(e) => setSearchVec(e.target.value)} placeholder={`Query vector (${stats?.dim ?? "?"}d JSON)`} className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" required />
@@ -769,6 +1073,25 @@ export default function App() {
                 {(searchMode === "text" || searchMode === "hybrid") && (
                   <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="BM25 text query…" className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" required />
                 )}
+                {searchMode === "similar" && (
+                  <input value={searchSimilarId} onChange={(e) => setSearchSimilarId(e.target.value)} placeholder="Reference vector ID (uint64)" className="w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" required />
+                )}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <input
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    placeholder='Optional metadata filter JSON, e.g. {"tag":"docs"}'
+                    className="rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs"
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    value={searchMaxDist}
+                    onChange={(e) => setSearchMaxDist(e.target.value)}
+                    placeholder="Optional maxDistance threshold"
+                    className="rounded-lg border border-slate-200 px-3 py-2 font-mono text-xs"
+                  />
+                </div>
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="text-xs text-slate-500">
                     Top K:{" "}
@@ -789,7 +1112,18 @@ export default function App() {
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
                   <span>{searchResults.length} results</span>
-                  {searchMs !== null && <span>{searchMs.toFixed(1)} ms</span>}
+                  <div className="flex items-center gap-3">
+                    {searchMs !== null && <span>{searchMs.toFixed(1)} ms</span>}
+                    {searchResults.length > 0 && (
+                      <button
+                        onClick={() => copyText("search-json", JSON.stringify(searchResults, null, 2))}
+                        className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"
+                      >
+                        {copiedKey === "search-json" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        Copy JSON
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="space-y-2">
                   {searchResults.map((r, i) => (
@@ -810,50 +1144,126 @@ export default function App() {
           )}
 
           {page === "api" && (
-            <form onSubmit={handleExplorerSend} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex gap-2">
-                <select value={reqMethod} onChange={(e) => setReqMethod(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">
-                  {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-                <input value={reqPath} onChange={(e) => setReqPath(e.target.value)} className="flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" />
-                <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
-                  Send
-                </button>
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                {API_PRESETS.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => {
+                      setReqMethod(p.method);
+                      setReqPath(p.path);
+                      setReqBody(p.body || "");
+                    }}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:border-brand-500 hover:text-brand-600"
+                  >
+                    <span className="mr-1 font-mono text-[10px] text-slate-400">{p.method}</span>
+                    {p.label}
+                  </button>
+                ))}
               </div>
-              <textarea value={reqBody} onChange={(e) => setReqBody(e.target.value)} rows={4} placeholder='{"query":[0.1,0.2,0.3],"k":5}' className="w-full rounded-lg border border-slate-200 p-3 font-mono text-xs" />
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>Response</span>
-                <span>{reqStatus}</span>
-              </div>
-              <pre className="max-h-96 overflow-auto rounded-lg bg-slate-900 p-4 font-mono text-xs text-slate-100">
-                {reqOutput || "Send a request to inspect live output."}
-              </pre>
-            </form>
+              <form onSubmit={handleExplorerSend} className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap gap-2">
+                  <select value={reqMethod} onChange={(e) => setReqMethod(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold">
+                    {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+                      <option key={m}>{m}</option>
+                    ))}
+                  </select>
+                  <input value={reqPath} onChange={(e) => setReqPath(e.target.value)} className="min-w-[200px] flex-1 rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm" />
+                  <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
+                    Send
+                  </button>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-500">
+                  <input type="checkbox" checked={reqScopeCol} onChange={(e) => setReqScopeCol(e.target.checked)} />
+                  Scope `/api/*` and `/stats` to active collection (`{collection}`)
+                </label>
+                <textarea value={reqBody} onChange={(e) => setReqBody(e.target.value)} rows={4} placeholder='{"query":[0.1,0.2,0.3],"k":5}' className="w-full rounded-lg border border-slate-200 p-3 font-mono text-xs" />
+                <div className="flex items-center justify-between text-xs text-slate-400">
+                  <span>Response</span>
+                  <div className="flex items-center gap-3">
+                    <span>{reqStatus}</span>
+                    {reqOutput && (
+                      <button
+                        type="button"
+                        onClick={() => copyText("api-resp", reqOutput)}
+                        className="inline-flex items-center gap-1 hover:text-slate-700"
+                      >
+                        {copiedKey === "api-resp" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        Copy
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <pre className="max-h-96 overflow-auto rounded-lg bg-slate-900 p-4 font-mono text-xs text-slate-100">
+                  {reqOutput || "Send a request to inspect live output."}
+                </pre>
+              </form>
+            </div>
           )}
 
           {page === "settings" && (
-            <form onSubmit={saveSettings} className="max-w-lg space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Server URL</label>
-                <input type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" required />
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <form onSubmit={saveSettings} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">Connection & Polling</h2>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Server URL</label>
+                  <input type="url" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" required />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Bearer API Key (optional, session only)</label>
+                  <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Auto-refresh interval</label>
+                  <select
+                    value={refreshSec}
+                    onChange={(e) => setRefreshSec(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
+                  >
+                    <option value={0}>Manual only (Off)</option>
+                    <option value={5}>Every 5 seconds</option>
+                    <option value={15}>Every 15 seconds</option>
+                    <option value={30}>Every 30 seconds</option>
+                    <option value={60}>Every 60 seconds</option>
+                  </select>
+                </div>
+                <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
+                  Save & Reconnect
+                </button>
+              </form>
+
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 shadow-sm text-sm">
+                <h2 className="text-sm font-semibold text-slate-900">Connected Instance</h2>
+                <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                  <dt className="text-slate-400">Status</dt>
+                  <dd className={connected ? "font-medium text-emerald-700" : "font-medium text-rose-700"}>
+                    {connected ? "Online" : "Offline"}
+                  </dd>
+                  <dt className="text-slate-400">Engine Version</dt>
+                  <dd className="font-mono">{health?.version ? `v${health.version}` : "—"}</dd>
+                  <dt className="text-slate-400">SIMD Backend</dt>
+                  <dd className="font-mono">{health?.simd || "—"}</dd>
+                  <dt className="text-slate-400">Collections</dt>
+                  <dd className="font-mono">{collections.length}</dd>
+                  <dt className="text-slate-400">Active Collection</dt>
+                  <dd className="font-mono">{collection} ({stats?.dim ?? "—"}d)</dd>
+                  <dt className="text-slate-400">Stack</dt>
+                  <dd className="font-mono">React 19 · Vite 8 · TW v4 · TS 7</dd>
+                </dl>
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Bearer API Key (optional, session only)</label>
-                <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" />
-              </div>
-              <button type="submit" className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">
-                Save & Reconnect
-              </button>
-            </form>
+            </div>
           )}
         </div>
       </main>
 
       {toast && (
-        <div className="fixed bottom-5 right-5 rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-medium text-white shadow-lg">
-          {toast}
+        <div
+          className={`fixed bottom-5 right-5 z-50 rounded-lg px-4 py-2.5 text-sm font-medium text-white shadow-lg ${
+            toast.kind === "err" ? "bg-rose-600" : "bg-slate-900"
+          }`}
+        >
+          {toast.msg}
         </div>
       )}
     </div>
