@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-25
+
+### Fixed
+- **IVF-PQ (`src/ivfpq.c`, `tests/test_ivfpq.c`)**: Set `PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP` on glibc Linux and added `sched_yield()` in `ivfpq_id_map_churn_reader` to eliminate writer starvation on 2-core CI runners (`nbase_suite` dropped ~3× faster).
+
+### Changed
+- **Brand Assets (`assets/`, `docs/assets/`, `studio/`, `studio-web/public/`)**: Standardized on the minimal transparent geometric `N` mark (`nbase-transparent.svg`) with no background card; added `nbase-avatar-512.png` and `nbase-avatar-1024.png` and regenerated all PNG/ICO/favicon/embedded Studio assets.
+
 ## [1.32.0] - 2026-12-25
 
 ### Added
