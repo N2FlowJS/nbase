@@ -1,52 +1,295 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>NBase Documentation</title>
-  <link rel="icon" type="image/svg+xml" href="./assets/nbase.svg">
-  <link rel="icon" type="image/png" href="./assets/nbase.png">
-  <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
-  <meta name="description" content="Description">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
-  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css">
-  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify-table-helper@0.1.1/dist/docsify-table.min.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="UTF-8" />
+  <title>nbase Documentation — Pure C11 Vector &amp; Hybrid Database</title>
+  <meta name="description" content="Complete documentation for nbase: C11/C++17 API, HTTP/1.1 server, Web/Linux/Win32 Studios, SDKs, quantization, and benchmarks." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="./assets/nbase.svg" />
+  <link rel="icon" type="image/png" href="./assets/nbase.png" />
+  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css" />
   <style>
-    body, .markdown-section, .sidebar { font-family: "Prompt", system-ui, sans-serif !important; }
+    :root {
+      --bg: #070d1a;
+      --surface: #0f172a;
+      --surface-2: #111c33;
+      --border: #1e293b;
+      --fg: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-strong: #2563eb;
+      --code-bg: #020617;
+      --topbar-h: 56px;
+      --sidebar-w: 280px;
+      --theme-color: #3b82f6;
+    }
+    :root.light {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --accent: #0b3c78;
+      --accent-strong: #2563eb;
+      --code-bg: #0f172a;
+      --theme-color: #0b3c78;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      background: var(--bg) !important;
+      color: var(--fg) !important;
+      font-family: "Prompt", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+    }
+    /* Custom Top Navigation Bar */
+    .nb-topbar {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: var(--topbar-h);
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 20px;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nb-brand {
+      display: inline-flex; align-items: center; gap: 10px;
+      font-weight: 700; font-size: 16px; color: var(--fg); text-decoration: none;
+    }
+    .nb-brand img { width: 26px; height: 26px; }
+    .nb-brand span.tag {
+      font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+      background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .nb-actions { display: flex; align-items: center; gap: 12px; font-size: 13.5px; }
+    .nb-actions a { color: var(--muted); text-decoration: none; font-weight: 500; }
+    .nb-actions a:hover { color: var(--fg); }
+    .nb-btn {
+      background: var(--surface); color: var(--fg);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 6px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    }
+    .nb-btn:hover { background: var(--surface-2); }
+    /* Sidebar */
+    .sidebar {
+      top: var(--topbar-h) !important;
+      width: var(--sidebar-w) !important;
+      background: var(--surface) !important;
+      border-right: 1px solid var(--border) !important;
+      color: var(--fg) !important;
+      padding-top: 12px !important;
+    }
+    .sidebar .app-name { display: none !important; }
+    .sidebar .search {
+      border-bottom: 1px solid var(--border) !important;
+      margin: 0 12px 12px !important;
+      padding: 0 0 12px !important;
+    }
+    .sidebar .search input {
+      background: var(--bg) !important;
+      color: var(--fg) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 8px !important;
+      padding: 7px 10px !important;
+      font: inherit !important;
+      font-size: 13px !important;
+    }
+    .sidebar .search .results-panel {
+      background: var(--surface) !important;
+      color: var(--fg) !important;
+    }
+    .sidebar .search .matching-post { border-bottom: 1px solid var(--border) !important; }
+    .sidebar .search h2 { color: var(--fg) !important; }
+    .sidebar .search p { color: var(--muted) !important; }
+    .sidebar-nav > ul > li > p {
+      color: var(--muted) !important;
+      font-size: 11px !important;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      font-weight: 700 !important;
+      margin: 14px 0 6px !important;
+    }
+    .sidebar ul li a {
+      color: var(--fg) !important;
+      font-size: 13.5px !important;
+      border-radius: 6px;
+      padding: 3px 8px;
+    }
+    .sidebar ul li a:hover {
+      background: var(--surface-2) !important;
+      text-decoration: none !important;
+    }
+    .sidebar ul li.active > a {
+      color: var(--accent) !important;
+      background: color-mix(in srgb, var(--accent) 12%, transparent) !important;
+      border-right: none !important;
+      font-weight: 600 !important;
+    }
+    .sidebar-toggle {
+      top: calc(var(--topbar-h) + 8px) !important;
+      bottom: auto !important;
+      left: 8px !important;
+      background: var(--surface) !important;
+      border: 1px solid var(--border) !important;
+      border-radius: 7px !important;
+      padding: 8px !important;
+    }
+    .sidebar-toggle span { background-color: var(--fg) !important; }
+    /* Main Content */
+    .content {
+      top: var(--topbar-h) !important;
+      left: var(--sidebar-w) !important;
+      background: var(--bg) !important;
+    }
+    body.close .content { left: 0 !important; }
+    .markdown-section {
+      max-width: 880px !important;
+      padding: 28px 36px 80px !important;
+      color: var(--fg) !important;
+      font-size: 15px !important;
+      line-height: 1.7 !important;
+    }
+    .markdown-section h1,
+    .markdown-section h2,
+    .markdown-section h3,
+    .markdown-section h4,
+    .markdown-section strong {
+      color: var(--fg) !important;
+    }
+    .markdown-section h1 { font-size: 2rem !important; letter-spacing: -0.02em; }
+    .markdown-section h2 { border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-top: 2rem; }
+    .markdown-section a { color: var(--accent) !important; text-decoration: none !important; }
+    .markdown-section a:hover { text-decoration: underline !important; }
+    .markdown-section p.tip,
+    .markdown-section blockquote {
+      background: var(--surface) !important;
+      border-left: 4px solid var(--accent) !important;
+      color: var(--fg) !important;
+      border-radius: 0 8px 8px 0;
+    }
+    .markdown-section code {
+      background: var(--surface-2) !important;
+      color: var(--fg) !important;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      padding: 2px 6px !important;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
+      font-size: 0.88em !important;
+    }
+    .markdown-section pre {
+      background: var(--code-bg) !important;
+      border: 1px solid var(--border);
+      border-radius: 10px !important;
+      padding: 14px 16px !important;
+    }
+    .markdown-section pre > code {
+      background: transparent !important;
+      border: none !important;
+      color: #e2e8f0 !important;
+      padding: 0 !important;
+      font-size: 13px !important;
+    }
+    .markdown-section pre::after { color: #64748b !important; }
+    .markdown-section table {
+      display: table;
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      background: var(--surface);
+    }
+    .markdown-section tr,
+    .markdown-section tr:nth-child(2n) {
+      background: transparent !important;
+      border-top: 1px solid var(--border) !important;
+    }
+    .markdown-section th {
+      background: var(--surface-2) !important;
+      color: var(--muted) !important;
+      font-weight: 600 !important;
+      border: 1px solid var(--border) !important;
+    }
+    .markdown-section td {
+      border: 1px solid var(--border) !important;
+      color: var(--fg) !important;
+    }
+    .docsify-pagination-container { border-top: 1px solid var(--border) !important; }
+    .pagination-item-label { color: var(--muted) !important; }
+    .pagination-item-title { color: var(--accent) !important; }
+    .app-nav, .github-corner { display: none !important; }
+    @media (max-width: 768px) {
+      .content { left: 0 !important; }
+      .nb-actions a.hide-sm { display: none; }
+      .markdown-section { padding: 20px 18px 64px !important; }
+    }
   </style>
 </head>
 <body>
-  <div id="app"></div>
+  <header class="nb-topbar">
+    <a class="nb-brand" href="./index.html">
+      <img src="./assets/nbase.svg" alt="nbase" />
+      <span>nbase</span>
+      <span class="tag">Docs</span>
+    </a>
+    <div class="nb-actions">
+      <a href="./index.html">&larr; Home</a>
+      <a class="hide-sm" href="https://github.com/N2FlowJS/nflow">nflow v2.0</a>
+      <a class="hide-sm" href="https://github.com/N2FlowJS/nbase/releases">Releases</a>
+      <a class="hide-sm" href="https://github.com/N2FlowJS/nbase">GitHub</a>
+      <button class="nb-btn" id="themeBtn" onclick="toggleTheme()">Light</button>
+    </div>
+  </header>
+
+  <div id="app">Loading documentation...</div>
+
   <script>
+    (function () {
+      const root = document.documentElement;
+      const btn = document.getElementById('themeBtn');
+      function applyTheme(mode) {
+        root.classList.toggle('light', mode === 'light');
+        btn.textContent = mode === 'light' ? 'Dark' : 'Light';
+      }
+      window.toggleTheme = function () {
+        const next = root.classList.contains('light') ? 'dark' : 'light';
+        localStorage.setItem('nbase-pages-theme', next);
+        applyTheme(next);
+      };
+      applyTheme(localStorage.getItem('nbase-pages-theme') || 'dark');
+    })();
+
     window.$docsify = {
-      name: 'NBase Docs',
-      logo: './assets/nbase.svg',
-      repo: 'https://github.com/n2flowjs/nbase',
+      name: 'nbase Docs',
+      homepage: 'README.md',
       loadSidebar: true,
       subMaxLevel: 3,
       auto2top: true,
       search: {
         maxAge: 86400000,
         paths: 'auto',
-        placeholder: 'Type to search',
-        noData: 'No Results!',
-        depth: 6
+        placeholder: 'Search docs...',
+        noData: 'No results found.',
+        depth: 4
       },
       pagination: {
         previousText: 'Previous',
         nextText: 'Next',
         crossChapter: true,
-        crossChapterText: true,
+        crossChapterText: true
       }
-    }
+    };
   </script>
   <script src="//cdn.jsdelivr.net/npm/docsify@4"></script>
   <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"></script>
   <script src="//cdn.jsdelivr.net/npm/docsify-pagination/dist/docsify-pagination.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-typescript.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-c.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-cpp.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-json.min.js"></script>
   <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-bash.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/docsify-table-helper@0.1.1/dist/docsify-table.min.js"></script>
+  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-typescript.min.js"></script>
 </body>
 </html>
