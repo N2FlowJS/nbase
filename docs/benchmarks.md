@@ -47,3 +47,30 @@ In addition to the `v1.0.0` reference rows below, the current [`bench/bench_nbas
 | **Dynamic Clustered DB** | N=4000, k=32 | add 5.01 ms, recluster 49.84 ms | **35.77 us/query** (`nprobe=4`) |
 | **Query LRU Cache** | N=2000, cap=256 | miss 72.51 us/query | **1.19 us/query** on hit (~61x) |
 | **Weighted Reranking** | 20 candidates -> top 10 | — | **2.40 us/call** |
+
+## Hugging Face Wikipedia Multi-Precision Recall (`tools/nbase_hf_bench.c`)
+
+Measured with the pure C11 benchmark tool `tools/nbase_hf_bench.c` streaming live rows from Hugging Face Datasets Server (`datasets-server.huggingface.co/rows`) with zero Python:
+
+```bash
+cc -O2 -std=c11 -Iinclude tools/nbase_hf_bench.c /tmp/nbase-release/libnbase.a -lm -lpthread -o /tmp/nbase-hf-bench
+
+# Precomputed 384d English Wikipedia embeddings (all-MiniLM-L6-v2)
+/tmp/nbase-hf-bench --dataset maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2 --count 200 --queries 20 --k 10
+
+# Live embeddings via Ollama / Docker Model Runner (OpenAI-compatible /v1/embeddings)
+/tmp/nbase-hf-bench --dataset lantian520/vietnamese-wikipedia-clean --count 20 --queries 10 --k 5 \
+  --embed-url http://127.0.0.1:11434/v1 --model qwen3-embedding:0.6b
+```
+
+| Dataset | Model / Dim | Precision | Recall@1 | Recall@5 | Recall@K | Avg Query | Mem Ratio |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=200, K=10) | `all-MiniLM-L6-v2` (384d) | **FP32 HNSW** | `1.000` | `1.000` | `1.000` | `0.020 ms` | `1.0x` |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=200, K=10) | `all-MiniLM-L6-v2` (384d) | **SQ8 (8-bit)** | `1.000` | `1.000` | `0.995` | `0.025 ms` | `4.0x` |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=200, K=10) | `all-MiniLM-L6-v2` (384d) | **BQ (1-bit)** | `1.000` | `0.790` | `0.745` | `0.016 ms` | `32.0x` |
+| `lantian520/vietnamese-wikipedia-clean` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **FP32 HNSW** | `1.000` | `1.000` | `1.000` | `0.008 ms` | `1.0x` |
+| `lantian520/vietnamese-wikipedia-clean` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **SQ8 (8-bit)** | `1.000` | `1.000` | `1.000` | `0.005 ms` | `4.0x` |
+| `lantian520/vietnamese-wikipedia-clean` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **BQ (1-bit)** | `1.000` | `0.800` | `0.800` | `0.002 ms` | `32.0x` |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **FP32 HNSW** | `1.000` | `1.000` | `1.000` | `0.006 ms` | `1.0x` |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **SQ8 (8-bit)** | `1.000` | `1.000` | `1.000` | `0.004 ms` | `4.0x` |
+| `maloyan/wikipedia-22-12-en-embeddings-all-MiniLM-L6-v2` (N=20, K=5) | `qwen3-embedding:0.6b` (1024d) | **BQ (1-bit)** | `1.000` | `0.800` | `0.800` | `0.002 ms` | `32.0x` |
