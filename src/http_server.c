@@ -731,9 +731,22 @@ static nbase_status_t parse_meta_filter_json(
 }
 
 static uint64_t monotonic_us(void) {
+#ifdef _WIN32
+  static LARGE_INTEGER freq = {0};
+  if (freq.QuadPart == 0) {
+    QueryPerformanceFrequency(&freq);
+  }
+  LARGE_INTEGER counter;
+  QueryPerformanceCounter(&counter);
+  if (freq.QuadPart <= 0) {
+    return (uint64_t)GetTickCount64() * 1000ULL;
+  }
+  return (uint64_t)((double)counter.QuadPart * 1000000.0 / (double)freq.QuadPart);
+#else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000L);
+#endif
 }
 
 static bool query_param_get(const char *qs, const char *key, char *out, size_t out_cap) {
@@ -5185,9 +5198,7 @@ static bool rate_limit_allow(nbase_http_server_t *srv) {
   if (srv->max_rps == 0U) {
     return true;
   }
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  uint64_t now_sec = (uint64_t)ts.tv_sec;
+  uint64_t now_sec = monotonic_us() / 1000000ULL;
   pthread_mutex_lock(&srv->rl_lock);
   if (now_sec != srv->rl_sec) {
     srv->rl_sec = now_sec;

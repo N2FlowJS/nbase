@@ -21,6 +21,17 @@
 #if !defined(_MSC_VER)
 #undef isfinite
 #define isfinite(x) __builtin_isfinite(x)
+#else
+#ifndef NBASE_SSIZE_T_DEFINED
+#define NBASE_SSIZE_T_DEFINED
+typedef ptrdiff_t ssize_t;
+#endif
+#ifndef F_OK
+#define F_OK 0
+#endif
+#ifndef access
+#define access _access
+#endif
 #endif
 static inline int nbase_fsync_fd(int fd) { return _commit(fd); }
 static inline int nbase_ftruncate_fd(int fd, off_t len) { return _chsize_s(fd, (__int64)len) == 0 ? 0 : -1; }

@@ -17,11 +17,12 @@
 #endif
 #ifdef _MSC_VER
 #include <stddef.h>
-typedef ptrdiff_t nbase_cli_ssize_t;
-#else
-typedef ssize_t nbase_cli_ssize_t;
+#ifndef NBASE_SSIZE_T_DEFINED
+#define NBASE_SSIZE_T_DEFINED
+typedef ptrdiff_t ssize_t;
 #endif
-static nbase_cli_ssize_t nbase_cli_getline(char **lineptr, size_t *n, FILE *fp) {
+#endif
+static ssize_t nbase_cli_getline(char **lineptr, size_t *n, FILE *fp) {
   if (!lineptr || !n || !fp) {
     return -1;
   }

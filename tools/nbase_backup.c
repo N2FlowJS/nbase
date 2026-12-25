@@ -10,6 +10,13 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <direct.h>
+#ifdef _MSC_VER
+#include <stddef.h>
+#ifndef NBASE_SSIZE_T_DEFINED
+#define NBASE_SSIZE_T_DEFINED
+typedef ptrdiff_t ssize_t;
+#endif
+#endif
 typedef SOCKET nb_sock_t;
 #define NB_INVALID_SOCK INVALID_SOCKET
 #define nb_close_sock closesocket
