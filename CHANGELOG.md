@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.28.0] - 2026-12-25
+
+### Added & Changed
+- **Pure Win32 Native `nbase-studio.exe` (`apps/nbase_studio.cpp`) — Zero WebView**:
+  - Redesigned Windows desktop Studio with native Win32 GDI + `Segoe UI`/`Consolas` in a clean Service Admin layout (`#0b3c78` navy / `#dc2626` top stripe, header with `Open Web UI` + `SERVICE RUNNING` badge, horizontal tab bar, left-accent cards, bottom status bar).
+  - 4 live native tabs: **Overview** (live stats auto-refresh, Save Snapshot, Checkpoint, Compact, Rebuild HNSW, SHA-256 GitHub Release Updater), **Collections** (list & create), **Search** (BM25 full-text search via `nbase_search_text`), **Configuration** (Bearer token with `Show/Hide`, `Generate`, `Copy`, endpoint & data folder actions).
+- **Web Studio (`studio-web/`) Redesign & Feature Upgrades**:
+  - Rebuilt Web Studio to match the same corporate **Service Admin** aesthetic with refined **Dark Mode** contrast and **hash routing** (`#overview`, `#collections`, `#vectors`, `#search`, `#api`, `#settings`).
+  - Added **NDJSON Import**, **Lookup by ID**, **Edit into Upsert Form**, **Bulk Delete**, **Random unit vector** generator, **Similar by ID** search, metadata filter JSON, `maxDistance`, **Prometheus metrics filter**, **API Explorer presets**, and **Show/Generate/Copy** token controls.
+
 ## [1.27.0] - 2026-12-25
 
 ### Added & Changed
