@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0] - 2026-12-25
+
+### Added & Changed
+- **Rebuilt Web Studio (`studio-web/`) with Latest Vite + React + Tailwind CSS v4 + TypeScript**:
+  - Replaced legacy static JS demo placeholders with a full React 19 + TypeScript 7 + Tailwind CSS v4 + Vite 8 + Lucide application wired directly to live `nbased` REST APIs (`Overview`, `Collections`, `Vectors`, `Search`, `API Explorer`, `Settings`).
+  - Re-embedded the built bundle (`index.html`, `app.js`, `style.css`, `logo.svg`, `favicon.png`) into `src/studio_assets.gen.h` via `tools/embed_studio.c`.
+- **Native Windows MSVC CI/CD & Portability**:
+  - Switched GitHub Actions Windows release packaging to native MSVC (`windows-latest` + `PThreads4W`), with optional Authenticode signing hook (`WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD`).
+  - Guarded POSIX headers (`<unistd.h>`), `__builtin_isfinite`, `ssize_t`, `F_OK`/`access`, and replaced `CLOCK_MONOTONIC` in `src/http_server.c` with `QueryPerformanceCounter` / `GetTickCount64` on Windows.
+  - Enabled live `ctest -V --output-on-failure` progress streaming in both `ci.yml` and `release.yml`.
+- **Pure C11/C++17 Tooling & Brand Sync**:
+  - Synced softened `N2FlowJS/brand` SVG/PNG/ICO logos across desktop/web Studio, docs, and Windows PE resources (`VERSIONINFO` + icon).
+  - Replaced internal Python scripts/tests with pure C11 (`tools/generate_docs.c`, `tools/nbase_backup.c`, `tests/test_*_c.c`) and native Win32 updater (`WinHTTP` / `BCrypt` / `ShellExecuteA`).
+
 ## [1.26.0] - 2026-12-25
 
 ### Added

@@ -10,7 +10,7 @@ extern "C" {
 #endif
 
 #define NBASE_VERSION_MAJOR 1
-#define NBASE_VERSION_MINOR 24
+#define NBASE_VERSION_MINOR 27
 #define NBASE_VERSION_PATCH 0
 #define NBASE_MAX_DIM 65536U
 
