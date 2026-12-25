@@ -270,6 +270,43 @@ class NBaseClientTests(unittest.TestCase):
             self.assertTrue(err_ctx.exception.payload["partial"])
             self.assertEqual(err_ctx.exception.payload["vectors_written"], 1)
 
+    def test_multi_collection_crud_and_scoping(self):
+        def responder(method, path, _body):
+            return 200, {"Content-Type": "application/json"}, json.dumps({"ok": True, "method": method, "path": path})
+
+        with _MockServer(responder) as srv:
+            client = NBaseClient(srv.base_url, api_key="secret")
+            client.list_collections()
+            client.create_collection("qwen3", 1024, metric="cosine", cache_size=128)
+            client.get_collection("qwen3")
+            client.delete_collection("qwen3")
+
+            scoped = client.collection("qwen3")
+            scoped.stats()
+            scoped.search([1.0, 0.0], 3)
+            scoped.health()
+            scoped.list_collections()
+
+            self.assertEqual(
+                [f"{r['method']} {r['path']}" for r in srv.requests],
+                [
+                    "GET /api/collections",
+                    "POST /api/collections",
+                    "GET /api/collections/qwen3",
+                    "DELETE /api/collections/qwen3",
+                    "GET /api/collections/qwen3/stats",
+                    "POST /api/collections/qwen3/search",
+                    "GET /health",
+                    "GET /api/collections",
+                ],
+            )
+            with self.assertRaises(ValueError):
+                client.collection("")
+            with self.assertRaises(ValueError):
+                client.create_collection("valid", 0)
+            with self.assertRaises(ValueError):
+                client.create_collection("valid", 8, metric="invalid")
+
 
 if __name__ == "__main__":
     unittest.main()

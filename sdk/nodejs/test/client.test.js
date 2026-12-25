@@ -249,3 +249,39 @@ test("Node.js SDK handles patch, CRUD, search, NDJSON export/import, redirects, 
     );
   });
 });
+
+test("Node.js SDK supports multi-collection CRUD and path scoping", async () => {
+  await withMockServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ok: true, method: req.method, url: req.url }));
+  }, async ({ baseUrl, requests }) => {
+    const client = new NBaseClient({ url: baseUrl, apiKey: "secret" });
+    await client.listCollections();
+    await client.createCollection({ name: "qwen3", dim: 1024, metric: "cosine", cacheSize: 128 });
+    await client.getCollection("qwen3");
+    await client.deleteCollection("qwen3");
+
+    const scoped = client.collection("qwen3");
+    await scoped.stats();
+    await scoped.search([1, 0], 3);
+    await scoped.health();
+    await scoped.listCollections();
+
+    assert.deepEqual(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        "GET /api/collections",
+        "POST /api/collections",
+        "GET /api/collections/qwen3",
+        "DELETE /api/collections/qwen3",
+        "GET /api/collections/qwen3/stats",
+        "POST /api/collections/qwen3/search",
+        "GET /health",
+        "GET /api/collections",
+      ],
+    );
+    assert.throws(() => client.collection("../bad"), TypeError);
+    assert.throws(() => client.createCollection({ name: "bad name", dim: 4 }), TypeError);
+    assert.throws(() => client.createCollection({ name: "valid", dim: 0 }), RangeError);
+  });
+});
