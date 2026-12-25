@@ -204,7 +204,7 @@ ctest --test-dir build --output-on-failure
 # Run standalone server + embedded Web Studio
 ./build/nbased --port 1307 --dim 1024 --data-dir ./data
 
-# Pair with nflow v2.0 AI Gateway (Semantic Cache + Trace Storage)
+# Pair with nflow v2.0 AI Gateway (Semantic Cache + BM25 Trace Search)
 nflowd --port 8787 --upstream http://127.0.0.1:11434/v1 --nbase-url http://127.0.0.1:1307</code></pre>
     </section>
 
