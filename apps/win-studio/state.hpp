@@ -13,6 +13,7 @@ extern "C" {
 #include "nbase.h"
 #include "nbase_updater.h"
 }
+#include "../studio_embeddings.hpp"
 
 namespace win_studio {
 
@@ -45,6 +46,10 @@ enum ControlId {
   ID_BTN_CFG_OPEN_DATA = 154,
   ID_BTN_CFG_SAVE_ENV = 155,
   ID_BTN_CFG_COPY_CURL = 156,
+  ID_CFG_EMB_COMBO = 157,
+  ID_BTN_CFG_EMB_SAVE = 158,
+  ID_BTN_CFG_EMB_DEL = 159,
+  ID_BTN_CFG_EMB_TEST = 167,
   ID_BTN_VEC_REFRESH = 160,
   ID_BTN_VEC_PREV = 161,
   ID_BTN_VEC_NEXT = 162,
@@ -104,8 +109,18 @@ struct State {
   /* Search */
   HWND srch_query = nullptr;
   HWND srch_k = nullptr;
+  HWND srch_mode_combo = nullptr;
+  HWND srch_emb_combo = nullptr;
   HWND srch_list = nullptr;
   std::vector<SearchResultItem> srch_items;
+
+  /* Embedding Models */
+  std::vector<studio_emb::ModelConfig> emb_models;
+  HWND cfg_emb_combo = nullptr;
+  HWND cfg_emb_name = nullptr;
+  HWND cfg_emb_url = nullptr;
+  HWND cfg_emb_model = nullptr;
+  HWND cfg_emb_dim = nullptr;
 
   /* Config */
   HWND cfg_token_edit = nullptr;

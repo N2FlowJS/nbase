@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Native Desktop Embedding Models (`apps/studio_embeddings.hpp`, `apps/linux-studio/`, `apps/win-studio/`)**: Added shared OpenAI-compatible `/embeddings` client (`WinHTTP` on Windows, `curl` on Linux) persisting multiple models to `<data_dir>/embeddings.tsv`. Both Configuration tabs support Save/Delete/Test, and both Search tabs now offer `BM25 Text` / `Vector (Embed)` mode + saved model selector.
 - **Web Studio Embedding Models (`studio-web/`)**: Added multi-model OpenAI-compatible `/embeddings` configuration (`lib/embeddings.ts`, `components/EmbeddingModelsCard.tsx` inside Configuration) with server URL, model ID, optional API key/dimensions, Test button, and default model selector; integrated model dropdown + `Embed` text-to-vector input directly in Search (`Vector` & `Hybrid` modes, auto-embedding on submit).
 - **Offline `Prompt` font across all 3 Studios**:
   - **Web Studio (`studio-web/`, `tools/embed_studio.c`, `src/http_server.c`)**: Removed Google Fonts CDN links; bundled `Prompt-Regular.ttf` and `Prompt-Bold.ttf` via local `@font-face`, added `.ttf` (`font/ttf`) MIME support, and embedded them directly into `src/studio_assets.gen.h`.

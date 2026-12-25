@@ -122,7 +122,31 @@ inline void on_run(GtkWidget *, gpointer data) {
 
   nbase_scored_id_t results[100];
   uint32_t count = 0U;
-  nbase_status_t st = nbase_search_text(s->db, query ? query : "", k, nullptr, results, &count);
+  int mode = s->srch_mode_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_mode_combo)) : 0;
+  nbase_status_t st = NBASE_OK;
+  bool is_vec_mode = (mode == 1);
+  if (is_vec_mode) {
+    int eidx = s->srch_emb_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_emb_combo)) - 1 : -1;
+    if (eidx < 0 || static_cast<size_t>(eidx) >= s->emb_models.size()) {
+      s->set_status("Select a saved embedding model (configure under Configuration tab).");
+      return;
+    }
+    std::vector<float> qvec;
+    double ms = 0.0;
+    std::string err;
+    if (!studio_emb::fetch_embedding(s->emb_models[static_cast<size_t>(eidx)], query ? query : "", qvec, ms, err)) {
+      s->set_status(err.empty() ? "Embedding failed." : err.c_str());
+      return;
+    }
+    nbase_result_t vres[100];
+    st = nbase_search(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
+    for (uint32_t i = 0U; i < count; i++) {
+      results[i].id = vres[i].id;
+      results[i].score = vres[i].distance;
+    }
+  } else {
+    st = nbase_search_text(s->db, query ? query : "", k, nullptr, results, &count);
+  }
   s->srch_items.clear();
   clear_list(*s);
   if (st != NBASE_OK) {
@@ -176,6 +200,20 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(actions), btn_copy, FALSE, FALSE, 0);
 
   GtkWidget *card = ui::make_card("BM25 FULL-TEXT QUERY", actions);
+
+  GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  s.srch_mode_combo = gtk_combo_box_text_new();
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "BM25 Text");
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "Vector (Embed)");
+  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_mode_combo), 0);
+  s.srch_emb_combo = gtk_combo_box_text_new();
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_emb_combo), "(Select model)");
+  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_emb_combo), 0);
+  gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Mode:"), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), s.srch_mode_combo, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Model:"), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), s.srch_emb_combo, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(card), mrow, FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   s.srch_query_entry = gtk_entry_new();

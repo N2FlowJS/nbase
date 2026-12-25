@@ -183,7 +183,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       if (tabs::collections::handle_command(g_state, hwnd, id)) return 0;
       if (tabs::vectors::handle_command(g_state, hwnd, id, code)) return 0;
       if (tabs::search::handle_command(g_state, hwnd, id, code)) return 0;
-      if (tabs::config::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::config::handle_command(g_state, hwnd, id, code)) return 0;
       break;
     }
     case WM_DESTROY:
@@ -281,6 +281,8 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   if (!g_state.api_token.empty() && g_state.cfg_token_edit) {
     SetWindowTextA(g_state.cfg_token_edit, g_state.api_token.c_str());
   }
+  g_state.emb_models = studio_emb::load_models(g_state.data_dir);
+  tabs::config::refresh_emb_combos(g_state);
 
   switch_tab(0);
   SetTimer(g_state.hwnd_main, ID_TIMER_STATS, 3000, nullptr);

@@ -3,6 +3,8 @@
 
 #ifndef _WIN32
 
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include "components/ui.hpp"
@@ -10,6 +12,33 @@
 #include "state.hpp"
 
 namespace linux_studio::tabs::config {
+
+inline void refresh_emb_combos(State &s) {
+  auto refill = [&](GtkWidget *combo, bool keep_first_none) {
+    if (!combo) return;
+    int prev = gtk_combo_box_get_active(GTK_COMBO_BOX(combo));
+    gtk_combo_box_text_remove_all(GTK_COMBO_BOX_TEXT(combo));
+    if (keep_first_none) {
+      gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), "(Select model)");
+    }
+    for (const auto &m : s.emb_models) {
+      std::string label = m.name + " (" + m.model + ")";
+      gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), label.c_str());
+    }
+    if (keep_first_none) {
+      if (prev >= 0 && static_cast<size_t>(prev) <= s.emb_models.size()) {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(combo), prev);
+      } else {
+        gtk_combo_box_set_active(GTK_COMBO_BOX(combo), s.emb_models.empty() ? 0 : 1);
+      }
+    } else if (!s.emb_models.empty()) {
+      gtk_combo_box_set_active(GTK_COMBO_BOX(combo),
+                               (prev >= 0 && static_cast<size_t>(prev) < s.emb_models.size()) ? prev : 0);
+    }
+  };
+  refill(s.cfg_emb_combo, false);
+  refill(s.srch_emb_combo, true);
+}
 
 inline void on_toggle_show(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
@@ -58,8 +87,84 @@ inline void on_open_data(GtkWidget *, gpointer data) {
   s->set_status("Opened data directory.");
 }
 
+inline void on_emb_selected(GtkComboBox *combo, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  int idx = gtk_combo_box_get_active(combo);
+  if (idx < 0 || static_cast<size_t>(idx) >= s->emb_models.size()) return;
+  const auto &m = s->emb_models[static_cast<size_t>(idx)];
+  gtk_entry_set_text(GTK_ENTRY(s->cfg_emb_name), m.name.c_str());
+  gtk_entry_set_text(GTK_ENTRY(s->cfg_emb_url), m.base_url.c_str());
+  gtk_entry_set_text(GTK_ENTRY(s->cfg_emb_model), m.model.c_str());
+  gtk_entry_set_text(GTK_ENTRY(s->cfg_emb_key), m.api_key.c_str());
+  gtk_entry_set_text(GTK_ENTRY(s->cfg_emb_dim), m.dimensions ? std::to_string(m.dimensions).c_str() : "");
+}
+
+inline void on_emb_save(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  studio_emb::ModelConfig m;
+  m.name = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_name));
+  m.base_url = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_url));
+  m.model = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_model));
+  m.api_key = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_key));
+  const char *ds = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_dim));
+  m.dimensions = (ds && ds[0]) ? static_cast<uint32_t>(std::strtoul(ds, nullptr, 10)) : 0U;
+  if (m.base_url.empty() || m.model.empty()) {
+    s->set_status("Embedding server URL and model ID are required.");
+    return;
+  }
+  if (m.name.empty()) m.name = m.model;
+  bool updated = false;
+  for (auto &existing : s->emb_models) {
+    if (existing.name == m.name) {
+      existing = m;
+      updated = true;
+      break;
+    }
+  }
+  if (!updated) s->emb_models.push_back(m);
+  studio_emb::save_models(s->data_dir, s->emb_models);
+  refresh_emb_combos(*s);
+  s->set_status(updated ? "Updated embedding model in embeddings.tsv." : "Saved new embedding model in embeddings.tsv.");
+}
+
+inline void on_emb_delete(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  int idx = gtk_combo_box_get_active(GTK_COMBO_BOX(s->cfg_emb_combo));
+  if (idx < 0 || static_cast<size_t>(idx) >= s->emb_models.size()) {
+    s->set_status("Select a saved embedding model to delete.");
+    return;
+  }
+  s->emb_models.erase(s->emb_models.begin() + idx);
+  studio_emb::save_models(s->data_dir, s->emb_models);
+  refresh_emb_combos(*s);
+  s->set_status("Deleted embedding model.");
+}
+
+inline void on_emb_test(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  studio_emb::ModelConfig m;
+  m.name = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_name));
+  m.base_url = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_url));
+  m.model = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_model));
+  m.api_key = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_key));
+  const char *ds = gtk_entry_get_text(GTK_ENTRY(s->cfg_emb_dim));
+  m.dimensions = (ds && ds[0]) ? static_cast<uint32_t>(std::strtoul(ds, nullptr, 10)) : 0U;
+  std::vector<float> vec;
+  double ms = 0.0;
+  std::string err;
+  if (studio_emb::fetch_embedding(m, "hello nbase", vec, ms, err)) {
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "Embedding test OK: %zu dims in %.0f ms.", vec.size(), ms);
+    s->set_status(msg);
+  } else {
+    s->set_status(err.empty() ? "Embedding test failed." : err.c_str());
+  }
+}
+
 inline GtkWidget *build(State &s) {
-  GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+  GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  GtkWidget *page = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 
   /* Card 1: Token & Secret */
   GtkWidget *t_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
@@ -71,14 +176,10 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(t_actions), btn_save, FALSE, FALSE, 0);
 
   GtkWidget *card1 = ui::make_card("TOKEN & SECRET", t_actions);
-  GtkWidget *lbl_tok = gtk_label_new("NBASE_API_KEY (Bearer Token)");
-  gtk_widget_set_halign(lbl_tok, GTK_ALIGN_START);
-  ui::add_class(lbl_tok, "nb-kv-label");
-  gtk_box_pack_start(GTK_BOX(card1), lbl_tok, FALSE, FALSE, 0);
-
   GtkWidget *tok_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.cfg_token_entry = gtk_entry_new();
   gtk_entry_set_visibility(GTK_ENTRY(s.cfg_token_entry), FALSE);
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_token_entry), "NBASE_API_KEY (Bearer Token)");
   ui::add_class(s.cfg_token_entry, "nb-mono");
   s.cfg_show_btn = ui::make_button("Show");
   GtkWidget *btn_gen = ui::make_button("Generate");
@@ -93,13 +194,54 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card1), tok_row, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card1, FALSE, FALSE, 0);
 
-  /* Card 2: Server & Storage */
-  GtkWidget *card2 = ui::make_card("SERVER & STORAGE");
-  GtkWidget *lbl_u = gtk_label_new("HTTP Endpoint");
-  gtk_widget_set_halign(lbl_u, GTK_ALIGN_START);
-  ui::add_class(lbl_u, "nb-kv-label");
-  gtk_box_pack_start(GTK_BOX(card2), lbl_u, FALSE, FALSE, 0);
+  /* Card 2: Embedding Models */
+  GtkWidget *e_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *btn_etest = ui::make_button("Test");
+  GtkWidget *btn_edel = ui::make_button("Delete");
+  GtkWidget *btn_esave = ui::make_button("Save Model", true);
+  g_signal_connect(btn_etest, "clicked", G_CALLBACK(on_emb_test), &s);
+  g_signal_connect(btn_edel, "clicked", G_CALLBACK(on_emb_delete), &s);
+  g_signal_connect(btn_esave, "clicked", G_CALLBACK(on_emb_save), &s);
+  gtk_box_pack_start(GTK_BOX(e_actions), btn_etest, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(e_actions), btn_edel, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(e_actions), btn_esave, FALSE, FALSE, 0);
 
+  GtkWidget *card_emb = ui::make_card("EMBEDDING MODELS (OPENAI /embeddings)", e_actions);
+  s.cfg_emb_combo = gtk_combo_box_text_new();
+  g_signal_connect(s.cfg_emb_combo, "changed", G_CALLBACK(on_emb_selected), &s);
+  gtk_box_pack_start(GTK_BOX(card_emb), s.cfg_emb_combo, FALSE, FALSE, 0);
+
+  GtkWidget *erow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  s.cfg_emb_name = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_name), "Name (e.g. Qwen3 Local)");
+  s.cfg_emb_model = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_model), "Model ID (ai/qwen3-embedding)");
+  ui::add_class(s.cfg_emb_model, "nb-mono");
+  s.cfg_emb_dim = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_dim), "Dim");
+  gtk_widget_set_size_request(s.cfg_emb_dim, 72, -1);
+  ui::add_class(s.cfg_emb_dim, "nb-mono");
+  gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_name, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_model, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_dim, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card_emb), erow1, FALSE, FALSE, 0);
+
+  GtkWidget *erow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  s.cfg_emb_url = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_url), "http://127.0.0.1:12434/engines/llama.cpp/v1");
+  gtk_entry_set_text(GTK_ENTRY(s.cfg_emb_url), "http://127.0.0.1:12434/engines/llama.cpp/v1");
+  ui::add_class(s.cfg_emb_url, "nb-mono");
+  s.cfg_emb_key = gtk_entry_new();
+  gtk_entry_set_visibility(GTK_ENTRY(s.cfg_emb_key), FALSE);
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_key), "API Key (optional)");
+  ui::add_class(s.cfg_emb_key, "nb-mono");
+  gtk_box_pack_start(GTK_BOX(erow2), s.cfg_emb_url, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(erow2), s.cfg_emb_key, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card_emb), erow2, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(page), card_emb, FALSE, FALSE, 0);
+
+  /* Card 3: Server & Storage */
+  GtkWidget *card2 = ui::make_card("SERVER & STORAGE");
   GtkWidget *u_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.cfg_url_entry = gtk_entry_new();
   gtk_editable_set_editable(GTK_EDITABLE(s.cfg_url_entry), FALSE);
@@ -110,11 +252,6 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(u_row), s.cfg_url_entry, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(u_row), btn_cpu, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card2), u_row, FALSE, FALSE, 0);
-
-  GtkWidget *lbl_d = gtk_label_new("Data Directory");
-  gtk_widget_set_halign(lbl_d, GTK_ALIGN_START);
-  ui::add_class(lbl_d, "nb-kv-label");
-  gtk_box_pack_start(GTK_BOX(card2), lbl_d, FALSE, FALSE, 0);
 
   GtkWidget *d_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.cfg_data_entry = gtk_entry_new();
@@ -128,7 +265,8 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card2), d_row, FALSE, FALSE, 0);
 
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
-  return page;
+  gtk_container_add(GTK_CONTAINER(scroll), page);
+  return scroll;
 }
 
 }  // namespace linux_studio::tabs::config

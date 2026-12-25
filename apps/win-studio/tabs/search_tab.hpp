@@ -32,7 +32,14 @@ inline std::wstring format_item_text(const SearchResultItem &item) {
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "BM25 FULL-TEXT QUERY", 40, 192, 220, 20, s.theme.font_bold));
+  s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "SEARCH QUERY", 40, 192, 160, 20, s.theme.font_bold));
+  s.srch_mode_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 180, 188, 128, 120, s.theme.font_ui));
+  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("BM25 Text"));
+  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Vector (Embed)"));
+  SendMessageA(s.srch_mode_combo, CB_SETCURSEL, 0, 0);
+  s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 314, 188, 232, 160, s.theme.font_ui));
+  SendMessageA(s.srch_emb_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("(Select model)"));
+  SendMessageA(s.srch_emb_combo, CB_SETCURSEL, 0, 0);
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));
   s.srch_query = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 222, 480, 26, s.theme.font_ui));
@@ -165,7 +172,30 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
 
     nbase_scored_id_t results[100];
     uint32_t count = 0U;
-    nbase_status_t st = nbase_search_text(s.db, query_utf8.c_str(), k, nullptr, results, &count);
+    int mode = s.srch_mode_combo ? static_cast<int>(SendMessageA(s.srch_mode_combo, CB_GETCURSEL, 0, 0)) : 0;
+    nbase_status_t st = NBASE_OK;
+    if (mode == 1) {
+      int eidx = s.srch_emb_combo ? static_cast<int>(SendMessageA(s.srch_emb_combo, CB_GETCURSEL, 0, 0)) - 1 : -1;
+      if (eidx < 0 || static_cast<size_t>(eidx) >= s.emb_models.size()) {
+        s.set_status("Select a saved embedding model (configure under Configuration tab).");
+        return true;
+      }
+      std::vector<float> qvec;
+      double ms = 0.0;
+      std::string err;
+      if (!studio_emb::fetch_embedding(s.emb_models[static_cast<size_t>(eidx)], query_utf8, qvec, ms, err)) {
+        s.set_status(err.empty() ? "Embedding failed." : err.c_str());
+        return true;
+      }
+      nbase_result_t vres[100];
+      st = nbase_search(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
+      for (uint32_t i = 0U; i < count; i++) {
+        results[i].id = vres[i].id;
+        results[i].score = vres[i].distance;
+      }
+    } else {
+      st = nbase_search_text(s.db, query_utf8.c_str(), k, nullptr, results, &count);
+    }
     s.srch_items.clear();
     if (s.srch_list) SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
     if (st != NBASE_OK) {

@@ -230,6 +230,8 @@ inline int run(int argc, char **argv) {
   if (!g_state.api_token.empty() && g_state.cfg_token_entry) {
     gtk_entry_set_text(GTK_ENTRY(g_state.cfg_token_entry), g_state.api_token.c_str());
   }
+  g_state.emb_models = studio_emb::load_models(g_state.data_dir);
+  tabs::config::refresh_emb_combos(g_state);
 
   switch_tab(0);
   guint timer_id = g_timeout_add(3000, on_stats_timer, nullptr);

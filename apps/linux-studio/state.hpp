@@ -13,6 +13,7 @@ extern "C" {
 #include "nbase.h"
 #include "nbase_updater.h"
 }
+#include "../studio_embeddings.hpp"
 
 namespace linux_studio {
 
@@ -66,9 +67,20 @@ struct State {
   /* Search */
   GtkWidget *srch_query_entry = nullptr;
   GtkWidget *srch_k_entry = nullptr;
+  GtkWidget *srch_mode_combo = nullptr;
+  GtkWidget *srch_emb_combo = nullptr;
   GtkWidget *srch_list = nullptr;
   GtkWidget *srch_count_lbl = nullptr;
   std::vector<SearchResultItem> srch_items;
+
+  /* Embedding Models */
+  std::vector<studio_emb::ModelConfig> emb_models;
+  GtkWidget *cfg_emb_combo = nullptr;
+  GtkWidget *cfg_emb_name = nullptr;
+  GtkWidget *cfg_emb_url = nullptr;
+  GtkWidget *cfg_emb_model = nullptr;
+  GtkWidget *cfg_emb_key = nullptr;
+  GtkWidget *cfg_emb_dim = nullptr;
 
   /* Configuration */
   GtkWidget *cfg_token_entry = nullptr;
