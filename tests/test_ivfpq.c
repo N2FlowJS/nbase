@@ -1,6 +1,9 @@
 #include "test_common.h"
 
 #include <pthread.h>
+#ifndef _WIN32
+#include <sched.h>
+#endif
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -1579,6 +1582,9 @@ static void *ivfpq_id_map_churn_reader(void *raw) {
       atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
       break;
     }
+#ifndef _WIN32
+    sched_yield();
+#endif
   }
   return NULL;
 }

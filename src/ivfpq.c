@@ -441,6 +441,19 @@ nbase_ivfpq_config_t nbase_ivfpq_config_default(uint32_t dim, uint32_t nlist, ui
   return cfg;
 }
 
+static int ivfpq_rwlock_init(pthread_rwlock_t *rw) {
+#if defined(__GLIBC__) && defined(PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP)
+  pthread_rwlockattr_t attr;
+  if (pthread_rwlockattr_init(&attr) == 0) {
+    (void)pthread_rwlockattr_setkind_np(&attr, PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP);
+    int rc = pthread_rwlock_init(rw, &attr);
+    (void)pthread_rwlockattr_destroy(&attr);
+    return rc;
+  }
+#endif
+  return pthread_rwlock_init(rw, NULL);
+}
+
 nbase_status_t nbase_ivfpq_train(
     const nbase_ivfpq_config_t *cfg,
     const float *train_vectors,
@@ -539,7 +552,7 @@ nbase_status_t nbase_ivfpq_train(
   index->coarse_centroids = coarse;
   index->pq = pq;
   index->lists = lists;
-  if (pthread_rwlock_init(&index->rwlock, NULL) != 0) {
+  if (ivfpq_rwlock_init(&index->rwlock) != 0) {
     nbase_ivfpq_destroy(index);
     return NBASE_ERR_NOMEM;
   }
@@ -2521,7 +2534,7 @@ nbase_status_t nbase_ivfpq_load(const char *file_path, nbase_ivfpq_t **out_index
   index->coarse_centroids = coarse;
   index->pq = pq;
   index->lists = lists;
-  if (pthread_rwlock_init(&index->rwlock, NULL) != 0) {
+  if (ivfpq_rwlock_init(&index->rwlock) != 0) {
     free(list_lens);
     free(payload);
     nbase_ivfpq_destroy(index);
