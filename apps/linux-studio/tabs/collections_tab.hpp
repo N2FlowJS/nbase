@@ -56,7 +56,7 @@ inline void refresh(State &s) {
       std::string full = col_dir + "/" + ent->d_name;
       struct stat sb;
       if (stat(full.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) {
-        char row[256];
+        char row[512];
         std::snprintf(row, sizeof(row), "%-9s |  on-disk collection (manage via Web UI or REST API)", ent->d_name);
         GtkWidget *lbl = gtk_label_new(row);
         gtk_widget_set_halign(lbl, GTK_ALIGN_START);
