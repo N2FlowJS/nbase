@@ -5879,6 +5879,7 @@ static const char *studio_mime_type(const char *name) {
   if (strcasecmp(dot, ".png") == 0) return "image/png";
   if (strcasecmp(dot, ".ico") == 0) return "image/x-icon";
   if (strcasecmp(dot, ".woff2") == 0) return "font/woff2";
+  if (strcasecmp(dot, ".ttf") == 0) return "font/ttf";
   if (strcasecmp(dot, ".txt") == 0) return "text/plain; charset=utf-8";
   return NULL;
 }

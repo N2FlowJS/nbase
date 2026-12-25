@@ -4,12 +4,53 @@
 #ifndef _WIN32
 
 #include <gtk/gtk.h>
+#include <fontconfig/fontconfig.h>
+#include <unistd.h>
 
+#include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace linux_studio::ui {
 
+inline void register_bundled_fonts() {
+  static bool loaded = false;
+  if (loaded) return;
+  loaded = true;
+  FcConfig *cfg = FcConfigGetCurrent();
+  if (!cfg) return;
+
+  std::vector<std::string> dirs = {
+      "assets/fonts",
+      "/usr/share/nbase/fonts",
+      "/usr/local/share/nbase/fonts",
+  };
+  char exe[1024] = {0};
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1U);
+  if (n > 0) {
+    exe[n] = '\0';
+    std::string exepath(exe);
+    size_t slash = exepath.find_last_of('/');
+    if (slash != std::string::npos) {
+      std::string exedir = exepath.substr(0, slash);
+      dirs.push_back(exedir + "/fonts");
+      dirs.push_back(exedir + "/../share/nbase/fonts");
+      dirs.push_back(exedir + "/../../assets/fonts");
+    }
+  }
+  const char *files[2] = {"Prompt-Regular.ttf", "Prompt-Bold.ttf"};
+  for (const auto &d : dirs) {
+    for (const char *f : files) {
+      std::string full = d + "/" + f;
+      if (access(full.c_str(), R_OK) == 0) {
+        FcConfigAppFontAddFile(cfg, reinterpret_cast<const FcChar8 *>(full.c_str()));
+      }
+    }
+  }
+}
+
 inline void apply_theme_css() {
+  register_bundled_fonts();
   static const char *CSS =
       "window { background: #f3f5f8; font-family: 'Prompt', 'DejaVu Sans', sans-serif; color: #1e293b; }"
       ".nb-stripe-navy { background: #0b3c78; min-height: 4px; }"

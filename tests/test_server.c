@@ -4139,6 +4139,14 @@ static void test_http_server_embedded_studio(void) {
   ASSERT_TRUE(strstr(r.body, "<svg") != NULL);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "GET", "/fonts/Prompt-Regular.ttf", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/fonts/Prompt-Bold.ttf", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
   ASSERT_TRUE(http_req(port, "GET", "/api/collections", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 401);
   free(r.body);

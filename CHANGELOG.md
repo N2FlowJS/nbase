@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Offline `Prompt` font across all 3 Studios**:
+  - **Web Studio (`studio-web/`, `tools/embed_studio.c`, `src/http_server.c`)**: Removed Google Fonts CDN links; bundled `Prompt-Regular.ttf` and `Prompt-Bold.ttf` via local `@font-face`, added `.ttf` (`font/ttf`) MIME support, and embedded them directly into `src/studio_assets.gen.h`.
+  - **Linux Native Studio (`apps/linux-studio/`)**: Registered bundled `Prompt-Regular.ttf` / `Prompt-Bold.ttf` at startup via Fontconfig (`FcConfigAppFontAddFile`) and installed them under `${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`.
+  - **Tests (`tests/test_server.c`)**: Added `GET /fonts/Prompt-Regular.ttf` and `GET /fonts/Prompt-Bold.ttf` checks inside `test_http_server_embedded_studio`.
+
 ## [1.31.0] - 2026-12-25
 
 ### Added

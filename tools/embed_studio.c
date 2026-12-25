@@ -18,6 +18,8 @@ static const asset_spec_t g_assets[] = {
     {"/style.css", "style.css", "g_studio_style_css", "text/css; charset=utf-8"},
     {"/favicon.png", "favicon.png", "g_studio_favicon_png", "image/png"},
     {"/logo.svg", "logo.svg", "g_studio_logo_svg", "image/svg+xml"},
+    {"/fonts/Prompt-Regular.ttf", "fonts/Prompt-Regular.ttf", "g_studio_prompt_regular_ttf", "font/ttf"},
+    {"/fonts/Prompt-Bold.ttf", "fonts/Prompt-Bold.ttf", "g_studio_prompt_bold_ttf", "font/ttf"},
 };
 
 static unsigned char *read_all(const char *path, size_t *out_len) {
