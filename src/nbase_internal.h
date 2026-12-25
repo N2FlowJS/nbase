@@ -32,6 +32,12 @@ typedef ptrdiff_t ssize_t;
 #ifndef access
 #define access _access
 #endif
+#ifndef S_ISDIR
+#define S_ISDIR(m) (((m) & _S_IFMT) == _S_IFDIR)
+#endif
+#ifndef S_ISREG
+#define S_ISREG(m) (((m) & _S_IFMT) == _S_IFREG)
+#endif
 #endif
 static inline int nbase_fsync_fd(int fd) { return _commit(fd); }
 static inline int nbase_ftruncate_fd(int fd, off_t len) { return _chsize_s(fd, (__int64)len) == 0 ? 0 : -1; }
