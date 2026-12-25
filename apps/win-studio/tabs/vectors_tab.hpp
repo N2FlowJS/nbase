@@ -50,11 +50,13 @@ inline void inspect_id(State &s, uint64_t id) {
     }
   }
 
-  char tbuf[2048] = {0};
+  std::vector<char> tbuf(8192, '\0');
   size_t tlen = 0U;
-  if (nbase_get_text(s.db, id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+  if (nbase_get_text(s.db, id, tbuf.data(), tbuf.size() - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+    size_t use = tlen < tbuf.size() - 1U ? tlen : tbuf.size() - 1U;
     out += "\r\nText:\r\n";
-    out.append(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
+    out.append(tbuf.data(), use);
+    if (tlen >= tbuf.size() - 1U) out += " ...";
     out += "\r\n";
   }
 
