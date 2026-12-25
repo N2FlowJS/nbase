@@ -178,6 +178,9 @@ static char *extract_json_string(const char *start, size_t max_len) {
     }
     start++;
   }
+  /* Back off if we truncated inside a multi-byte UTF-8 sequence */
+  while (j > 0U && ((unsigned char)out[j - 1U] & 0xC0U) == 0x80U) j--;
+  if (j > 0U && (unsigned char)out[j - 1U] >= 0xC0U) j--;
   out[j] = '\0';
   return out;
 }
@@ -287,9 +290,13 @@ int main(int argc, char **argv) {
       uint32_t vdim = 0U;
       bool ok = false;
       if (embed_url) {
-        char *txt = extract_json_string(marker + 7, 512U);
+        char *txt = extract_json_string(marker + 7, 256U);
         if (txt && txt[0]) {
           ok = embed_via_server(embed_url, model, txt, &v, &vdim);
+          if (ok && ((loaded + 1U) % 5U == 0U || loaded == 0U)) {
+            printf("  embedded %u/%u (%ud)\n", loaded + 1U, target_count, vdim);
+            fflush(stdout);
+          }
         }
         free(txt);
         cursor = marker + 7;
