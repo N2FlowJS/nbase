@@ -86,12 +86,15 @@ enum {
   ID_BTN_INSTALL_UPDATE = 125,
   ID_BTN_COL_REFRESH = 130,
   ID_BTN_COL_CREATE = 131,
+  ID_BTN_COL_DELETE = 132,
   ID_BTN_SRCH_RUN = 140,
+  ID_BTN_SRCH_COPY = 141,
   ID_BTN_CFG_SHOW = 150,
   ID_BTN_CFG_GEN = 151,
   ID_BTN_CFG_COPY_TOK = 152,
   ID_BTN_CFG_COPY_URL = 153,
   ID_BTN_CFG_OPEN_DATA = 154,
+  ID_BTN_CFG_SAVE_ENV = 155,
   ID_TIMER_STATS = 201
 };
 
@@ -117,10 +120,57 @@ static const char *win_metric_str(nbase_metric_t m) {
   }
 }
 
+static nbase_metric_t win_metric_from_idx(int idx) {
+  switch (idx) {
+    case 0: return NBASE_METRIC_COSINE;
+    case 1: return NBASE_METRIC_EUCLIDEAN;
+    case 2: return NBASE_METRIC_INNER_PRODUCT;
+    case 3: return NBASE_METRIC_SQUARED_EUCLIDEAN;
+    case 4: return NBASE_METRIC_MANHATTAN;
+    case 5: return NBASE_METRIC_CHEBYSHEV;
+    case 6: return NBASE_METRIC_HAMMING;
+    default: return NBASE_METRIC_COSINE;
+  }
+}
+
+static void win_rm_dir_shallow(const std::string &dir) {
+  std::string pat = dir + "\\*";
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pat.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) continue;
+      std::string full = dir + "\\" + fd.cFileName;
+      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        win_rm_dir_shallow(full);
+      } else {
+        DeleteFileA(full.c_str());
+      }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+  RemoveDirectoryA(dir.c_str());
+}
+
 static void win_set_status(const char *msg) {
   if (g_lbl_status_bar) {
     SetWindowTextA(g_lbl_status_bar, msg);
   }
+}
+
+static void win_save_env_file() {
+  std::string env_path = g_data_dir + "\\nbase.env";
+  FILE *fp = fopen(env_path.c_str(), "wb");
+  if (!fp) {
+    win_set_status("Failed to write nbase.env.");
+    return;
+  }
+  char tok[256] = {0};
+  if (g_cfg_token_edit) GetWindowTextA(g_cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
+  fprintf(fp, "NBASE_API_KEY=%s\nNBASE_PORT=%u\nNBASE_DATA_DIR=%s\n",
+          tok, static_cast<unsigned int>(g_port), g_data_dir.c_str());
+  fclose(fp);
+  win_set_status("Saved configuration to nbase.env.");
 }
 
 static void win_copy_text(HWND hwnd, const char *text) {
@@ -485,8 +535,9 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         GetWindowTextA(g_col_name, name, static_cast<int>(sizeof(name)));
         GetWindowTextA(g_col_dim, dim_buf, static_cast<int>(sizeof(dim_buf)));
         uint32_t dim = static_cast<uint32_t>(strtoul(dim_buf, nullptr, 10));
-        if (!name[0] || dim == 0U) {
-          win_set_status("Enter a valid collection name and dimension.");
+        int midx = g_col_metric ? static_cast<int>(SendMessageA(g_col_metric, CB_GETCURSEL, 0, 0)) : 0;
+        if (!name[0] || dim == 0U || strcmp(name, "default") == 0) {
+          win_set_status("Enter a valid non-default collection name and dimension.");
           return 0;
         }
         std::string cols_root = g_data_dir + "\\collections";
@@ -494,6 +545,7 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         std::string cdir = cols_root + "\\" + name;
         CreateDirectoryA(cdir.c_str(), nullptr);
         nbase_config_t cfg = nbase_config_default(dim);
+        cfg.metric = win_metric_from_idx(midx);
         nbase_db_t *tmp = nullptr;
         if (nbase_create(&cfg, &tmp) == NBASE_OK) {
           (void)nbase_save(tmp, cdir.c_str());
@@ -503,6 +555,29 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
           win_set_status("Created new collection on disk.");
         } else {
           win_set_status("Failed to create collection.");
+        }
+        return 0;
+      }
+      if (id == ID_BTN_COL_DELETE) {
+        int sel = g_col_list ? static_cast<int>(SendMessageA(g_col_list, LB_GETCURSEL, 0, 0)) : LB_ERR;
+        if (sel <= 0) {
+          win_set_status("Select a non-default collection to delete.");
+          return 0;
+        }
+        char row[256] = {0};
+        SendMessageA(g_col_list, LB_GETTEXT, sel, reinterpret_cast<LPARAM>(row));
+        char cname[64] = {0};
+        sscanf(row, "%63s", cname);
+        if (!cname[0] || strcmp(cname, "default") == 0) {
+          win_set_status("Cannot delete the default collection.");
+          return 0;
+        }
+        char prompt[160];
+        snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname);
+        if (MessageBoxA(hwnd, prompt, "nbase Studio - Delete Collection", MB_YESNO | MB_ICONWARNING) == IDYES) {
+          win_rm_dir_shallow(g_data_dir + "\\collections\\" + cname);
+          win_refresh_collections();
+          win_set_status("Deleted collection directory.");
         }
         return 0;
       }
@@ -535,6 +610,17 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         char smsg[96];
         snprintf(smsg, sizeof(smsg), "BM25 search returned %llu result(s).", static_cast<unsigned long long>(count));
         win_set_status(smsg);
+        return 0;
+      }
+      if (id == ID_BTN_SRCH_COPY) {
+        char out_buf[4096] = {0};
+        GetWindowTextA(g_srch_out, out_buf, static_cast<int>(sizeof(out_buf)));
+        win_copy_text(hwnd, out_buf);
+        win_set_status("Copied search results to clipboard.");
+        return 0;
+      }
+      if (id == ID_BTN_CFG_SAVE_ENV) {
+        win_save_env_file();
         return 0;
       }
       if (id == ID_BTN_CFG_SHOW) {
@@ -684,19 +770,26 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
 
   /* Tab 1: Collections */
   add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "COLLECTIONS", WS_CHILD, 40, 192, 180, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
+  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Delete Selected", WS_CHILD, 502, 188, 126, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_DELETE)), hInst, nullptr), g_font_ui);
   add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Refresh", WS_CHILD, 636, 188, 86, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_REFRESH)), hInst, nullptr), g_font_ui);
   g_col_list = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "", WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, 40, 224, 696, 170, g_hwnd_main, nullptr, hInst, nullptr);
   add_ctrl(g_col_ctrls, g_col_count, g_col_list, g_font_mono);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Name:", WS_CHILD, 40, 412, 48, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_col_name = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 90, 408, 180, 26, g_hwnd_main, nullptr, hInst, nullptr);
+  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Name:", WS_CHILD, 40, 412, 44, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
+  g_col_name = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 86, 408, 150, 26, g_hwnd_main, nullptr, hInst, nullptr);
   add_ctrl(g_col_ctrls, g_col_count, g_col_name, g_font_mono);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Dim:", WS_CHILD, 286, 412, 36, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
-  g_col_dim = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "1024", WS_CHILD | ES_NUMBER, 326, 408, 90, 26, g_hwnd_main, nullptr, hInst, nullptr);
+  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "STATIC", "Dim:", WS_CHILD, 246, 412, 34, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
+  g_col_dim = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "1024", WS_CHILD | ES_NUMBER, 282, 408, 72, 26, g_hwnd_main, nullptr, hInst, nullptr);
   add_ctrl(g_col_ctrls, g_col_count, g_col_dim, g_font_mono);
-  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Create Collection", WS_CHILD, 434, 408, 140, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_CREATE)), hInst, nullptr), g_font_bold);
+  g_col_metric = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, 366, 408, 196, 180, g_hwnd_main, nullptr, hInst, nullptr);
+  const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
+  for (int i = 0; i < 7; i++) SendMessageA(g_col_metric, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cmetrics[i]));
+  SendMessageA(g_col_metric, CB_SETCURSEL, 0, 0);
+  add_ctrl(g_col_ctrls, g_col_count, g_col_metric, g_font_ui);
+  add_ctrl(g_col_ctrls, g_col_count, CreateWindowExA(0, "BUTTON", "Create Collection", WS_CHILD, 574, 408, 148, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COL_CREATE)), hInst, nullptr), g_font_bold);
 
   /* Tab 2: Search */
   add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "STATIC", "BM25 FULL-TEXT QUERY", WS_CHILD, 40, 192, 220, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
+  add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "BUTTON", "Copy Results", WS_CHILD, 626, 188, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_SRCH_COPY)), hInst, nullptr), g_font_ui);
   g_srch_query = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL, 40, 222, 480, 26, g_hwnd_main, nullptr, hInst, nullptr);
   add_ctrl(g_srch_ctrls, g_srch_count, g_srch_query, g_font_ui);
   add_ctrl(g_srch_ctrls, g_srch_count, CreateWindowExA(0, "STATIC", "Top K:", WS_CHILD, 534, 226, 44, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
@@ -708,6 +801,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
 
   /* Tab 3: Config */
   add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "TOKEN & SECRET", WS_CHILD, 40, 192, 220, 20, g_hwnd_main, nullptr, hInst, nullptr), g_font_bold);
+  add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "BUTTON", "Save .env", WS_CHILD, 626, 188, 110, 26, g_hwnd_main, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CFG_SAVE_ENV)), hInst, nullptr), g_font_bold);
   add_ctrl(g_cfg_ctrls, g_cfg_count, CreateWindowExA(0, "STATIC", "NBASE_API_KEY (Bearer Token)", WS_CHILD, 40, 220, 260, 18, g_hwnd_main, nullptr, hInst, nullptr), g_font_ui);
   g_cfg_token_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "", WS_CHILD | ES_AUTOHSCROLL | ES_PASSWORD, 40, 242, 466, 26, g_hwnd_main, nullptr, hInst, nullptr);
   add_ctrl(g_cfg_ctrls, g_cfg_count, g_cfg_token_edit, g_font_mono);

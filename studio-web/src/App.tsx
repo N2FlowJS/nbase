@@ -110,6 +110,7 @@ export default function App() {
   const [vecTotal, setVecTotal] = useState(0);
   const [vecOffset, setVecOffset] = useState(0);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [inspectVec, setInspectVec] = useState<VectorRecord | null>(null);
   const [vecLookupId, setVecLookupId] = useState("");
   const [vecIdInput, setVecIdInput] = useState("1");
   const [vecJsonInput, setVecJsonInput] = useState("[0.1, 0.2, 0.3]");
@@ -120,6 +121,7 @@ export default function App() {
   const [importing, setImporting] = useState(false);
 
   // Collections create form
+  const [colFilter, setColFilter] = useState("");
   const [newColName, setNewColName] = useState("");
   const [newColDim, setNewColDim] = useState(1024);
   const [newColMetric, setNewColMetric] = useState("cosine");
@@ -783,6 +785,38 @@ export default function App() {
                     {stats?.cache_hits ?? 0} hits / {stats?.cache_misses ?? 0} misses
                   </span>
                 </div>
+                <div className="md:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-100 pt-3">
+                  {(() => {
+                    const hits = stats?.cache_hits ?? 0;
+                    const misses = stats?.cache_misses ?? 0;
+                    const hitPct = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : 0;
+                    const active = stats?.active_vectors ?? 0;
+                    const slots = stats?.total_slots ?? 0;
+                    const slotPct = slots > 0 ? Math.min(100, Math.round((active / slots) * 100)) : 0;
+                    return (
+                      <>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-500">
+                            <span>Cache Hit Rate</span>
+                            <span className="font-mono">{hitPct}%</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
+                            <div className="h-full bg-[#0b3c78] transition-all" style={{ width: `${hitPct}%` }} />
+                          </div>
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-500">
+                            <span>Slot Utilization ({active}/{slots})</span>
+                            <span className="font-mono">{slotPct}%</span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded bg-slate-200">
+                            <div className="h-full bg-emerald-600 transition-all" style={{ width: `${slotPct}%` }} />
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
               </div>
             </section>
 
@@ -912,6 +946,17 @@ export default function App() {
             </form>
 
             <div className="overflow-x-auto rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
+                <span className="text-[11px] font-bold uppercase text-slate-500">
+                  {collections.length} Collection(s)
+                </span>
+                <input
+                  value={colFilter}
+                  onChange={(e) => setColFilter(e.target.value)}
+                  placeholder="Filter collections…"
+                  className="w-48 rounded border border-slate-300 px-2.5 py-1 text-xs"
+                />
+              </div>
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
                   <tr>
@@ -925,7 +970,9 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {collections.map((c) => (
+                  {collections
+                    .filter((c) => !colFilter.trim() || c.name.toLowerCase().includes(colFilter.trim().toLowerCase()))
+                    .map((c) => (
                     <tr key={c.name} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">
                         {c.name}
@@ -1112,7 +1159,16 @@ export default function App() {
                               onChange={() => toggleSelectId(idStr)}
                             />
                           </td>
-                          <td className="px-3 py-2 font-mono font-semibold">{idStr}</td>
+                          <td className="px-3 py-2 font-mono font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => setInspectVec(v)}
+                              className="text-[#0b3c78] hover:underline"
+                              title="Inspect full JSON"
+                            >
+                              {idStr}
+                            </button>
+                          </td>
                           <td className="max-w-xs truncate px-3 py-2 font-mono text-slate-500">
                             {v.vector ? `[${v.vector.slice(0, 5).map((x) => x.toFixed(3)).join(", ")}${v.vector.length > 5 ? ", …" : ""}]` : "—"}
                           </td>
@@ -1415,6 +1471,51 @@ export default function App() {
           </span>
         </div>
       </footer>
+
+      {inspectVec && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onClick={() => setInspectVec(null)}>
+          <div className="w-full max-w-2xl rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+              <h3 className="font-mono text-sm font-bold text-[#0b3c78]">Vector #{String(inspectVec.id)}</h3>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => copyText("modal-vec", JSON.stringify(inspectVec, null, 2))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  {copiedKey === "modal-vec" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  Copy JSON
+                </button>
+                <button
+                  onClick={() => {
+                    setSearchMode("similar");
+                    setSearchSimilarId(String(inspectVec.id));
+                    setInspectVec(null);
+                    navigate("search");
+                  }}
+                  className="rounded border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-[#0b3c78] hover:bg-sky-100"
+                >
+                  Find Similar
+                </button>
+                <button
+                  onClick={() => {
+                    handleEditVector(inspectVec);
+                    setInspectVec(null);
+                  }}
+                  className="rounded bg-[#0b3c78] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#093060]"
+                >
+                  Edit
+                </button>
+                <button onClick={() => setInspectVec(null)} className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-[65vh] overflow-auto bg-slate-900 p-4 font-mono text-xs text-slate-100">
+              {JSON.stringify(inspectVec, null, 2)}
+            </pre>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div
