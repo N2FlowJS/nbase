@@ -74,3 +74,16 @@ dotnet run --project sdk/dotnet/NBase.Tests
 ## License
 
 MIT
+
+## Multi-Collection API
+
+```csharp
+var cols = await client.ListCollectionsAsync();
+await client.CreateCollectionAsync("qwen3", 1024, "cosine", cacheSize: 128);
+var info = await client.GetCollectionAsync("qwen3");
+
+var qwen = client.WithCollection("qwen3");
+var stats = await qwen.StatsAsync();
+var hits = await qwen.SearchAsync(vec1024, 5);
+await client.DeleteCollectionAsync("qwen3");
+```

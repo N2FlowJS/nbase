@@ -78,3 +78,16 @@ cargo test
 ## License
 
 MIT
+
+## Multi-Collection API
+
+```rust
+let cols = client.list_collections()?;
+client.create_collection("qwen3", 1024, "cosine", Some(128))?;
+let info = client.get_collection("qwen3")?;
+
+let qwen = client.collection("qwen3");
+let stats = qwen.stats()?;
+let hits = qwen.search(&vec_1024, 5, SearchOptions::default())?;
+client.delete_collection("qwen3")?;
+```

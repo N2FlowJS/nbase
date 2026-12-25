@@ -67,3 +67,16 @@ nbased --host 127.0.0.1 --port 1307 --dim 3
 ```
 
 See the [REST API reference](https://github.com/N2FlowJS/nbase/blob/main/docs/server.md) for filters and endpoint details.
+
+## Multi-Collection API
+
+```js
+const cols = await client.listCollections();
+await client.createCollection({ name: "qwen3", dim: 1024, metric: "cosine", cacheSize: 128 });
+const info = await client.getCollection("qwen3");
+
+const qwen = client.collection("qwen3");
+await qwen.add(1, vec1024, { text: "hello", metadata: { source: "docs" } });
+const hits = await qwen.search(vec1024, 5);
+await client.deleteCollection("qwen3");
+```

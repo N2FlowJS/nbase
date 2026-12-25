@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added & Changed (Batch — 20 Tasks)
+- **Win32 Native Studio (`apps/win-studio/`)**: modular directory structure (`components/`, `lib/`, `tabs/`), embedded offline `Prompt` TTF fonts, **Vectors** browser tab (paginate IDs, inspect UTF-8 text + metadata + vector preview, delete, copy), **BM25 Search** enriched with UTF-8 `text` + `metadata` + `Clear`/`Copy Results`, **Overview** live Cache Hit Rate & Slot Utilization + **Clear Cache** button, and **auto-load/save `nbase.env`** (`NBASE_API_KEY`).
+- **Web Studio (`studio-web/`)**: extracted reusable `Header`, `TabBar`, `Footer`, `SectionCard`, `Button`, `StatCard`, `StatusBadge`, `ProgressBar`, `Modal`, and `MetadataView` (key-value chips + expandable nested JSON), fixed `uint64_t` ID precision with `preserveJsonIds()`, switched to `Prompt` font, and added `Escape` shortcut.
+- **SDKs (`nodejs`, `python`, `rust`, `dotnet`)**: completed Multi-Collection CRUD & automatic path scoping across all 4 SDKs with full unit tests (`4/4`, `4/4`, `10/10`, `9/9`) and updated all 5 SDK READMEs.
+- **Tests & Docs**: expanded embedded Studio asset verification in `tests/test_server.c`, updated `docs/studio.md` and `docs/index.html` (`Prompt` font), and verified `generate_docs --check`.
+
 ## [1.28.0] - 2026-12-25
 
 ### Added & Changed

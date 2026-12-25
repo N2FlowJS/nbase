@@ -123,6 +123,23 @@ inline void rm_dir_recursive(const std::string &dir) {
   RemoveDirectoryA(dir.c_str());
 }
 
+inline void load_env_file(State &s) {
+  std::string env_path = s.data_dir + "\\nbase.env";
+  FILE *fp = std::fopen(env_path.c_str(), "rb");
+  if (!fp) return;
+  char line[512];
+  while (std::fgets(line, static_cast<int>(sizeof(line)), fp)) {
+    size_t len = std::strlen(line);
+    while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r')) {
+      line[--len] = '\0';
+    }
+    if (std::strncmp(line, "NBASE_API_KEY=", 14U) == 0) {
+      s.api_token = line + 14U;
+    }
+  }
+  std::fclose(fp);
+}
+
 inline void save_env_file(const State &s) {
   std::string env_path = s.data_dir + "\\nbase.env";
   FILE *fp = std::fopen(env_path.c_str(), "wb");

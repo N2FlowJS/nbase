@@ -4134,6 +4134,11 @@ static void test_http_server_embedded_studio(void) {
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "GET", "/logo.svg", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "<svg") != NULL);
+  free(r.body);
+
   /* API endpoints remain protected by Bearer auth */
   ASSERT_TRUE(http_req(port, "GET", "/api/vectors/count", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 401);

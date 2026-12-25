@@ -7,23 +7,22 @@ import {
   Database,
   Download,
   Edit3,
-  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Layers,
-  Moon,
   Plus,
-  RefreshCw,
   Save,
   Search,
   Settings,
   Shuffle,
-  Sun,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { Footer } from "./components/Footer";
+import { Header } from "./components/Header";
+import { TabBar } from "./components/TabBar";
 import {
   Button,
   MetadataView,
@@ -607,113 +606,28 @@ export default function App() {
 
   return (
     <div className="flex min-h-screen flex-col">
-      {/* Top Dual-Tone Brand Stripe */}
-      <div className="flex h-1 w-full">
-        <div className="w-3/4 bg-[#0b3c78]" />
-        <div className="w-1/4 bg-[#dc2626]" />
-      </div>
+      <Header
+        health={health}
+        stats={stats}
+        baseUrl={baseUrl}
+        collection={collection}
+        collections={collections}
+        connected={connected}
+        connError={connError}
+        dark={dark}
+        onCollectionChange={(name) => {
+          setCollection(name);
+          localStorage.setItem("nbase-collection", name);
+          setVecOffset(0);
+        }}
+        onToggleDark={() => setDark((d) => !d)}
+        onRefresh={() => {
+          loadAll();
+          if (page === "vectors") loadVectors(vecOffset);
+        }}
+      />
 
-      {/* Corporate Header */}
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <img src="./logo.svg" alt="nbase" className="h-9 w-9 rounded" />
-            <div>
-              <h1 className="text-base font-bold leading-tight text-[#0b3c78]">nbase Studio</h1>
-              <div className="font-mono text-[11px] text-slate-500">
-                {health ? `v${health.version}` : "offline"}
-                <span className="mx-1.5 text-slate-300">|</span>
-                {health?.simd || "—"}
-                <span className="mx-1.5 text-slate-300">|</span>
-                {baseUrl.replace(/^https?:\/\//, "")}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={collection}
-              onChange={(e) => {
-                setCollection(e.target.value);
-                localStorage.setItem("nbase-collection", e.target.value);
-                setVecOffset(0);
-              }}
-              aria-label="Active collection"
-              className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-mono text-xs font-medium text-slate-800 focus:border-[#0b3c78] focus:outline-none"
-            >
-              {(collections.length ? collections : [{ name: "default", dim: stats?.dim || 0 }]).map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name} {c.dim ? `(${c.dim}d)` : ""}
-                </option>
-              ))}
-            </select>
-
-            <a
-              href={baseUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#093060]"
-            >
-              <ExternalLink className="h-3.5 w-3.5" /> Open Web UI
-            </a>
-
-            <span
-              className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide ${
-                connected
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                  : "border-rose-300 bg-rose-50 text-rose-700"
-              }`}
-            >
-              <span className={`inline-block h-2 w-2 rounded-[1px] ${connected ? "bg-emerald-600" : "bg-rose-600"}`} />
-              {connected ? "Service Running" : connError ? "Error" : "Offline"}
-            </span>
-
-            <button
-              onClick={() => setDark((d) => !d)}
-              className="rounded border border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
-              title={dark ? "Switch to light mode" : "Switch to dark mode"}
-              aria-label="Toggle theme"
-            >
-              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              onClick={() => {
-                loadAll();
-                if (page === "vectors") loadVectors(vecOffset);
-              }}
-              className="rounded border border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-50"
-              title="Refresh"
-              aria-label="Refresh"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Horizontal Tab Bar */}
-      <nav className="border-b border-slate-200 bg-slate-50/70">
-        <div className="mx-auto flex max-w-6xl gap-1.5 overflow-x-auto px-5 py-2.5">
-          {navItems.map((item) => {
-            const active = page === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigate(item.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded border px-4 py-1.5 text-xs font-semibold transition ${
-                  active
-                    ? "border-[#0b3c78] bg-[#0b3c78] text-white shadow-sm"
-                    : "border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-100"
-                }`}
-              >
-                {item.icon}
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      <TabBar items={navItems} active={page} onSelect={navigate} />
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-5 py-5">
@@ -1444,15 +1358,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Status Bar */}
-      <footer className="border-t border-slate-200 bg-white px-5 py-2 text-[11px] text-slate-500">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-3">
-          <span className="truncate font-mono">{statusMsg}</span>
-          <span className="shrink-0 font-mono text-slate-400">
-            nbase {health?.version ? `v${health.version}` : ""} · React 19 · Vite 8 · TW v4 · TS 7
-          </span>
-        </div>
-      </footer>
+      <Footer statusMsg={statusMsg} version={health?.version} />
 
       {inspectVec && (
         <Modal

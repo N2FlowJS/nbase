@@ -16,27 +16,34 @@ inline void refresh(State &s) {
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
   if (nbase_stats(s.db, &st) != NBASE_OK) return;
-  char buf[512];
+  const uint64_t total_lookups = st.cache_hits + st.cache_misses;
+  const unsigned int hit_pct = total_lookups > 0ULL ? static_cast<unsigned int>((st.cache_hits * 100ULL) / total_lookups) : 0U;
+  const unsigned int slot_pct = st.total_slots > 0ULL ? static_cast<unsigned int>((st.active_vectors * 100ULL) / st.total_slots) : 0U;
+  char buf[640];
   std::snprintf(buf, sizeof(buf),
                 "Active Vectors : %-12llu   Dimensions : %u\r\n"
-                "Total Slots    : %-12llu   Metric     : %s\r\n"
+                "Total Slots    : %-12llu   Metric     : %s   (util %u%%)\r\n"
                 "Tombstones     : %-12llu   HNSW Index : %s\r\n"
-                "Memory Usage   : %.2f MiB       Text Docs  : %llu",
+                "Memory Usage   : %.2f MiB       Text Docs  : %llu\r\n"
+                "Query Cache    : %llu hits / %llu misses (%u%% hit rate)",
                 static_cast<unsigned long long>(st.active_vectors), st.dim,
-                static_cast<unsigned long long>(st.total_slots), engine::metric_str(st.metric),
+                static_cast<unsigned long long>(st.total_slots), engine::metric_str(st.metric), slot_pct,
                 static_cast<unsigned long long>(st.tombstones), st.hnsw_enabled ? "Enabled" : "Disabled",
                 static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0),
-                static_cast<unsigned long long>(st.text_docs));
+                static_cast<unsigned long long>(st.text_docs),
+                static_cast<unsigned long long>(st.cache_hits),
+                static_cast<unsigned long long>(st.cache_misses), hit_pct);
   SetWindowTextA(s.ov_stats, buf);
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "ENGINE & PERFORMANCE", 40, 192, 260, 20, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save Snapshot", 344, 188, 108, 26, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 458, 188, 86, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 550, 188, 76, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 632, 188, 78, 26, s.theme.font_ui));
-  s.ov_stats = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 224, 696, 98, s.theme.font_mono, ES_MULTILINE | ES_READONLY));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "ENGINE & PERFORMANCE", 40, 192, 200, 20, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save", 286, 188, 70, 26, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 362, 188, 86, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 454, 188, 76, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 536, 188, 74, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 616, 188, 94, 26, s.theme.font_ui));
+  s.ov_stats = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 224, 696, 102, s.theme.font_mono, ES_MULTILINE | ES_READONLY));
 
   s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 370, 340, 20, s.theme.font_bold));
   s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check Update", 496, 366, 110, 26, s.theme.font_ui));
@@ -68,6 +75,12 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     case ID_BTN_REBUILD: {
       nbase_status_t st = nbase_rebuild_hnsw(s.db);
       s.set_status(st == NBASE_OK ? "HNSW index rebuilt." : nbase_strerror(st));
+      refresh(s);
+      return true;
+    }
+    case ID_BTN_CLEAR_CACHE: {
+      nbase_status_t st = nbase_cache_clear(s.db);
+      s.set_status(st == NBASE_OK ? "Query cache cleared." : nbase_strerror(st));
       refresh(s);
       return true;
     }

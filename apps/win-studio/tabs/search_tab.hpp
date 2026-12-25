@@ -14,6 +14,7 @@ namespace win_studio::tabs::search {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "BM25 FULL-TEXT QUERY", 40, 192, 220, 20, s.theme.font_bold));
+  s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));
   s.srch_query = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 222, 480, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "Top K:", 534, 226, 44, 20, s.theme.font_ui));
@@ -23,6 +24,12 @@ inline void build(State &s, HINSTANCE hInst) {
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {
+  if (id == ID_BTN_SRCH_CLEAR) {
+    SetWindowTextW(s.srch_query, L"");
+    SetWindowTextW(s.srch_out, L"");
+    s.set_status("Search cleared.");
+    return true;
+  }
   if (id == ID_BTN_SRCH_COPY) {
     char out_buf[4096] = {0};
     GetWindowTextA(s.srch_out, out_buf, static_cast<int>(sizeof(out_buf)));

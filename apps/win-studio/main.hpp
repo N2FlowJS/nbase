@@ -255,6 +255,11 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   tabs::search::build(g_state, hInst);
   tabs::config::build(g_state, hInst);
 
+  engine::load_env_file(g_state);
+  if (!g_state.api_token.empty() && g_state.cfg_token_edit) {
+    SetWindowTextA(g_state.cfg_token_edit, g_state.api_token.c_str());
+  }
+
   switch_tab(0);
   SetTimer(g_state.hwnd_main, ID_TIMER_STATS, 3000, nullptr);
   ShowWindow(g_state.hwnd_main, nCmdShow);

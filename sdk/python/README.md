@@ -45,3 +45,16 @@ Administrative helpers include `save`, `checkpoint`, `compact`, `rebuild`, `conf
 `import_ndjson` sends raw NDJSON with the correct content type and verifies the server's imported count. `import_vectors` validates IDs, float32 vectors, scalar metadata, dimensions, and text locally before sending a batch of up to 10,000 records. Pass `upsert=True` to replace existing IDs.
 
 Vector IDs accept Python integers or decimal strings across the full unsigned 64-bit range. Python's JSON decoder preserves those integers exactly in responses, and all ID inputs are range-checked before requests are sent. Metadata integers use Python's exact integer representation; the server accepts metadata values in the signed 64-bit range.
+
+## Multi-Collection API
+
+```python
+cols = client.list_collections()
+client.create_collection("qwen3", dim=1024, metric="cosine", cache_size=128)
+info = client.get_collection("qwen3")
+
+qwen = client.collection("qwen3")
+qwen.add(1, vec_1024, text="hello", metadata={"source": "docs"})
+hits = qwen.search(vec_1024, k=5)
+client.delete_collection("qwen3")
+```

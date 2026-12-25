@@ -19,3 +19,16 @@ The `sdk/` directory contains HTTP clients for the `nbased` REST API. All four c
 Search options are forwarded to the server, including `filters`, `metric`, `mode`, `efSearch`, `maxDistance`, `skipCache`, and `includeMetadata`/`includeVectors`/`includeText`. All clients validate inputs before sending a request and reject HTTP redirects so API keys are not forwarded to another host.
 
 Vector IDs span the full unsigned 64-bit range: the Node.js client accepts decimal strings or `bigint`, the Python client accepts integers or decimal strings, Rust uses `u64`, and .NET uses `ulong`. See [Node.js, Python, Rust & .NET SDKs](../docs/sdks.md) for shared behavior, validation rules, and partial-write handling, and the [server API documentation](../docs/server.md) for endpoint behavior and filter formats.
+
+## Multi-Collection Support (v1.26+)
+
+All four official SDKs support managing isolated collections (each with its own vector dimension and metric) and scoping requests automatically:
+
+| SDK | Management | Scoped Client |
+| --- | --- | --- |
+| Node.js (`sdk/nodejs`) | `listCollections()`, `createCollection({ name, dim, metric, cacheSize })`, `getCollection(name)`, `deleteCollection(name)` | `client.collection(name)` |
+| Python (`sdk/python`) | `list_collections()`, `create_collection(name, dim, metric, cache_size)`, `get_collection(name)`, `delete_collection(name)` | `client.collection(name)` |
+| Rust (`sdk/rust`) | `list_collections()`, `create_collection(name, dim, metric, cache_size)`, `get_collection(name)`, `delete_collection(name)` | `client.with_collection(name)` / `client.collection(name)` |
+| .NET (`sdk/dotnet`) | `ListCollectionsAsync()`, `CreateCollectionAsync(name, dim, metric, cacheSize)`, `GetCollectionAsync(name)`, `DeleteCollectionAsync(name)` | `client.WithCollection(name)` |
+
+Scoped clients rewrite `/api/*` and `/stats` to `/api/collections/<name>/*` while leaving `/health`, `/metrics`, `/api/collections*`, and `/api/admin/update*` unscoped.
