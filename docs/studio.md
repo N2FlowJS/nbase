@@ -155,3 +155,18 @@ ctest --test-dir /tmp/nbase-release -R docker_backup_suite --output-on-failure
 - Request bodies are capped at 64 MiB by Nginx; keep `NBASE_MAX_BODY_BYTES` at or below that value.
 - The container healthcheck verifies `/studio-health`, `/`, `/app.js`, `/style.css`, and `/health`.
 - Data persists in the configured named volume at `/data`.
+
+## Native Desktop Studios (Linux GTK3 & Windows Win32)
+
+In addition to the embedded **Web Studio** served directly by `nbased` (React + TypeScript + Tailwind SPA embedded in `src/studio_assets.gen.h`), `nbase` ships two pure native desktop applications with **no WebView**:
+
+- **Linux Native Studio (`apps/linux-studio/`)** — modular C++17 GTK3 app with `Overview`, `Collections`, `Vectors`, `Search`, and `Configuration` tabs.
+- **Windows Native Studio (`apps/win-studio/`)** — modular Win32 GDI Unicode app built with MSVC / MinGW-w64 (`nbase-studio.exe`), using owner-drawn result cards and `CreateFontW`.
+
+### Shared Desktop Capabilities
+
+- **Offline `Prompt` typography**: `Prompt-Regular.ttf` and `Prompt-Bold.ttf` are bundled locally into Web Studio (`@font-face` + `src/studio_assets.gen.h`) and registered via Fontconfig on Linux (`${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`) with zero CDN dependency.
+- **Light / Dark theme toggle**: Available in the header across Web, Linux GTK3 (`nb-dark` CSS), and Win32 Native (`Theme::set_dark`).
+- **Overview KPIs & index stats**: Matches Web Studio with 4 KPI cards (`Active Vectors`, `Dimensions`, `Memory Footprint`, `Text Documents`), `HNSW Nodes` / `HNSW Deleted` / `Cache Capacity`, plus Cache Hit Rate & Slot Utilization progress bars.
+- **Multi-model OpenAI-compatible `/embeddings`**: Configured via `apps/studio_embeddings.hpp` (`curl` on Linux, `WinHTTP` on Windows) and persisted in `<data_dir>/embeddings.tsv`. Both desktop Search tabs support switching between `BM25 Text` and `Vector (Embed)` modes using any saved model (e.g. Ollama `qwen3-embedding:0.6b` or Docker Model Runner).
+- **Pairing with `nflow v2.0`**: Start `nbased` (or `nbase-studio`) on port `1307`, then launch `nflowd --port 8787 --upstream http://127.0.0.1:11434/v1 --nbase-url http://127.0.0.1:1307` to enable 2-tier semantic caching and persistent redacted trace storage directly in `nbase`.
