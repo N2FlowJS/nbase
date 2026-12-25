@@ -19,6 +19,7 @@ static const asset_spec_t g_assets[] = {
     {"/router.js", "router.js", "g_studio_router_js", "application/javascript; charset=utf-8"},
     {"/style.css", "style.css", "g_studio_style_css", "text/css; charset=utf-8"},
     {"/favicon.png", "favicon.png", "g_studio_favicon_png", "image/png"},
+    {"/logo.svg", "logo.svg", "g_studio_logo_svg", "image/svg+xml"},
 };
 
 static unsigned char *read_all(const char *path, size_t *out_len) {

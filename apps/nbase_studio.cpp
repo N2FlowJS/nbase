@@ -323,10 +323,28 @@ int main(int argc, char **argv) {
   GtkWidget *vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
   gtk_container_add(GTK_CONTAINER(app.window), vbox);
 
+  GtkWidget *header_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  const char *icon_path = nullptr;
+  if (std::FILE *f = std::fopen("assets/nbase-256.png", "rb")) {
+    std::fclose(f);
+    icon_path = "assets/nbase-256.png";
+  } else if (std::FILE *f2 = std::fopen("/usr/share/icons/hicolor/256x256/apps/nbase.png", "rb")) {
+    std::fclose(f2);
+    icon_path = "/usr/share/icons/hicolor/256x256/apps/nbase.png";
+  }
+  if (icon_path) {
+    GdkPixbuf *pb = gdk_pixbuf_new_from_file_at_scale(icon_path, 42, 42, TRUE, nullptr);
+    if (pb) {
+      GtkWidget *img = gtk_image_new_from_pixbuf(pb);
+      g_object_unref(pb);
+      gtk_box_pack_start(GTK_BOX(header_box), img, FALSE, FALSE, 0);
+    }
+  }
   GtkWidget *heading = gtk_label_new(nullptr);
   gtk_label_set_markup(GTK_LABEL(heading), "<span size='large' weight='bold'>nbase Studio (Native C++17)</span>");
   gtk_widget_set_halign(heading, GTK_ALIGN_START);
-  gtk_box_pack_start(GTK_BOX(vbox), heading, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(header_box), heading, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(vbox), header_box, FALSE, FALSE, 0);
 
   GtkWidget *grid = gtk_grid_new();
   gtk_grid_set_column_spacing(GTK_GRID(grid), 20);

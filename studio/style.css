@@ -323,3 +323,4 @@ th{text-align:left}
 .collection-select:focus{border-color:#5b6ef5;box-shadow:0 0 0 3px rgba(91,110,245,.12)}
 .collection-add-btn,.collection-del-btn{width:32px;height:32px;flex:0 0 32px;padding:0;display:inline-flex;align-items:center;justify-content:center}
 .collection-del-btn:hover{color:#dc2626;border-color:#fecaca;background:#fef2f2}
+.brand-logo{width:28px;height:28px;border-radius:7px;flex:0 0 28px;display:block;object-fit:cover}

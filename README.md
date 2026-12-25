@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/nbase-256.png" alt="nbase logo" width="96" height="96" />
+  <img src="assets/nbase.svg" alt="nbase logo" width="96" height="96" />
 </p>
 
 # nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.26.0)
