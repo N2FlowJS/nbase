@@ -250,7 +250,8 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_get_related\",\"description\":\"Find semantically related memories/neighbors for a given ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_get_vector\",\"description\":\"Fetch a vector record and metadata by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_delete_vector\",\"description\":\"Delete a vector record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
-      "{\"name\":\"nbase_save\",\"description\":\"Persist database snapshot to disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+      "{\"name\":\"nbase_save\",\"description\":\"Persist database snapshot to disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_compact\",\"description\":\"Compact tombstones and reclaim memory/storage\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
       "]}}\n",
       id_raw);
   fflush(stdout);
@@ -383,6 +384,8 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "POST", "/api/vectors/delete", body);
   } else if (strcmp(name, "nbase_save") == 0) {
     dispatch_http(id_raw, "POST", "/api/admin/save", "{}");
+  } else if (strcmp(name, "nbase_compact") == 0) {
+    dispatch_http(id_raw, "POST", "/api/admin/compact", "{}");
   } else {
     write_result(id_raw, "Unknown tool", true);
   }

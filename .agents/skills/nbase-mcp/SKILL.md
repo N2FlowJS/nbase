@@ -46,6 +46,7 @@ Environment variables: `NBASE_URL` (default `http://127.0.0.1:1307`), `NBASE_API
 | `nbase_get_vector` | `id` (integer) | — | Fetch full vector record, text, and metadata by `uint64` ID. |
 | `nbase_delete_vector` | `id` (integer) | — | Delete a record by ID. **Destructive** — confirm ID first. |
 | `nbase_save` | — | — | Persist an atomic CRC32-verified snapshot to disk (`POST /api/admin/save`). |
+| `nbase_compact` | — | — | Compact tombstones and reclaim memory/storage (`POST /api/admin/compact`). |
 
 ## 3. Recommended Agent Workflow
 
