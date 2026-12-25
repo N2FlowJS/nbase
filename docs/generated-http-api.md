@@ -1,4 +1,4 @@
-# HTTP/1.1 REST API Reference (`v1.30.0`)
+# HTTP/1.1 REST API Reference (`v1.31.0`)
 
 > **Auto-generated** from [`src/http_server.c`](../src/http_server.c) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 

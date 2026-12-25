@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.31.0] - 2026-12-25
+
 ### Added
 - **Linux Native Studio (`apps/linux-studio/`)**: Upgraded the GTK3 desktop app to full modular parity with Win32 Native Studio (`main.hpp`, `state.hpp`, `components/ui.hpp`, `lib/engine.hpp`, `tabs/{overview,collections,vectors,search,config}_tab.hpp`), featuring the Service Admin theme, 5 tabs, Unicode card list for BM25 search results (double-click to inspect), collection validation, and GitHub Release updater.
 

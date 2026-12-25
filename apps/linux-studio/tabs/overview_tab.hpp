@@ -181,7 +181,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *upd_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
   s.ov_tag_entry = gtk_entry_new();
   gtk_entry_set_text(GTK_ENTRY(s.ov_tag_entry), "latest");
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.ov_tag_entry), "latest or v1.30.0");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.ov_tag_entry), "latest or v1.31.0");
   gtk_widget_set_size_request(s.ov_tag_entry, 180, -1);
   ui::add_class(s.ov_tag_entry, "nb-mono");
   s.ov_upd_lbl = gtk_label_new("Not checked yet.");

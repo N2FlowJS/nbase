@@ -1,8 +1,8 @@
-# Migration Guide: Legacy `@n2flowjs/nbase` (`v0.3.x`) to `nbase v1.30.0`
+# Migration Guide: Legacy `@n2flowjs/nbase` (`v0.3.x`) to `nbase v1.31.0`
 
 The original Node.js/TypeScript runtime was replaced by the zero-dependency C11/C++17 engine (`libnbase`, `nbased`, `nbase-cli`) for native speed, predictable memory bounds, SIMD vector kernels, WAL crash safety, and compact Docker deployment. The npm package `@n2flowjs/nbase` still exists, but since `v1.0.0` it ships a Node.js REST client for the C11 engine rather than the embedded TypeScript database; see [Node.js & Python SDKs](sdks.md).
 
-Current version: `nbase v1.30.0`. New deployments should target the current API directly; this guide preserves the legacy environment-variable mapping and code correspondence for teams upgrading from the embedded Node.js implementation.
+Current version: `nbase v1.31.0`. New deployments should target the current API directly; this guide preserves the legacy environment-variable mapping and code correspondence for teams upgrading from the embedded Node.js implementation.
 
 ## 1. Docker & Environment Variable Mapping
 
