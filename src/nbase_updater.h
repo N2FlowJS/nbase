@@ -181,8 +181,22 @@ static inline bool nbase_upd_has_tool(const char *tool) {
 #endif
 }
 
-static inline bool nbase_updater_check(
+static inline bool nbase_upd_valid_tag(const char *tag) {
+  if (!tag || tag[0] == '\0' || strlen(tag) > 64U || strstr(tag, "..") != NULL) {
+    return false;
+  }
+  for (const char *p = tag; *p != '\0'; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (!(isalnum(ch) || ch == '.' || ch == '_' || ch == '-')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static inline bool nbase_updater_check_tag(
     const char *repo,
+    const char *tag,
     nbase_update_info_t *out,
     char *err_buf,
     size_t err_cap) {
@@ -200,7 +214,20 @@ static inline bool nbase_updater_check(
     return false;
   }
 
-  char cmd[768];
+  char endpoint[256];
+  if (!tag || tag[0] == '\0' || strcmp(tag, "latest") == 0) {
+    snprintf(endpoint, sizeof(endpoint), "https://api.github.com/repos/%s/releases/latest", eff_repo);
+  } else {
+    if (!nbase_upd_valid_tag(tag)) {
+      if (err_buf && err_cap > 0U) {
+        snprintf(err_buf, err_cap, "invalid release tag format");
+      }
+      return false;
+    }
+    snprintf(endpoint, sizeof(endpoint), "https://api.github.com/repos/%s/releases/tags/%s", eff_repo, tag);
+  }
+
+  char cmd[896];
 #ifdef _WIN32
   snprintf(
       cmd,
@@ -209,16 +236,16 @@ static inline bool nbase_updater_check(
       "[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; "
       "(Invoke-WebRequest -UseBasicParsing -TimeoutSec 15 "
       "-Headers @{'User-Agent'='nbase-updater';'Accept'='application/vnd.github+json'} "
-      "-Uri 'https://api.github.com/repos/%s/releases/latest').Content\"",
-      eff_repo);
+      "-Uri '%s').Content\"",
+      endpoint);
 #else
   snprintf(
       cmd,
       sizeof(cmd),
       "curl -fsSL --max-time 15 -H \"Accept: application/vnd.github+json\" "
       "-H \"User-Agent: nbase-updater\" "
-      "\"https://api.github.com/repos/%s/releases/latest\" 2>/dev/null",
-      eff_repo);
+      "\"%s\" 2>/dev/null",
+      endpoint);
 #endif
 
   char *raw = NULL;
@@ -304,6 +331,14 @@ static inline bool nbase_updater_check(
 
   nbase_json_free(root);
   return true;
+}
+
+static inline bool nbase_updater_check(
+    const char *repo,
+    nbase_update_info_t *out,
+    char *err_buf,
+    size_t err_cap) {
+  return nbase_updater_check_tag(repo, "latest", out, err_buf, err_cap);
 }
 
 static inline bool nbase_updater_download_file(const char *url, const char *dest_path) {

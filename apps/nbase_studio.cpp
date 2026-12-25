@@ -21,11 +21,17 @@ static nbase_db_t *g_db = nullptr;
 static nbase_http_server_t *g_srv = nullptr;
 static uint16_t g_port = 1307U;
 static char g_url[64] = "http://127.0.0.1:1307";
+static HWND g_tag_edit = nullptr;
+static HWND g_install_btn = nullptr;
+static nbase_update_info_t g_pending_update;
+static bool g_has_update_info = false;
 
 enum {
   ID_BTN_OPEN = 101,
   ID_BTN_CHECK_UPDATE = 102,
-  ID_BTN_QUIT = 103
+  ID_BTN_INSTALL_UPDATE = 103,
+  ID_BTN_QUIT = 104,
+  ID_EDIT_TAG = 105
 };
 
 static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -36,19 +42,40 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         return 0;
       }
       if (LOWORD(wParam) == ID_BTN_CHECK_UPDATE) {
-        nbase_update_info_t info;
+        char tag[64] = "latest";
+        if (g_tag_edit) {
+          GetWindowTextA(g_tag_edit, tag, static_cast<int>(sizeof(tag)));
+        }
         char err[256] = {0};
-        if (nbase_updater_check(NBASE_UPDATE_DEFAULT_REPO, &info, err, sizeof(err))) {
+        if (nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag[0] ? tag : "latest", &g_pending_update, err, sizeof(err))) {
+          g_has_update_info = (g_pending_update.asset_name[0] != '\0');
+          if (g_install_btn) EnableWindow(g_install_btn, g_has_update_info ? TRUE : FALSE);
           char text[512];
-          if (info.update_available) {
-            snprintf(text, sizeof(text), "Update available: v%s -> v%s\n\n%s",
-                     info.current, info.latest, info.release_url);
+          if (g_pending_update.update_available) {
+            snprintf(text, sizeof(text), "Update available: v%s -> v%s\nAsset: %s\n\nClick 'Install Update' to download, verify SHA-256 and install.",
+                     g_pending_update.current, g_pending_update.latest, g_pending_update.asset_name);
           } else {
-            snprintf(text, sizeof(text), "nbase is up to date (v%s).", info.current);
+            snprintf(text, sizeof(text), "Current: v%s | Release: v%s\nAsset: %s",
+                     g_pending_update.current, g_pending_update.latest, g_pending_update.asset_name);
           }
           MessageBoxA(hwnd, text, "nbase Studio - Updates", MB_OK | MB_ICONINFORMATION);
         } else {
+          g_has_update_info = false;
+          if (g_install_btn) EnableWindow(g_install_btn, FALSE);
           MessageBoxA(hwnd, err[0] ? err : "Failed to check updates.", "nbase Studio - Updates", MB_OK | MB_ICONWARNING);
+        }
+        return 0;
+      }
+      if (LOWORD(wParam) == ID_BTN_INSTALL_UPDATE && g_has_update_info) {
+        char confirm[256];
+        snprintf(confirm, sizeof(confirm), "Download, verify SHA-256 and install nbase v%s?\nStudio will close while the installer runs.", g_pending_update.latest);
+        if (MessageBoxA(hwnd, confirm, "nbase Studio - Install Release", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+          char err[256] = {0};
+          if (nbase_updater_install(&g_pending_update, err, sizeof(err))) {
+            DestroyWindow(hwnd);
+          } else {
+            MessageBoxA(hwnd, err[0] ? err : "Failed to install update.", "nbase Studio - Update Error", MB_OK | MB_ICONERROR);
+          }
         }
         return 0;
       }
@@ -118,17 +145,20 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   HWND hwnd = CreateWindowExA(
       0, "NBaseStudioWnd", title,
       WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-      CW_USEDEFAULT, CW_USEDEFAULT, 440, 220,
+      CW_USEDEFAULT, CW_USEDEFAULT, 460, 260,
       nullptr, nullptr, hInst, nullptr);
 
   char info_txt[256];
   snprintf(info_txt, sizeof(info_txt),
            "nbase v%s (%s) running locally:\r\n%s\r\nData: %s",
            nbase_version(), nbase_simd_backend(), g_url, data_dir.c_str());
-  CreateWindowExA(0, "STATIC", info_txt, WS_CHILD | WS_VISIBLE, 20, 20, 390, 68, hwnd, nullptr, hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Open Studio", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 20, 110, 120, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN)), hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Check Updates", WS_CHILD | WS_VISIBLE, 155, 110, 125, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECK_UPDATE)), hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Quit", WS_CHILD | WS_VISIBLE, 295, 110, 100, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_QUIT)), hInst, nullptr);
+  CreateWindowExA(0, "STATIC", info_txt, WS_CHILD | WS_VISIBLE, 20, 18, 410, 58, hwnd, nullptr, hInst, nullptr);
+  CreateWindowExA(0, "STATIC", "Release tag:", WS_CHILD | WS_VISIBLE, 20, 88, 90, 22, hwnd, nullptr, hInst, nullptr);
+  g_tag_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "latest", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 110, 84, 150, 26, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_EDIT_TAG)), hInst, nullptr);
+  CreateWindowExA(0, "BUTTON", "Check Update", WS_CHILD | WS_VISIBLE, 272, 82, 150, 30, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECK_UPDATE)), hInst, nullptr);
+  CreateWindowExA(0, "BUTTON", "Open Studio", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 20, 140, 130, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN)), hInst, nullptr);
+  g_install_btn = CreateWindowExA(0, "BUTTON", "Install Update", WS_CHILD | WS_VISIBLE | WS_DISABLED, 162, 140, 140, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_INSTALL_UPDATE)), hInst, nullptr);
+  CreateWindowExA(0, "BUTTON", "Quit", WS_CHILD | WS_VISIBLE, 314, 140, 108, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_QUIT)), hInst, nullptr);
 
   ShowWindow(hwnd, nCmdShow);
   UpdateWindow(hwnd);
@@ -169,6 +199,10 @@ struct StudioApp {
   GtkWidget *lbl_hnsw = nullptr;
   GtkWidget *lbl_url = nullptr;
   GtkWidget *lbl_update = nullptr;
+  GtkWidget *entry_tag = nullptr;
+  GtkWidget *btn_install = nullptr;
+  nbase_update_info_t pending_update = {};
+  bool has_update_info = false;
 };
 
 static const char *metric_str(nbase_metric_t m) {
@@ -219,18 +253,47 @@ static void on_open_web_clicked(GtkWidget *, gpointer data) {
 
 static void on_check_update_clicked(GtkWidget *, gpointer data) {
   StudioApp *app = static_cast<StudioApp *>(data);
-  nbase_update_info_t info;
+  const char *tag = app->entry_tag ? gtk_entry_get_text(GTK_ENTRY(app->entry_tag)) : "latest";
+  if (!tag || tag[0] == '\0') tag = "latest";
   char err[256] = {0};
-  if (nbase_updater_check(NBASE_UPDATE_DEFAULT_REPO, &info, err, sizeof(err))) {
-    char msg[256];
-    if (info.update_available) {
-      std::snprintf(msg, sizeof(msg), "Update available: v%s -> v%s", info.current, info.latest);
+  if (nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag, &app->pending_update, err, sizeof(err))) {
+    app->has_update_info = (app->pending_update.asset_name[0] != '\0');
+    gtk_widget_set_sensitive(app->btn_install, app->has_update_info ? TRUE : FALSE);
+    char msg[320];
+    if (app->pending_update.update_available) {
+      std::snprintf(msg, sizeof(msg), "Update available: v%s -> v%s (%s)",
+                    app->pending_update.current, app->pending_update.latest, app->pending_update.asset_name);
     } else {
-      std::snprintf(msg, sizeof(msg), "Up to date (v%s)", info.current);
+      std::snprintf(msg, sizeof(msg), "Current: v%s | Release: v%s (%s)",
+                    app->pending_update.current, app->pending_update.latest, app->pending_update.asset_name);
     }
     gtk_label_set_text(GTK_LABEL(app->lbl_update), msg);
   } else {
+    app->has_update_info = false;
+    gtk_widget_set_sensitive(app->btn_install, FALSE);
     gtk_label_set_text(GTK_LABEL(app->lbl_update), err[0] ? err : "Update check failed");
+  }
+}
+
+static void on_install_update_clicked(GtkWidget *, gpointer data) {
+  StudioApp *app = static_cast<StudioApp *>(data);
+  if (!app->has_update_info) return;
+  GtkWidget *dlg = gtk_message_dialog_new(
+      GTK_WINDOW(app->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_YES_NO,
+      "Download, verify SHA-256 and install nbase v%s (%s)?",
+      app->pending_update.latest, app->pending_update.asset_name);
+  int resp = gtk_dialog_run(GTK_DIALOG(dlg));
+  gtk_widget_destroy(dlg);
+  if (resp != GTK_RESPONSE_YES) return;
+
+  gtk_label_set_text(GTK_LABEL(app->lbl_update), "Downloading, verifying SHA-256 and installing...");
+  char err[256] = {0};
+  if (nbase_updater_install(&app->pending_update, err, sizeof(err))) {
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "Installed nbase v%s successfully. Restart Studio to apply.", app->pending_update.latest);
+    gtk_label_set_text(GTK_LABEL(app->lbl_update), msg);
+  } else {
+    gtk_label_set_text(GTK_LABEL(app->lbl_update), err[0] ? err : "Update install failed");
   }
 }
 
@@ -359,22 +422,36 @@ int main(int argc, char **argv) {
   app.lbl_url = make_stat_row(GTK_GRID(grid), 7, "Local endpoint:");
   gtk_box_pack_start(GTK_BOX(vbox), grid, TRUE, TRUE, 0);
 
+  GtkWidget *upd_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *lbl_tag = gtk_label_new("Release tag:");
+  app.entry_tag = gtk_entry_new();
+  gtk_entry_set_text(GTK_ENTRY(app.entry_tag), "latest");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(app.entry_tag), "latest or v1.26.0");
+  GtkWidget *btn_upd = gtk_button_new_with_label("Check Update");
+  app.btn_install = gtk_button_new_with_label("Install Update");
+  gtk_widget_set_sensitive(app.btn_install, FALSE);
+  gtk_box_pack_start(GTK_BOX(upd_row), lbl_tag, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(upd_row), app.entry_tag, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(upd_row), btn_upd, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(upd_row), app.btn_install, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(vbox), upd_row, FALSE, FALSE, 0);
+
   app.lbl_update = gtk_label_new("GitHub release status: not checked yet");
   gtk_widget_set_halign(app.lbl_update, GTK_ALIGN_START);
+  gtk_label_set_line_wrap(GTK_LABEL(app.lbl_update), TRUE);
   gtk_box_pack_start(GTK_BOX(vbox), app.lbl_update, FALSE, FALSE, 0);
 
   GtkWidget *btns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   GtkWidget *btn_open = gtk_button_new_with_label("Open Web Studio");
   GtkWidget *btn_ref = gtk_button_new_with_label("Refresh");
-  GtkWidget *btn_upd = gtk_button_new_with_label("Check Updates");
   gtk_box_pack_start(GTK_BOX(btns), btn_open, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(btns), btn_ref, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(btns), btn_upd, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(vbox), btns, FALSE, FALSE, 0);
 
   g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_web_clicked), &app);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh_clicked), &app);
   g_signal_connect(btn_upd, "clicked", G_CALLBACK(on_check_update_clicked), &app);
+  g_signal_connect(app.btn_install, "clicked", G_CALLBACK(on_install_update_clicked), &app);
   g_signal_connect(app.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
 
   refresh_stats(&app);
