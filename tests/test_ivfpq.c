@@ -1246,6 +1246,10 @@ static void *ivfpq_rad_tsan_reader(void *raw) {
       atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
       break;
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }

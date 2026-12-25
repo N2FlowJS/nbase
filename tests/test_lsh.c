@@ -993,6 +993,10 @@ static void *lsh_sim_batch_reader_fn(void *raw) {
         }
       }
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }
