@@ -9,11 +9,13 @@ import {
   Edit3,
   Layers,
   Menu,
+  Moon,
   Plus,
   RefreshCw,
   Search,
   Settings,
   Shuffle,
+  Sun,
   Trash2,
   Upload,
   X,
@@ -61,8 +63,16 @@ function generateRandomVector(dim: number): string {
   return JSON.stringify(arr.map((v) => Number((v / norm).toFixed(4))));
 }
 
+const VALID_PAGES: Page[] = ["overview", "collections", "vectors", "search", "api", "settings"];
+
+function pageFromHash(): Page {
+  const h = window.location.hash.replace(/^#\/?/, "").toLowerCase();
+  return (VALID_PAGES.includes(h as Page) ? h : "overview") as Page;
+}
+
 export default function App() {
-  const [page, setPage] = useState<Page>("overview");
+  const [page, setPage] = useState<Page>(pageFromHash);
+  const [dark, setDark] = useState<boolean>(() => localStorage.getItem("nbase-theme") === "dark");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [baseUrl, setBaseUrl] = useState<string>(() => localStorage.getItem("nbase-url") || window.location.origin);
   const [apiKey, setApiKey] = useState<string>(() => sessionStorage.getItem("nbase-api-key") || "");
@@ -187,6 +197,23 @@ export default function App() {
     },
     [api, vecOffset]
   );
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    localStorage.setItem("nbase-theme", dark ? "dark" : "light");
+  }, [dark]);
+
+  const navigate = (next: Page) => {
+    setPage(next);
+    window.location.hash = next;
+    setMobileNavOpen(false);
+  };
 
   useEffect(() => {
     loadAll();
@@ -551,10 +578,7 @@ export default function App() {
         {navItems.map((item) => (
           <button
             key={item.id}
-            onClick={() => {
-              setPage(item.id);
-              setMobileNavOpen(false);
-            }}
+            onClick={() => navigate(item.id)}
             className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
               page === item.id
                 ? "bg-brand-50 text-brand-600"
@@ -624,6 +648,14 @@ export default function App() {
               <span className={`h-2 w-2 rounded-full ${connected ? "bg-emerald-500" : "bg-rose-500"}`} />
               {connected ? "Connected" : connError || "Disconnected"}
             </span>
+            <button
+              onClick={() => setDark((d) => !d)}
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
+              title={dark ? "Switch to light mode" : "Switch to dark mode"}
+              aria-label="Toggle theme"
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
             <button
               onClick={() => {
                 loadAll();
@@ -837,6 +869,7 @@ export default function App() {
                               setCollection(c.name);
                               localStorage.setItem("nbase-collection", c.name);
                               setPage("vectors");
+                              window.location.hash = "vectors";
                             }}
                             className="mr-2 rounded border border-slate-200 px-2.5 py-1 text-xs font-medium hover:bg-slate-100"
                           >

@@ -21,6 +21,11 @@ static nbase_db_t *g_db = nullptr;
 static nbase_http_server_t *g_srv = nullptr;
 static uint16_t g_port = 1307U;
 static char g_url[64] = "http://127.0.0.1:1307";
+static std::string g_data_dir;
+static HFONT g_font_ui = nullptr;
+static HFONT g_font_title = nullptr;
+static HWND g_lbl_stats = nullptr;
+static HWND g_lbl_update = nullptr;
 static HWND g_tag_edit = nullptr;
 static HWND g_install_btn = nullptr;
 static nbase_update_info_t g_pending_update;
@@ -31,14 +36,92 @@ enum {
   ID_BTN_CHECK_UPDATE = 102,
   ID_BTN_INSTALL_UPDATE = 103,
   ID_BTN_QUIT = 104,
-  ID_EDIT_TAG = 105
+  ID_EDIT_TAG = 105,
+  ID_BTN_REFRESH = 106,
+  ID_BTN_COPY_URL = 107,
+  ID_BTN_OPEN_DATA = 108,
+  ID_TIMER_STATS = 201
 };
+
+static const char *win_metric_str(nbase_metric_t m) {
+  switch (m) {
+    case NBASE_METRIC_EUCLIDEAN: return "euclidean";
+    case NBASE_METRIC_SQUARED_EUCLIDEAN: return "squared_euclidean";
+    case NBASE_METRIC_COSINE: return "cosine";
+    case NBASE_METRIC_INNER_PRODUCT: return "inner_product";
+    case NBASE_METRIC_MANHATTAN: return "manhattan";
+    case NBASE_METRIC_CHEBYSHEV: return "chebyshev";
+    case NBASE_METRIC_HAMMING: return "hamming";
+    default: return "unknown";
+  }
+}
+
+static void win_refresh_stats() {
+  if (!g_db || !g_lbl_stats) return;
+  nbase_stats_t st;
+  memset(&st, 0, sizeof(st));
+  if (nbase_stats(g_db, &st) != NBASE_OK) return;
+  char buf[512];
+  snprintf(buf, sizeof(buf),
+           "Engine:    v%s (%s)\r\n"
+           "Vectors:   %llu active  |  %u dim  |  %s\r\n"
+           "Memory:    %.2f MiB  |  HNSW: %s\r\n"
+           "Endpoint:  %s\r\n"
+           "Data dir:  %s",
+           nbase_version(), nbase_simd_backend(),
+           static_cast<unsigned long long>(st.active_vectors), st.dim, win_metric_str(st.metric),
+           static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0),
+           st.hnsw_enabled ? "Enabled" : "Disabled",
+           g_url, g_data_dir.c_str());
+  SetWindowTextA(g_lbl_stats, buf);
+}
+
+static void win_copy_text(HWND hwnd, const char *text) {
+  if (!OpenClipboard(hwnd)) return;
+  EmptyClipboard();
+  size_t len = strlen(text) + 1U;
+  HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, len);
+  if (hmem) {
+    void *ptr = GlobalLock(hmem);
+    if (ptr) {
+      memcpy(ptr, text, len);
+      GlobalUnlock(hmem);
+      SetClipboardData(CF_TEXT, hmem);
+    }
+  }
+  CloseClipboard();
+}
+
+static void apply_font(HWND child, HFONT font) {
+  if (child && font) {
+    SendMessageA(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  }
+}
 
 static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
+    case WM_TIMER:
+      if (wParam == ID_TIMER_STATS) {
+        win_refresh_stats();
+        return 0;
+      }
+      break;
     case WM_COMMAND:
       if (LOWORD(wParam) == ID_BTN_OPEN) {
         ShellExecuteA(hwnd, "open", g_url, nullptr, nullptr, SW_SHOWNORMAL);
+        return 0;
+      }
+      if (LOWORD(wParam) == ID_BTN_REFRESH) {
+        win_refresh_stats();
+        return 0;
+      }
+      if (LOWORD(wParam) == ID_BTN_COPY_URL) {
+        win_copy_text(hwnd, g_url);
+        if (g_lbl_update) SetWindowTextA(g_lbl_update, "Copied local endpoint URL to clipboard.");
+        return 0;
+      }
+      if (LOWORD(wParam) == ID_BTN_OPEN_DATA) {
+        ShellExecuteA(hwnd, "open", g_data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         return 0;
       }
       if (LOWORD(wParam) == ID_BTN_CHECK_UPDATE) {
@@ -46,23 +129,24 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
         if (g_tag_edit) {
           GetWindowTextA(g_tag_edit, tag, static_cast<int>(sizeof(tag)));
         }
+        if (g_lbl_update) SetWindowTextA(g_lbl_update, "Checking GitHub releases...");
         char err[256] = {0};
         if (nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag[0] ? tag : "latest", &g_pending_update, err, sizeof(err))) {
           g_has_update_info = (g_pending_update.asset_name[0] != '\0');
           if (g_install_btn) EnableWindow(g_install_btn, g_has_update_info ? TRUE : FALSE);
-          char text[512];
+          char text[384];
           if (g_pending_update.update_available) {
-            snprintf(text, sizeof(text), "Update available: v%s -> v%s\nAsset: %s\n\nClick 'Install Update' to download, verify SHA-256 and install.",
+            snprintf(text, sizeof(text), "Update available: v%s -> v%s (%s)",
                      g_pending_update.current, g_pending_update.latest, g_pending_update.asset_name);
           } else {
-            snprintf(text, sizeof(text), "Current: v%s | Release: v%s\nAsset: %s",
+            snprintf(text, sizeof(text), "Current: v%s | Release: v%s (%s)",
                      g_pending_update.current, g_pending_update.latest, g_pending_update.asset_name);
           }
-          MessageBoxA(hwnd, text, "nbase Studio - Updates", MB_OK | MB_ICONINFORMATION);
+          if (g_lbl_update) SetWindowTextA(g_lbl_update, text);
         } else {
           g_has_update_info = false;
           if (g_install_btn) EnableWindow(g_install_btn, FALSE);
-          MessageBoxA(hwnd, err[0] ? err : "Failed to check updates.", "nbase Studio - Updates", MB_OK | MB_ICONWARNING);
+          if (g_lbl_update) SetWindowTextA(g_lbl_update, err[0] ? err : "Failed to check updates.");
         }
         return 0;
       }
@@ -85,6 +169,7 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
       }
       break;
     case WM_DESTROY:
+      KillTimer(hwnd, ID_TIMER_STATS);
       PostQuitMessage(0);
       return 0;
   }
@@ -92,22 +177,35 @@ static LRESULT CALLBACK studio_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 }
 
 int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
+  uint16_t port = 1307U;
+  uint32_t dim = 128U;
   const char *appdata = getenv("LOCALAPPDATA");
-  std::string data_dir = appdata ? (std::string(appdata) + "\\nbase\\data") : "nbase-data";
-  CreateDirectoryA(appdata ? (std::string(appdata) + "\\nbase").c_str() : ".", nullptr);
-  CreateDirectoryA(data_dir.c_str(), nullptr);
+  g_data_dir = appdata ? (std::string(appdata) + "\\nbase\\data") : "nbase-data";
+  for (int i = 1; i + 1 < __argc; i++) {
+    if (strcmp(__argv[i], "--port") == 0) {
+      port = static_cast<uint16_t>(strtoul(__argv[++i], nullptr, 10));
+    } else if (strcmp(__argv[i], "--dim") == 0) {
+      dim = static_cast<uint32_t>(strtoul(__argv[++i], nullptr, 10));
+    } else if (strcmp(__argv[i], "--data-dir") == 0) {
+      g_data_dir = __argv[++i];
+    }
+  }
+  if (appdata) {
+    CreateDirectoryA((std::string(appdata) + "\\nbase").c_str(), nullptr);
+  }
+  CreateDirectoryA(g_data_dir.c_str(), nullptr);
 
-  std::string vec_path = data_dir + "\\vectors.nbv";
+  std::string vec_path = g_data_dir + "\\vectors.nbv";
   FILE *fp = fopen(vec_path.c_str(), "rb");
   if (fp) {
     fclose(fp);
-    if (nbase_open_wal(data_dir.c_str(), &g_db) != NBASE_OK) {
+    if (nbase_open_wal(g_data_dir.c_str(), &g_db) != NBASE_OK) {
       MessageBoxA(nullptr, "Failed to open existing nbase WAL database.", "nbase Studio", MB_OK | MB_ICONERROR);
       return 1;
     }
   } else {
-    nbase_config_t cfg = nbase_config_default(128U);
-    if (nbase_create(&cfg, &g_db) != NBASE_OK || nbase_wal_enable(g_db, data_dir.c_str()) != NBASE_OK) {
+    nbase_config_t cfg = nbase_config_default(dim);
+    if (nbase_create(&cfg, &g_db) != NBASE_OK || nbase_wal_enable(g_db, g_data_dir.c_str()) != NBASE_OK) {
       MessageBoxA(nullptr, "Failed to initialize nbase database.", "nbase Studio", MB_OK | MB_ICONERROR);
       return 1;
     }
@@ -115,8 +213,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
 
   nbase_http_config_t hcfg = nbase_http_config_default();
   hcfg.bind_host = "127.0.0.1";
-  hcfg.port = 1307U;
-  hcfg.save_dir = data_dir.c_str();
+  hcfg.port = port;
+  hcfg.save_dir = g_data_dir.c_str();
   hcfg.studio_dir = nullptr; /* Use embedded Studio compiled directly into C binary */
   if (nbase_http_server_start(g_db, &hcfg, &g_srv) != NBASE_OK) {
     hcfg.port = 0U;
@@ -129,6 +227,13 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   g_port = nbase_http_server_port(g_srv);
   snprintf(g_url, sizeof(g_url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_port));
 
+  g_font_ui = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                          OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                          DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+  g_font_title = CreateFontA(-18, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                             DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+
   WNDCLASSEXA wc;
   memset(&wc, 0, sizeof(wc));
   wc.cbSize = sizeof(wc);
@@ -140,25 +245,52 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
   wc.lpszClassName = "NBaseStudioWnd";
   RegisterClassExA(&wc);
 
+  const int w = 520, h = 345;
+  int sx = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
+  int sy = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
+
   char title[128];
   snprintf(title, sizeof(title), "nbase Studio v%s", nbase_version());
   HWND hwnd = CreateWindowExA(
       0, "NBaseStudioWnd", title,
       WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-      CW_USEDEFAULT, CW_USEDEFAULT, 460, 260,
+      sx, sy, w, h,
       nullptr, nullptr, hInst, nullptr);
 
-  char info_txt[256];
-  snprintf(info_txt, sizeof(info_txt),
-           "nbase v%s (%s) running locally:\r\n%s\r\nData: %s",
-           nbase_version(), nbase_simd_backend(), g_url, data_dir.c_str());
-  CreateWindowExA(0, "STATIC", info_txt, WS_CHILD | WS_VISIBLE, 20, 18, 410, 58, hwnd, nullptr, hInst, nullptr);
-  CreateWindowExA(0, "STATIC", "Release tag:", WS_CHILD | WS_VISIBLE, 20, 88, 90, 22, hwnd, nullptr, hInst, nullptr);
-  g_tag_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "latest", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 110, 84, 150, 26, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_EDIT_TAG)), hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Check Update", WS_CHILD | WS_VISIBLE, 272, 82, 150, 30, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECK_UPDATE)), hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Open Studio", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 20, 140, 130, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN)), hInst, nullptr);
-  g_install_btn = CreateWindowExA(0, "BUTTON", "Install Update", WS_CHILD | WS_VISIBLE | WS_DISABLED, 162, 140, 140, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_INSTALL_UPDATE)), hInst, nullptr);
-  CreateWindowExA(0, "BUTTON", "Quit", WS_CHILD | WS_VISIBLE, 314, 140, 108, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_QUIT)), hInst, nullptr);
+  HWND h_title = CreateWindowExA(0, "STATIC", "nbase Studio (Native C++17)", WS_CHILD | WS_VISIBLE, 22, 16, 460, 26, hwnd, nullptr, hInst, nullptr);
+  apply_font(h_title, g_font_title);
+
+  g_lbl_stats = CreateWindowExA(WS_EX_CLIENTEDGE, "STATIC", "", WS_CHILD | WS_VISIBLE | SS_LEFT, 22, 50, 460, 96, hwnd, nullptr, hInst, nullptr);
+  apply_font(g_lbl_stats, g_font_ui);
+
+  HWND h_tag_lbl = CreateWindowExA(0, "STATIC", "Release tag:", WS_CHILD | WS_VISIBLE, 22, 164, 78, 22, hwnd, nullptr, hInst, nullptr);
+  apply_font(h_tag_lbl, g_font_ui);
+
+  g_tag_edit = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "latest", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 102, 160, 146, 26, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_EDIT_TAG)), hInst, nullptr);
+  apply_font(g_tag_edit, g_font_ui);
+
+  HWND b_chk = CreateWindowExA(0, "BUTTON", "Check Update", WS_CHILD | WS_VISIBLE, 258, 159, 108, 28, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_CHECK_UPDATE)), hInst, nullptr);
+  apply_font(b_chk, g_font_ui);
+
+  g_install_btn = CreateWindowExA(0, "BUTTON", "Install Update", WS_CHILD | WS_VISIBLE | WS_DISABLED, 374, 159, 108, 28, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_INSTALL_UPDATE)), hInst, nullptr);
+  apply_font(g_install_btn, g_font_ui);
+
+  g_lbl_update = CreateWindowExA(0, "STATIC", "GitHub release status: not checked yet", WS_CHILD | WS_VISIBLE, 22, 196, 460, 22, hwnd, nullptr, hInst, nullptr);
+  apply_font(g_lbl_update, g_font_ui);
+
+  HWND b_open = CreateWindowExA(0, "BUTTON", "Open Web Studio", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 22, 230, 142, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN)), hInst, nullptr);
+  HWND b_ref = CreateWindowExA(0, "BUTTON", "Refresh", WS_CHILD | WS_VISIBLE, 172, 230, 76, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_REFRESH)), hInst, nullptr);
+  HWND b_copy = CreateWindowExA(0, "BUTTON", "Copy URL", WS_CHILD | WS_VISIBLE, 256, 230, 82, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_COPY_URL)), hInst, nullptr);
+  HWND b_data = CreateWindowExA(0, "BUTTON", "Data Dir", WS_CHILD | WS_VISIBLE, 346, 230, 70, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_OPEN_DATA)), hInst, nullptr);
+  HWND b_quit = CreateWindowExA(0, "BUTTON", "Quit", WS_CHILD | WS_VISIBLE, 424, 230, 58, 34, hwnd, reinterpret_cast<HMENU>(static_cast<intptr_t>(ID_BTN_QUIT)), hInst, nullptr);
+  apply_font(b_open, g_font_ui);
+  apply_font(b_ref, g_font_ui);
+  apply_font(b_copy, g_font_ui);
+  apply_font(b_data, g_font_ui);
+  apply_font(b_quit, g_font_ui);
+
+  win_refresh_stats();
+  SetTimer(hwnd, ID_TIMER_STATS, 3000, nullptr);
 
   ShowWindow(hwnd, nCmdShow);
   UpdateWindow(hwnd);
@@ -171,6 +303,8 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
     DispatchMessageA(&msg);
   }
 
+  if (g_font_ui) DeleteObject(g_font_ui);
+  if (g_font_title) DeleteObject(g_font_title);
   nbase_http_server_stop(g_srv);
   (void)nbase_wal_checkpoint(g_db);
   nbase_close(g_db);
