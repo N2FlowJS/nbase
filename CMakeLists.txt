@@ -253,8 +253,10 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libnbase.pc DESTINATION ${CMAKE_INSTAL
 install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(DIRECTORY studio/ DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/nbase/studio)
 if(WIN32)
+  install(FILES assets/nbase.ico DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/nbase)
   install(FILES packaging/windows/install.ps1 packaging/windows/install.bat DESTINATION .)
 else()
+  install(FILES assets/nbase-256.png DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/256x256/apps RENAME nbase.png)
   install(FILES packaging/linux/nbase.service DESTINATION lib/systemd/system)
 endif()
 

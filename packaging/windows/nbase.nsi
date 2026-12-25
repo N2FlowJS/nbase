@@ -24,6 +24,8 @@ InstallDir "$LOCALAPPDATA\nbase"
 InstallDirRegKey HKCU "Software\nbase" "InstallDir"
 
 ; Modern UI configuration
+!define MUI_ICON "${STAGEDIR}\share\nbase\nbase.ico"
+!define MUI_UNICON "${STAGEDIR}\share\nbase\nbase.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nbase ${VERSION} Setup"
 !define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
@@ -73,6 +75,7 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "Publisher" "n2flowjs"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayIcon" "$INSTDIR\share\nbase\nbase.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "NoRepair" 1
@@ -85,7 +88,7 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
 
   ; Start Menu shortcuts
   CreateDirectory "$SMPROGRAMS\nbase"
-  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio.lnk" "http://127.0.0.1:1307"
+  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio.lnk" "http://127.0.0.1:1307" "" "$INSTDIR\share\nbase\nbase.ico" 0
   CreateShortcut "$SMPROGRAMS\nbase\Start nbase Service.lnk" "wscript.exe" '"$INSTDIR\run-nbased.vbs"'
   CreateShortcut "$SMPROGRAMS\nbase\Uninstall nbase.lnk" "$INSTDIR\uninstall.exe"
 
