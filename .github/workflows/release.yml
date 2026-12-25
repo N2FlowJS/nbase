@@ -64,8 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64 cross-compiler
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip
+      - name: Install MinGW-w64 cross-compiler and NSIS
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip unzip nsis
 
       - name: Configure Windows x64 Release
         run: |
@@ -83,16 +83,27 @@ jobs:
       - name: Build Windows x64
         run: cmake --build build-win64 -j
 
-      - name: Package Windows ZIP Installer
+      - name: Package Windows ZIP and Setup EXE Installer
         run: |
           mkdir -p dist-win64
           cpack --config build-win64/CPackConfig.cmake -B dist-win64
+          VER="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then VER="1.25.0"; fi
+          rm -rf win64-stage win64-stage-raw
+          mkdir -p win64-stage
+          unzip -q dist-win64/*.zip -d win64-stage-raw
+          mv win64-stage-raw/*/* win64-stage/
+          makensis -DVERSION="$VER" -DSTAGEDIR="$(pwd)/win64-stage" \
+            -DOUTFILE="$(pwd)/dist-win64/nbase-${VER}-Windows-x86_64-setup.exe" \
+            packaging/windows/nbase.nsi
           ls -lh dist-win64
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x86_64
-          path: dist-win64/*.zip
+          path: |
+            dist-win64/*.zip
+            dist-win64/*.exe
 
   publish-release:
     name: Publish GitHub Release
@@ -110,7 +121,7 @@ jobs:
       - name: Compute SHA256SUMS
         run: |
           cd artifacts
-          sha256sum *.tar.gz *.deb *.rpm *.zip > SHA256SUMS.txt
+          sha256sum *.tar.gz *.deb *.rpm *.zip *.exe > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -125,4 +136,5 @@ jobs:
             artifacts/*.deb
             artifacts/*.rpm
             artifacts/*.zip
+            artifacts/*.exe
             artifacts/SHA256SUMS.txt
