@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.30.0] - 2026-12-25
+
 ### Added
 - **Web Studio (`studio-web/`)**: Extracted `hooks/useToast.ts` with unmount timer cleanup, added `Ctrl+K` / `Cmd+K` shortcut to jump to Search, and cleared stale search results and selections when switching collections; rebuilt and re-embedded into `src/studio_assets.gen.h`.
 - **Web Studio (`studio-web/`)**: Extracted `lib/helpers.ts`, `VectorsPage.tsx`, `SearchPage.tsx`, `ApiExplorerPage.tsx`, `SettingsPage.tsx`, and `VectorInspectModal.tsx` (reducing `App.tsx` from 1,181 lines to 750 lines), rebuilt and re-embedded into `src/studio_assets.gen.h`.
