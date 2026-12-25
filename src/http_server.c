@@ -1,5 +1,6 @@
 #include "nbase_internal.h"
 #include "nbase_json.h"
+#include "nbase_updater.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -6829,6 +6830,66 @@ static void dispatch_request(
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/cache") == 0) {
     handle_admin_cache(c, body, body_len);
+    return;
+  }
+  if (strcmp(path, "/api/admin/update") == 0) {
+    if (strcmp(method, "GET") == 0) {
+      char repo_buf[128];
+      const char *repo = NBASE_UPDATE_DEFAULT_REPO;
+      if (query_str && query_str[0] != '\0' &&
+          query_param_get(query_str, "repo", repo_buf, sizeof(repo_buf)) && repo_buf[0] != '\0') {
+        repo = repo_buf;
+      }
+      nbase_update_info_t info;
+      char err_buf[256];
+      err_buf[0] = '\0';
+      if (!nbase_updater_check(repo, &info, err_buf, sizeof(err_buf))) {
+        send_error_json(c, 502, err_buf[0] ? err_buf : "update check failed");
+        return;
+      }
+      nbase_sbuf_t sb;
+      nbase_sbuf_init(&sb);
+      nbase_sbuf_append(&sb, "{\"success\":true,\"current\":");
+      nbase_sbuf_append_json_str(&sb, info.current);
+      nbase_sbuf_append(&sb, ",\"latest\":");
+      nbase_sbuf_append_json_str(&sb, info.latest);
+      nbase_sbuf_appendf(&sb, ",\"update_available\":%s,\"asset_name\":", info.update_available ? "true" : "false");
+      nbase_sbuf_append_json_str(&sb, info.asset_name);
+      nbase_sbuf_append(&sb, ",\"download_url\":");
+      nbase_sbuf_append_json_str(&sb, info.download_url);
+      nbase_sbuf_append(&sb, ",\"release_url\":");
+      nbase_sbuf_append_json_str(&sb, info.release_url);
+      nbase_sbuf_append(&sb, "}");
+      send_sbuf_json(c, 200, &sb);
+      nbase_sbuf_free(&sb);
+      return;
+    }
+    if (strcmp(method, "POST") == 0) {
+      nbase_update_info_t info;
+      char err_buf[256];
+      err_buf[0] = '\0';
+      if (!nbase_updater_check(NBASE_UPDATE_DEFAULT_REPO, &info, err_buf, sizeof(err_buf))) {
+        send_error_json(c, 502, err_buf[0] ? err_buf : "update check failed");
+        return;
+      }
+      if (!info.update_available) {
+        send_json_response(c, 200, "{\"success\":true,\"started\":false,\"message\":\"already up to date\"}", 65U);
+        return;
+      }
+      int rc;
+#ifdef _WIN32
+      rc = system("powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath 'nbase-cli.exe' -ArgumentList 'update --yes' -WindowStyle Hidden\"");
+#else
+      rc = system("nbase-cli update --yes >/dev/null 2>&1 &");
+#endif
+      if (rc != 0) {
+        send_error_json(c, 500, "failed to start update process");
+        return;
+      }
+      send_json_response(c, 202, "{\"success\":true,\"started\":true,\"message\":\"update started in background\"}", 73U);
+      return;
+    }
+    send_error_json(c, 405, "method not allowed");
     return;
   }
 

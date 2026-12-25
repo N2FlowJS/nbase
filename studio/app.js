@@ -2192,6 +2192,41 @@
       toast(error.message || 'Failed to delete collection');
     }
   });
+  $('#check-update-btn')?.addEventListener('click', async () => {
+    const statusEl = $('#update-status-text');
+    const installBtn = $('#install-update-btn');
+    const linkEl = $('#update-release-link');
+    statusEl.textContent = 'Checking GitHub releases…';
+    installBtn.hidden = true;
+    linkEl.hidden = true;
+    try {
+      const res = await requestAt(state.base, state.key, '/api/admin/update');
+      if (res?.update_available) {
+        statusEl.textContent = `Update available: v${res.current} → v${res.latest}`;
+        if (res.release_url) { linkEl.href = res.release_url; linkEl.hidden = false; }
+        installBtn.hidden = false;
+      } else {
+        statusEl.textContent = `Up to date (v${res?.current || '—'})`;
+      }
+    } catch (error) {
+      statusEl.textContent = error.message || 'Update check failed';
+    }
+  });
+  $('#install-update-btn')?.addEventListener('click', async () => {
+    const statusEl = $('#update-status-text');
+    const installBtn = $('#install-update-btn');
+    if (!window.confirm('Download, verify SHA-256 checksum, and install the latest GitHub release? The service will restart briefly.')) return;
+    installBtn.disabled = true;
+    statusEl.textContent = 'Starting verified update…';
+    try {
+      const res = await requestAt(state.base, state.key, '/api/admin/update', { method: 'POST' });
+      statusEl.textContent = res?.message || 'Update started in background';
+      toast(statusEl.textContent);
+    } catch (error) {
+      statusEl.textContent = error.message || 'Failed to start update';
+      installBtn.disabled = false;
+    }
+  });
   setInterval(() => { if (document.visibilityState === 'visible') loadOverview(); }, 30000);
   if (storageUnavailable) toast('Browser storage is unavailable. Studio will use this tab’s default connection settings.');
   loadOverview();

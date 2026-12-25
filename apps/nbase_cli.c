@@ -1,5 +1,6 @@
 #include "nbase.h"
 #include "nbase_json.h"
+#include "nbase_updater.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -60,6 +61,8 @@ static void print_usage(const char *prog) {
       "Usage: %s <command> [args]\n"
       "Commands:\n"
       "  version\n"
+      "  check-update [--json] [--repo <owner/name>]\n"
+      "  update [--check] [--yes] [--repo <owner/name>]\n"
       "  init <dir> --dim <D> [--metric <M>] [--no-hnsw]\n"
       "  info <dir>\n"
       "  add <dir> <id> <v0,v1,...>\n"
@@ -997,6 +1000,79 @@ int main(int argc, char **argv) {
 
   if (strcmp(cmd, "version") == 0) {
     printf("nbase-cli %s (simd: %s)\n", nbase_version(), nbase_simd_backend());
+    return 0;
+  }
+
+  if (strcmp(cmd, "check-update") == 0 || strcmp(cmd, "update") == 0) {
+    bool is_install = (strcmp(cmd, "update") == 0);
+    bool as_json = false;
+    bool check_only = false;
+    bool yes = false;
+    const char *repo = NBASE_UPDATE_DEFAULT_REPO;
+    for (int i = 2; i < argc; i++) {
+      if (strcmp(argv[i], "--json") == 0) {
+        as_json = true;
+      } else if (strcmp(argv[i], "--check") == 0) {
+        check_only = true;
+      } else if (strcmp(argv[i], "--yes") == 0 || strcmp(argv[i], "-y") == 0) {
+        yes = true;
+      } else if (strcmp(argv[i], "--repo") == 0 && i + 1 < argc) {
+        repo = argv[++i];
+      } else {
+        fprintf(stderr, "Unknown option for %s: %s\n", cmd, argv[i]);
+        return 1;
+      }
+    }
+    nbase_update_info_t info;
+    char err_buf[256];
+    err_buf[0] = '\0';
+    if (!nbase_updater_check(repo, &info, err_buf, sizeof(err_buf))) {
+      fprintf(stderr, "Update check failed: %s\n", err_buf[0] ? err_buf : "unknown error");
+      return 1;
+    }
+    if (as_json) {
+      printf(
+          "{\"current\":\"%s\",\"latest\":\"%s\",\"update_available\":%s,"
+          "\"asset_name\":\"%s\",\"download_url\":\"%s\",\"release_url\":\"%s\"}\n",
+          info.current,
+          info.latest,
+          info.update_available ? "true" : "false",
+          info.asset_name,
+          info.download_url,
+          info.release_url);
+      return 0;
+    }
+    if (!info.update_available) {
+      printf("nbase is up to date (v%s, latest v%s)\n", info.current, info.latest);
+      return 0;
+    }
+    printf("Update available: v%s -> v%s\n", info.current, info.latest);
+    if (info.asset_name[0] != '\0') {
+      printf("Asset:   %s\n", info.asset_name);
+    }
+    if (info.release_url[0] != '\0') {
+      printf("Release: %s\n", info.release_url);
+    }
+    if (!is_install || check_only) {
+      return 0;
+    }
+    if (!yes) {
+      printf("Install update now? [y/N]: ");
+      fflush(stdout);
+      int ch = getchar();
+      if (ch != 'y' && ch != 'Y') {
+        printf("Update cancelled.\n");
+        return 0;
+      }
+    }
+    printf("Downloading and verifying SHA-256 checksum...\n");
+    fflush(stdout);
+    err_buf[0] = '\0';
+    if (!nbase_updater_install(&info, err_buf, sizeof(err_buf))) {
+      fprintf(stderr, "Update failed: %s\n", err_buf[0] ? err_buf : "unknown error");
+      return 1;
+    }
+    printf("Update to v%s started/completed successfully.\n", info.latest);
     return 0;
   }
 
