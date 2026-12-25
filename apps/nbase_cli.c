@@ -1009,6 +1009,7 @@ int main(int argc, char **argv) {
     bool check_only = false;
     bool yes = false;
     const char *repo = NBASE_UPDATE_DEFAULT_REPO;
+    const char *tag = "latest";
     for (int i = 2; i < argc; i++) {
       if (strcmp(argv[i], "--json") == 0) {
         as_json = true;
@@ -1018,6 +1019,8 @@ int main(int argc, char **argv) {
         yes = true;
       } else if (strcmp(argv[i], "--repo") == 0 && i + 1 < argc) {
         repo = argv[++i];
+      } else if (strcmp(argv[i], "--tag") == 0 && i + 1 < argc) {
+        tag = argv[++i];
       } else {
         fprintf(stderr, "Unknown option for %s: %s\n", cmd, argv[i]);
         return 1;
@@ -1026,7 +1029,7 @@ int main(int argc, char **argv) {
     nbase_update_info_t info;
     char err_buf[256];
     err_buf[0] = '\0';
-    if (!nbase_updater_check(repo, &info, err_buf, sizeof(err_buf))) {
+    if (!nbase_updater_check_tag(repo, tag, &info, err_buf, sizeof(err_buf))) {
       fprintf(stderr, "Update check failed: %s\n", err_buf[0] ? err_buf : "unknown error");
       return 1;
     }

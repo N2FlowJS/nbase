@@ -7022,17 +7022,23 @@ static void dispatch_request(
     return;
   }
   if (strcmp(path, "/api/admin/update") == 0) {
-    if (strcmp(method, "GET") == 0) {
-      char repo_buf[128];
-      const char *repo = NBASE_UPDATE_DEFAULT_REPO;
-      if (query_str && query_str[0] != '\0' &&
-          query_param_get(query_str, "repo", repo_buf, sizeof(repo_buf)) && repo_buf[0] != '\0') {
+    char repo_buf[128];
+    char tag_buf[65] = "latest";
+    const char *repo = NBASE_UPDATE_DEFAULT_REPO;
+    if (query_str && query_str[0] != '\0') {
+      if (query_param_get(query_str, "repo", repo_buf, sizeof(repo_buf)) && repo_buf[0] != '\0') {
         repo = repo_buf;
       }
+      char qtag[65];
+      if (query_param_get(query_str, "tag", qtag, sizeof(qtag)) && qtag[0] != '\0') {
+        snprintf(tag_buf, sizeof(tag_buf), "%s", qtag);
+      }
+    }
+    if (strcmp(method, "GET") == 0) {
       nbase_update_info_t info;
       char err_buf[256];
       err_buf[0] = '\0';
-      if (!nbase_updater_check(repo, &info, err_buf, sizeof(err_buf))) {
+      if (!nbase_updater_check_tag(repo, tag_buf, &info, err_buf, sizeof(err_buf))) {
         send_error_json(c, 502, err_buf[0] ? err_buf : "update check failed");
         return;
       }
@@ -7054,22 +7060,41 @@ static void dispatch_request(
       return;
     }
     if (strcmp(method, "POST") == 0) {
+      if (body && body_len > 0U) {
+        nbase_json_t *root = NULL;
+        if (nbase_json_parse(body, body_len, &root) == NBASE_OK && root && root->type == NBASE_JSON_OBJECT) {
+          const nbase_json_t *jtag = nbase_json_obj_get(root, "tag");
+          if (jtag && jtag->type == NBASE_JSON_STRING && jtag->str[0] != '\0') {
+            snprintf(tag_buf, sizeof(tag_buf), "%s", jtag->str);
+          }
+        }
+        nbase_json_free(root);
+      }
+      if (strcmp(tag_buf, "latest") != 0 && !nbase_upd_valid_tag(tag_buf)) {
+        send_error_json(c, 400, "invalid release tag");
+        return;
+      }
       nbase_update_info_t info;
       char err_buf[256];
       err_buf[0] = '\0';
-      if (!nbase_updater_check(NBASE_UPDATE_DEFAULT_REPO, &info, err_buf, sizeof(err_buf))) {
+      if (!nbase_updater_check_tag(repo, tag_buf, &info, err_buf, sizeof(err_buf))) {
         send_error_json(c, 502, err_buf[0] ? err_buf : "update check failed");
         return;
       }
-      if (!info.update_available) {
-        send_json_response(c, 200, "{\"success\":true,\"started\":false,\"message\":\"already up to date\"}", 65U);
+      if (info.asset_name[0] == '\0') {
+        send_error_json(c, 404, "no matching installer asset for this platform");
         return;
       }
+      char cmd[512];
       int rc;
 #ifdef _WIN32
-      rc = system("powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -FilePath 'nbase-cli.exe' -ArgumentList 'update --yes' -WindowStyle Hidden\"");
+      snprintf(cmd, sizeof(cmd),
+               "powershell -NoProfile -Command \"Start-Process -FilePath 'nbase-cli.exe' -ArgumentList 'update --yes --tag %s' -WindowStyle Hidden\"",
+               tag_buf);
+      rc = system(cmd);
 #else
-      rc = system("nbase-cli update --yes >/dev/null 2>&1 &");
+      snprintf(cmd, sizeof(cmd), "nbase-cli update --yes --tag \"%s\" >/dev/null 2>&1 &", tag_buf);
+      rc = system(cmd);
 #endif
       if (rc != 0) {
         send_error_json(c, 500, "failed to start update process");

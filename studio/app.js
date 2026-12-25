@@ -2196,18 +2196,20 @@
     const statusEl = $('#update-status-text');
     const installBtn = $('#install-update-btn');
     const linkEl = $('#update-release-link');
-    statusEl.textContent = 'Checking GitHub releases…';
+    const tag = ($('#update-tag-input')?.value || '').trim() || 'latest';
+    statusEl.textContent = `Checking ${tag}…`;
     installBtn.hidden = true;
+    installBtn.disabled = false;
     linkEl.hidden = true;
     try {
-      const res = await requestAt(state.base, state.key, '/api/admin/update');
+      const res = await requestAt(state.base, state.key, `/api/admin/update?tag=${encodeURIComponent(tag)}`);
       if (res?.update_available) {
-        statusEl.textContent = `Update available: v${res.current} → v${res.latest}`;
-        if (res.release_url) { linkEl.href = res.release_url; linkEl.hidden = false; }
-        installBtn.hidden = false;
+        statusEl.textContent = `Update available: v${res.current} → v${res.latest} (${res.asset_name || 'no asset'})`;
       } else {
-        statusEl.textContent = `Up to date (v${res?.current || '—'})`;
+        statusEl.textContent = `Current: v${res?.current || '—'} · Release: v${res?.latest || '—'} (${res?.asset_name || 'no asset'})`;
       }
+      if (res?.release_url) { linkEl.href = res.release_url; linkEl.hidden = false; }
+      if (res?.asset_name) { installBtn.dataset.tag = tag; installBtn.dataset.version = res.latest || tag; installBtn.hidden = false; }
     } catch (error) {
       statusEl.textContent = error.message || 'Update check failed';
     }
@@ -2215,11 +2217,16 @@
   $('#install-update-btn')?.addEventListener('click', async () => {
     const statusEl = $('#update-status-text');
     const installBtn = $('#install-update-btn');
-    if (!window.confirm('Download, verify SHA-256 checksum, and install the latest GitHub release? The service will restart briefly.')) return;
+    const tag = installBtn.dataset.tag || ($('#update-tag-input')?.value || '').trim() || 'latest';
+    const ver = installBtn.dataset.version || tag;
+    if (!window.confirm(`Download, verify SHA-256 checksum, and install nbase v${ver}? The service will restart briefly.`)) return;
     installBtn.disabled = true;
-    statusEl.textContent = 'Starting verified update…';
+    statusEl.textContent = `Starting verified install for ${tag}…`;
     try {
-      const res = await requestAt(state.base, state.key, '/api/admin/update', { method: 'POST' });
+      const res = await requestAt(state.base, state.key, '/api/admin/update', {
+        method: 'POST',
+        body: JSON.stringify({ tag }),
+      });
       statusEl.textContent = res?.message || 'Update started in background';
       toast(statusEl.textContent);
     } catch (error) {
