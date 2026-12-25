@@ -286,6 +286,9 @@ int main(void) {
   printf("\n[DB Text & Hybrid Search tests]\n");
   test_hybrid_run();
 
+  printf("\n[Wiki dataset & multi-precision search tests]\n");
+  test_wiki_search_run();
+
   printf("\n[LSH index tests]\n");
   test_lsh_run();
 

@@ -108,6 +108,7 @@ void test_sq8_run(void);
 void test_bq_run(void);
 void test_bm25_run(void);
 void test_hybrid_run(void);
+void test_wiki_search_run(void);
 void test_lsh_run(void);
 void test_json_run(void);
 void test_server_run(void);

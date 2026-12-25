@@ -129,6 +129,7 @@ if(NBASE_BUILD_TESTS)
     tests/test_bq.c
     tests/test_bm25.c
     tests/test_hybrid.c
+    tests/test_wiki_search.c
     tests/test_lsh.c
     tests/test_json.c
     tests/test_server.c
