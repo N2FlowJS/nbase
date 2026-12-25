@@ -266,7 +266,7 @@ int main(int argc, char **argv) {
   GtkWidget *lbl_tag = gtk_label_new("Release tag:");
   app.entry_tag = gtk_entry_new();
   gtk_entry_set_text(GTK_ENTRY(app.entry_tag), "latest");
-  gtk_entry_set_placeholder_text(GTK_ENTRY(app.entry_tag), "latest or v1.28.0");
+  gtk_entry_set_placeholder_text(GTK_ENTRY(app.entry_tag), "latest or v1.29.0");
   GtkWidget *btn_upd = gtk_button_new_with_label("Check Update");
   app.btn_install = gtk_button_new_with_label("Install Update");
   gtk_widget_set_sensitive(app.btn_install, FALSE);
