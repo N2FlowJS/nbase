@@ -3,6 +3,7 @@
 #include <pthread.h>
 #ifndef _WIN32
 #include <sched.h>
+#include <time.h>
 #endif
 #include <stdatomic.h>
 #include <stdio.h>
@@ -1583,7 +1584,8 @@ static void *ivfpq_id_map_churn_reader(void *raw) {
       break;
     }
 #ifndef _WIN32
-    sched_yield();
+    struct timespec pause = {0, 200000L}; /* 200us so 3 readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
 #endif
   }
   return NULL;
