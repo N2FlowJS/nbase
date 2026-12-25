@@ -192,7 +192,7 @@ export function SearchPage(props: SearchPageProps) {
           {searchResults.map((r, i) => (
             <div
               key={`${r.id}-${i}`}
-              className="rounded border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2"
+              className="min-w-0 overflow-hidden rounded border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -216,7 +216,11 @@ export function SearchPage(props: SearchPageProps) {
                   </Button>
                 </div>
               </div>
-              {r.text && <p className="text-[12.5px] leading-relaxed text-slate-800">{r.text}</p>}
+              {r.text && (
+                <p className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-slate-800">
+                  {r.text}
+                </p>
+              )}
               {r.metadata && <MetadataView metadata={r.metadata} />}
             </div>
           ))}

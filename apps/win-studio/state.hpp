@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "components/ui.hpp"
 
@@ -36,6 +37,7 @@ enum ControlId {
   ID_BTN_SRCH_RUN = 140,
   ID_BTN_SRCH_COPY = 141,
   ID_BTN_SRCH_CLEAR = 142,
+  ID_SRCH_LIST = 143,
   ID_BTN_CFG_SHOW = 150,
   ID_BTN_CFG_GEN = 151,
   ID_BTN_CFG_COPY_TOK = 152,
@@ -51,6 +53,13 @@ enum ControlId {
   ID_BTN_VEC_COPY = 165,
   ID_VEC_LIST = 166,
   ID_TIMER_STATS = 201
+};
+
+struct SearchResultItem {
+  uint64_t id = 0ULL;
+  double score = 0.0;
+  std::wstring text;
+  std::wstring meta;
 };
 
 struct State {
@@ -95,7 +104,8 @@ struct State {
   /* Search */
   HWND srch_query = nullptr;
   HWND srch_k = nullptr;
-  HWND srch_out = nullptr;
+  HWND srch_list = nullptr;
+  std::vector<SearchResultItem> srch_items;
 
   /* Config */
   HWND cfg_token_edit = nullptr;

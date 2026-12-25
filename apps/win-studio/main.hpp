@@ -132,8 +132,20 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_CTLCOLORSTATIC:
       SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
       return reinterpret_cast<LRESULT>(g_state.theme.br_white);
+    case WM_MEASUREITEM: {
+      MEASUREITEMSTRUCT *mis = reinterpret_cast<MEASUREITEMSTRUCT *>(lParam);
+      if (mis->CtlID == ID_SRCH_LIST) {
+        mis->itemHeight = tabs::search::ITEM_HEIGHT;
+        return TRUE;
+      }
+      break;
+    }
     case WM_DRAWITEM: {
       const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+      if (dis->CtlID == ID_SRCH_LIST) {
+        tabs::search::draw_item(g_state, dis);
+        return TRUE;
+      }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
       const bool is_primary =
           (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
@@ -160,7 +172,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       if (tabs::overview::handle_command(g_state, hwnd, id)) return 0;
       if (tabs::collections::handle_command(g_state, hwnd, id)) return 0;
       if (tabs::vectors::handle_command(g_state, hwnd, id, code)) return 0;
-      if (tabs::search::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::search::handle_command(g_state, hwnd, id, code)) return 0;
       if (tabs::config::handle_command(g_state, hwnd, id)) return 0;
       break;
     }

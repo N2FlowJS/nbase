@@ -171,23 +171,25 @@ export function MetadataView({
   }
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       {scalarEntries.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex min-w-0 flex-wrap gap-1.5">
           {scalarEntries.map(([k, v]) => (
             <span
               key={k}
-              className="inline-flex max-w-full items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px]"
+              className="inline-flex min-w-0 max-w-full items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px]"
             >
-              <span className="font-semibold text-slate-500">{k}:</span>
-              <span className="truncate font-mono text-slate-800">{String(v)}</span>
+              <span className="shrink-0 font-semibold text-slate-500">{k}:</span>
+              <span className="min-w-0 truncate font-mono text-slate-800" title={String(v)}>
+                {String(v)}
+              </span>
             </span>
           ))}
         </div>
       )}
       {!compact &&
         nestedEntries.map(([k, parsed]) => (
-          <details key={k} className="rounded border border-slate-200 bg-white">
+          <details key={k} className="min-w-0 rounded border border-slate-200 bg-white">
             <summary className="cursor-pointer select-none px-2.5 py-1 text-[11px] font-semibold text-[#0b3c78] hover:bg-slate-50">
               {k} <span className="font-normal text-slate-400">(JSON object — click to expand)</span>
             </summary>

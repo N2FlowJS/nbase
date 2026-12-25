@@ -12,6 +12,25 @@
 
 namespace win_studio::tabs::search {
 
+static constexpr int ITEM_HEIGHT = 76;
+
+inline std::wstring format_item_text(const SearchResultItem &item) {
+  wchar_t hdr[128];
+  std::swprintf(hdr, sizeof(hdr) / sizeof(hdr[0]), L"#%llu   |   score: %.5f\r\n",
+                static_cast<unsigned long long>(item.id), item.score);
+  std::wstring out = hdr;
+  if (!item.text.empty()) {
+    out += item.text;
+    out += L"\r\n";
+  }
+  if (!item.meta.empty()) {
+    out += L"Metadata: ";
+    out += item.meta;
+    out += L"\r\n";
+  }
+  return out;
+}
+
 inline void build(State &s, HINSTANCE hInst) {
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "BM25 FULL-TEXT QUERY", 40, 192, 220, 20, s.theme.font_bold));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
@@ -20,23 +39,122 @@ inline void build(State &s, HINSTANCE hInst) {
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "Top K:", 534, 226, 44, 20, s.theme.font_ui));
   s.srch_k = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "10", 580, 222, 54, 26, s.theme.font_mono, ES_NUMBER));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_RUN, "Run Search", 644, 222, 92, 26, s.theme.font_bold));
-  s.srch_out = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 262, 696, 188, s.theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
+  s.srch_list = s.srch_group.add(
+      ui::make_listbox(s.hwnd_main, hInst, 40, 258, 696, 196, s.theme.font_ui,
+                       LBS_OWNERDRAWFIXED | LBS_NOTIFY, ID_SRCH_LIST));
+  if (s.srch_list) {
+    SendMessageA(s.srch_list, LB_SETITEMHEIGHT, 0, ITEM_HEIGHT);
+  }
 }
 
-inline bool handle_command(State &s, HWND hwnd, int id) {
+inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
+  if (!dis || dis->itemID == static_cast<UINT>(-1)) return;
+  HDC hdc = dis->hDC;
+  RECT rc = dis->rcItem;
+
+  /* Clear entire item area first to prevent any ghosting or text overlap */
+  FillRect(hdc, &rc, s.theme.br_white);
+
+  if (dis->itemID >= s.srch_items.size()) return;
+  const SearchResultItem &item = s.srch_items[dis->itemID];
+  const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+
+  RECT card = {rc.left + 4, rc.top + 3, rc.right - 4, rc.bottom - 3};
+  HBRUSH bg_br = CreateSolidBrush(selected ? RGB(239, 246, 255) : RGB(248, 250, 252));
+  HPEN bd_pen = CreatePen(PS_SOLID, 1, selected ? s.theme.navy : s.theme.border);
+  FillRect(hdc, &card, bg_br);
+  HGDIOBJ old_pen = SelectObject(hdc, bd_pen);
+  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, card.left, card.top, card.right, card.bottom);
+  SelectObject(hdc, old_br);
+  SelectObject(hdc, old_pen);
+  DeleteObject(bg_br);
+  DeleteObject(bd_pen);
+
+  if (selected) {
+    RECT bar = {card.left, card.top, card.left + 3, card.bottom};
+    FillRect(hdc, &bar, s.theme.br_navy);
+  }
+
+  SetBkMode(hdc, TRANSPARENT);
+  HGDIOBJ old_font = SelectObject(hdc, s.theme.font_bold);
+
+  /* Row 1: #ID on the left */
+  wchar_t id_w[48];
+  std::swprintf(id_w, sizeof(id_w) / sizeof(id_w[0]), L"#%llu",
+                static_cast<unsigned long long>(item.id));
+  RECT rc_id = {card.left + 12, card.top + 6, card.right - 140, card.top + 26};
+  SetTextColor(hdc, s.theme.navy);
+  DrawTextW(hdc, id_w, -1, &rc_id, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+  /* Row 1: score badge on the right */
+  RECT rc_badge = {card.right - 130, card.top + 6, card.right - 10, card.top + 24};
+  HBRUSH badge_bg = CreateSolidBrush(RGB(224, 242, 254));
+  HPEN badge_bd = CreatePen(PS_SOLID, 1, RGB(186, 230, 253));
+  FillRect(hdc, &rc_badge, badge_bg);
+  old_pen = SelectObject(hdc, badge_bd);
+  old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+  Rectangle(hdc, rc_badge.left, rc_badge.top, rc_badge.right, rc_badge.bottom);
+  SelectObject(hdc, old_br);
+  SelectObject(hdc, old_pen);
+  DeleteObject(badge_bg);
+  DeleteObject(badge_bd);
+
+  wchar_t score_w[48];
+  std::swprintf(score_w, sizeof(score_w) / sizeof(score_w[0]), L"score: %.5f", item.score);
+  SetTextColor(hdc, s.theme.navy);
+  DrawTextW(hdc, score_w, -1, &rc_badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+  /* Row 2: single-line ellipsized text preview */
+  SelectObject(hdc, s.theme.font_ui);
+  SetTextColor(hdc, s.theme.text);
+  RECT rc_text = {card.left + 12, card.top + 28, card.right - 12, card.top + 48};
+  const wchar_t *txt = item.text.empty() ? L"(no text)" : item.text.c_str();
+  DrawTextW(hdc, txt, -1, &rc_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+  /* Row 3: muted metadata summary */
+  SetTextColor(hdc, s.theme.muted);
+  RECT rc_meta = {card.left + 12, card.top + 48, card.right - 12, card.top + 66};
+  const wchar_t *meta = item.meta.empty() ? L"(no metadata) — double-click to inspect full record" : item.meta.c_str();
+  DrawTextW(hdc, meta, -1, &rc_meta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+  SelectObject(hdc, old_font);
+}
+
+inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
+  if (id == ID_SRCH_LIST && notify_code == LBN_DBLCLK) {
+    int sel = static_cast<int>(SendMessageA(s.srch_list, LB_GETCURSEL, 0, 0));
+    if (sel >= 0 && static_cast<size_t>(sel) < s.srch_items.size()) {
+      std::wstring detail = format_item_text(s.srch_items[static_cast<size_t>(sel)]);
+      MessageBoxW(hwnd, detail.c_str(), L"nbase Studio - Search Result", MB_OK | MB_ICONINFORMATION);
+    }
+    return true;
+  }
   if (id == ID_BTN_SRCH_CLEAR) {
     SetWindowTextW(s.srch_query, L"");
-    SetWindowTextW(s.srch_out, L"");
+    s.srch_items.clear();
+    if (s.srch_list) {
+      SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
+      InvalidateRect(s.srch_list, nullptr, TRUE);
+    }
     s.set_status("Search cleared.");
     return true;
   }
   if (id == ID_BTN_SRCH_COPY) {
-    std::wstring wout = ui::get_window_text_wide(s.srch_out);
-    ui::copy_wide_to_clipboard(hwnd, wout.c_str());
+    std::wstring all;
+    for (size_t i = 0; i < s.srch_items.size(); i++) {
+      all += format_item_text(s.srch_items[i]);
+      all += L"--------------------------------------------------------------------------\r\n";
+    }
+    ui::copy_wide_to_clipboard(hwnd, all.c_str());
     s.set_status("Copied search results (UTF-8/Unicode) to clipboard.");
     return true;
   }
   if (id == ID_BTN_SRCH_RUN) {
+    if (!s.db) {
+      s.set_status("Database handle is not initialized.");
+      return true;
+    }
     wchar_t wquery[256] = {0};
     char kbuf[16] = "10";
     GetWindowTextW(s.srch_query, wquery, static_cast<int>(sizeof(wquery) / sizeof(wquery[0])));
@@ -48,40 +166,47 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     nbase_scored_id_t results[100];
     uint32_t count = 0U;
     nbase_status_t st = nbase_search_text(s.db, query_utf8.c_str(), k, nullptr, results, &count);
+    s.srch_items.clear();
+    if (s.srch_list) SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
     if (st != NBASE_OK) {
-      SetWindowTextA(s.srch_out, nbase_strerror(st));
+      s.set_status(nbase_strerror(st));
       return true;
     }
-    std::string out;
-    if (count == 0U) {
-      out = "No matching documents found.";
-    } else {
-      for (uint32_t i = 0U; i < count; i++) {
-        char line[160];
-        std::snprintf(line, sizeof(line), "#%llu   |   score: %.5f\r\n",
-                      static_cast<unsigned long long>(results[i].id), results[i].score);
-        out += line;
 
-        char tbuf[1024] = {0};
-        size_t tlen = 0U;
-        if (nbase_get_text(s.db, results[i].id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
-          out += "  Text: ";
-          out.append(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
-          out += "\r\n";
+    for (uint32_t i = 0U; i < count; i++) {
+      SearchResultItem item;
+      item.id = results[i].id;
+      item.score = results[i].score;
+
+      char tbuf[1024] = {0};
+      size_t tlen = 0U;
+      if (nbase_get_text(s.db, results[i].id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+        std::string tstr(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
+        for (char &c : tstr) {
+          if (c == '\r' || c == '\n' || c == '\t') c = ' ';
         }
-        std::string meta_line;
-        if (nbase_foreach_meta(s.db, results[i].id, engine::meta_iter_cb, &meta_line) == NBASE_OK && !meta_line.empty()) {
-          out += "  Meta: ";
-          out += meta_line;
-          out += "\r\n";
-        }
-        out += "--------------------------------------------------------------------------\r\n";
+        item.text = engine::utf8_to_wide(tstr);
+      }
+
+      std::string meta_line;
+      if (nbase_foreach_meta(s.db, results[i].id, engine::meta_iter_cb, &meta_line) == NBASE_OK && !meta_line.empty()) {
+        item.meta = engine::utf8_to_wide(meta_line);
+      }
+
+      s.srch_items.push_back(std::move(item));
+      if (s.srch_list) {
+        SendMessageA(s.srch_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(""));
       }
     }
-    std::wstring wout = engine::utf8_to_wide(out);
-    SetWindowTextW(s.srch_out, wout.c_str());
-    char smsg[96];
-    std::snprintf(smsg, sizeof(smsg), "BM25 search returned %llu result(s).", static_cast<unsigned long long>(count));
+    if (s.srch_list) InvalidateRect(s.srch_list, nullptr, TRUE);
+
+    char smsg[128];
+    if (count == 0U) {
+      std::snprintf(smsg, sizeof(smsg), "No matching documents found.");
+    } else {
+      std::snprintf(smsg, sizeof(smsg), "BM25 search returned %u result(s). Double-click a card to inspect.",
+                    static_cast<unsigned int>(count));
+    }
     s.set_status(smsg);
     return true;
   }
