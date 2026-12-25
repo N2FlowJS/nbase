@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Studio-style Brand Logo (`studio-web/public/logo.svg`, `studio/logo.svg`)**: Redesigned the N2FlowJS SVG mark with corporate navy gradient, sky/red top stripe, and three smooth flowing white/sky waves matching the Service Admin Studio aesthetic; re-embedded into `src/studio_assets.gen.h`.
+- **Desktop Light / Dark Theme (`apps/linux-studio/`, `apps/win-studio/`)**: Added a `Dark` / `Light` toggle button in the header of both Linux GTK3 and Win32 Native Studios (`nb-dark` CSS class on GTK3; dynamic `Theme::set_dark` brushes + `WM_CTLCOLOR*` + dark search cards on Win32).
 - **Native Desktop Embedding Models (`apps/studio_embeddings.hpp`, `apps/linux-studio/`, `apps/win-studio/`)**: Added shared OpenAI-compatible `/embeddings` client (`WinHTTP` on Windows, `curl` on Linux) persisting multiple models to `<data_dir>/embeddings.tsv`. Both Configuration tabs support Save/Delete/Test, and both Search tabs now offer `BM25 Text` / `Vector (Embed)` mode + saved model selector.
 - **Web Studio Embedding Models (`studio-web/`)**: Added multi-model OpenAI-compatible `/embeddings` configuration (`lib/embeddings.ts`, `components/EmbeddingModelsCard.tsx` inside Configuration) with server URL, model ID, optional API key/dimensions, Test button, and default model selector; integrated model dropdown + `Embed` text-to-vector input directly in Search (`Vector` & `Hybrid` modes, auto-embedding on submit).
 - **Offline `Prompt` font across all 3 Studios**:

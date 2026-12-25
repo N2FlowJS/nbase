@@ -73,7 +73,7 @@ inline void paint_main(HWND hwnd) {
   if (hico) DrawIconEx(hdc, 20, 18, hico, 34, 34, 0, nullptr, DI_NORMAL);
   SetBkMode(hdc, TRANSPARENT);
   HGDIOBJ old_font = SelectObject(hdc, g_state.theme.font_title);
-  SetTextColor(hdc, g_state.theme.navy);
+  SetTextColor(hdc, g_state.theme.navy_text);
   TextOutA(hdc, 64, 16, "nbase Studio", 12);
 
   SelectObject(hdc, g_state.theme.font_mono);
@@ -87,7 +87,7 @@ inline void paint_main(HWND hwnd) {
   ui::draw_badge(hdc, badge, "SERVICE RUNNING", g_state.theme);
 
   SelectObject(hdc, g_state.theme.font_title);
-  SetTextColor(hdc, g_state.theme.navy);
+  SetTextColor(hdc, g_state.theme.navy_text);
   const char *titles[5] = {
       "Engine Overview & Administration",
       "Multi-Collection Management",
@@ -134,12 +134,20 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       HWND ctrl = reinterpret_cast<HWND>(lParam);
       char cls[32] = {0};
       GetClassNameA(ctrl, cls, static_cast<int>(sizeof(cls)));
+      SetTextColor(hdc, g_state.theme.text);
       if (std::strcmp(cls, "Edit") == 0) {
         SetBkMode(hdc, OPAQUE);
         SetBkColor(hdc, g_state.theme.white);
       } else {
         SetBkMode(hdc, TRANSPARENT);
       }
+      return reinterpret_cast<LRESULT>(g_state.theme.br_white);
+    }
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+      HDC hdc = reinterpret_cast<HDC>(wParam);
+      SetTextColor(hdc, g_state.theme.text);
+      SetBkColor(hdc, g_state.theme.white);
       return reinterpret_cast<LRESULT>(g_state.theme.br_white);
     }
     case WM_MEASUREITEM: {
@@ -177,6 +185,15 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       if (id == ID_BTN_OPEN_WEB) {
         ShellExecuteA(hwnd, "open", g_state.url, nullptr, nullptr, SW_SHOWNORMAL);
         g_state.set_status("Opened Web Studio in default browser.");
+        return 0;
+      }
+      if (id == ID_BTN_THEME) {
+        g_state.theme.set_dark(!g_state.theme.dark);
+        SetWindowTextA(g_state.btn_theme, g_state.theme.dark ? "Light" : "Dark");
+        SetClassLongPtrA(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(g_state.theme.br_bg));
+        InvalidateRect(hwnd, nullptr, TRUE);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        g_state.set_status(g_state.theme.dark ? "Switched to Dark theme." : "Switched to Light theme.");
         return 0;
       }
       if (tabs::overview::handle_command(g_state, hwnd, id)) return 0;
@@ -261,6 +278,8 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
                                       WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                       sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
 
+  g_state.btn_theme = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_THEME, "Dark",
+                                      394, 21, 72, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
   g_state.btn_open_web = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_OPEN_WEB, "Open Web UI",
                                          474, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
   const char *tab_labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};

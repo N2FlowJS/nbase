@@ -67,8 +67,11 @@ inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
   const bool selected = (dis->itemState & ODS_SELECTED) != 0;
 
   RECT card = {rc.left + 4, rc.top + 3, rc.right - 4, rc.bottom - 3};
-  HBRUSH bg_br = CreateSolidBrush(selected ? RGB(239, 246, 255) : RGB(248, 250, 252));
-  HPEN bd_pen = CreatePen(PS_SOLID, 1, selected ? s.theme.navy : s.theme.border);
+  COLORREF card_bg = s.theme.dark
+                         ? (selected ? RGB(30, 58, 95) : RGB(15, 23, 42))
+                         : (selected ? RGB(239, 246, 255) : RGB(248, 250, 252));
+  HBRUSH bg_br = CreateSolidBrush(card_bg);
+  HPEN bd_pen = CreatePen(PS_SOLID, 1, selected ? (s.theme.dark ? RGB(56, 189, 248) : s.theme.navy) : s.theme.border);
   FillRect(hdc, &card, bg_br);
   HGDIOBJ old_pen = SelectObject(hdc, bd_pen);
   HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
@@ -91,13 +94,13 @@ inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
   std::swprintf(id_w, sizeof(id_w) / sizeof(id_w[0]), L"#%llu",
                 static_cast<unsigned long long>(item.id));
   RECT rc_id = {card.left + 12, card.top + 6, card.right - 140, card.top + 26};
-  SetTextColor(hdc, s.theme.navy);
+  SetTextColor(hdc, s.theme.navy_text);
   DrawTextW(hdc, id_w, -1, &rc_id, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
   /* Row 1: score badge on the right */
   RECT rc_badge = {card.right - 130, card.top + 6, card.right - 10, card.top + 24};
-  HBRUSH badge_bg = CreateSolidBrush(RGB(224, 242, 254));
-  HPEN badge_bd = CreatePen(PS_SOLID, 1, RGB(186, 230, 253));
+  HBRUSH badge_bg = CreateSolidBrush(s.theme.dark ? RGB(12, 74, 110) : RGB(224, 242, 254));
+  HPEN badge_bd = CreatePen(PS_SOLID, 1, s.theme.dark ? RGB(3, 105, 161) : RGB(186, 230, 253));
   FillRect(hdc, &rc_badge, badge_bg);
   old_pen = SelectObject(hdc, badge_bd);
   old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
@@ -109,7 +112,7 @@ inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
 
   wchar_t score_w[48];
   std::swprintf(score_w, sizeof(score_w) / sizeof(score_w[0]), L"score: %.5f", item.score);
-  SetTextColor(hdc, s.theme.navy);
+  SetTextColor(hdc, s.theme.navy_text);
   DrawTextW(hdc, score_w, -1, &rc_badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
 
   /* Row 2: single-line ellipsized text preview */

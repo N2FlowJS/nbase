@@ -76,7 +76,18 @@ inline void apply_theme_css() {
       ".nb-footer { background: #ffffff; border-top: 1px solid #d5dce6; padding: 6px 20px; color: #475569; font-size: 11px; }"
       ".nb-mono { font-family: monospace; font-size: 12px; }"
       ".nb-kv-label { color: #64748b; font-size: 11px; }"
-      ".nb-kv-val { color: #0f172a; font-family: monospace; font-size: 12px; font-weight: 700; }";
+      ".nb-kv-val { color: #0f172a; font-family: monospace; font-size: 12px; font-weight: 700; }"
+      "window.nb-dark { background: #0b1120; color: #e2e8f0; }"
+      "window.nb-dark .nb-header, window.nb-dark .nb-tabbar, window.nb-dark .nb-footer { background: #111827; border-color: #1e293b; color: #cbd5e1; }"
+      "window.nb-dark .nb-title, window.nb-dark .nb-page-title, window.nb-dark .nb-result-id { color: #7dd3fc; }"
+      "window.nb-dark .nb-sub, window.nb-dark .nb-page-sub, window.nb-dark .nb-result-meta, window.nb-dark .nb-kv-label { color: #94a3b8; }"
+      "window.nb-dark .nb-card { background: #111827; border-color: #1e293b; border-left-color: #38bdf8; }"
+      "window.nb-dark .nb-card-title, window.nb-dark .nb-result-text, window.nb-dark .nb-kv-val { color: #f1f5f9; }"
+      "window.nb-dark .nb-result-card { background: #0f172a; border-color: #1e293b; }"
+      "window.nb-dark .nb-score-badge { background: #0c4a6e; border-color: #0369a1; color: #e0f2fe; }"
+      "window.nb-dark .nb-tab, window.nb-dark .nb-btn { background: #1e293b; border-color: #334155; color: #e2e8f0; }"
+      "window.nb-dark .nb-badge { background: #064e3b; border-color: #059669; color: #6ee7b7; }"
+      "window.nb-dark entry, window.nb-dark textview, window.nb-dark textview text { background: #0f172a; color: #f1f5f9; border-color: #334155; }";
 
   GtkCssProvider *provider = gtk_css_provider_new();
   gtk_css_provider_load_from_data(provider, CSS, -1, nullptr);

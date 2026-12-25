@@ -18,6 +18,7 @@ namespace win_studio::ui {
 
 struct Theme {
   COLORREF navy = RGB(11, 60, 120);
+  COLORREF navy_text = RGB(11, 60, 120);
   COLORREF accent = RGB(220, 38, 38);
   COLORREF bg = RGB(243, 245, 248);
   COLORREF border = RGB(213, 220, 230);
@@ -27,6 +28,7 @@ struct Theme {
   COLORREF green_bg = RGB(236, 253, 245);
   COLORREF green_bd = RGB(110, 231, 183);
   COLORREF green_tx = RGB(4, 120, 87);
+  bool dark = false;
 
   HFONT font_ui = nullptr;
   HFONT font_bold = nullptr;
@@ -70,6 +72,35 @@ struct Theme {
     br_bg = CreateSolidBrush(bg);
     br_white = CreateSolidBrush(white);
     br_navy = CreateSolidBrush(navy);
+  }
+
+  void set_dark(bool enable) {
+    dark = enable;
+    if (dark) {
+      bg = RGB(11, 17, 32);
+      white = RGB(17, 24, 39);
+      border = RGB(30, 41, 59);
+      text = RGB(226, 232, 240);
+      muted = RGB(148, 163, 184);
+      navy_text = RGB(125, 211, 252);
+      green_bg = RGB(6, 78, 59);
+      green_bd = RGB(5, 150, 105);
+      green_tx = RGB(110, 231, 183);
+    } else {
+      bg = RGB(243, 245, 248);
+      white = RGB(255, 255, 255);
+      border = RGB(213, 220, 230);
+      text = RGB(30, 41, 59);
+      muted = RGB(100, 116, 139);
+      navy_text = RGB(11, 60, 120);
+      green_bg = RGB(236, 253, 245);
+      green_bd = RGB(110, 231, 183);
+      green_tx = RGB(4, 120, 87);
+    }
+    if (br_bg) DeleteObject(br_bg);
+    if (br_white) DeleteObject(br_white);
+    br_bg = CreateSolidBrush(bg);
+    br_white = CreateSolidBrush(white);
   }
 
   void destroy() {

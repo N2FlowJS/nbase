@@ -24,6 +24,7 @@ enum ControlId {
   ID_TAB_3 = 103,
   ID_TAB_4 = 104,
   ID_BTN_OPEN_WEB = 110,
+  ID_BTN_THEME = 111,
   ID_BTN_SAVE = 120,
   ID_BTN_CHECKPOINT = 121,
   ID_BTN_COMPACT = 122,
@@ -83,6 +84,7 @@ struct State {
   HWND hwnd_main = nullptr;
   HWND tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   HWND btn_open_web = nullptr;
+  HWND btn_theme = nullptr;
   HWND lbl_status_bar = nullptr;
 
   ui::ControlGroup ov_group, col_group, vec_group, srch_group, cfg_group;

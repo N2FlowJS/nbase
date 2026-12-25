@@ -34,9 +34,11 @@ struct State {
   nbase_update_info_t pending_update = {};
   bool has_update_info = false;
   bool show_token = false;
+  bool dark_mode = false;
   int active_tab = 0;
 
   GtkWidget *window = nullptr;
+  GtkWidget *btn_theme = nullptr;
   GtkWidget *stack = nullptr;
   GtkWidget *tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   GtkWidget *lbl_page_title = nullptr;

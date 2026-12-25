@@ -76,6 +76,20 @@ inline void on_open_web(GtkWidget *, gpointer) {
   g_state.set_status("Opened Web Studio in default browser.");
 }
 
+inline void on_toggle_theme(GtkWidget *, gpointer) {
+  g_state.dark_mode = !g_state.dark_mode;
+  GtkStyleContext *ctx = gtk_widget_get_style_context(g_state.window);
+  if (g_state.dark_mode) {
+    gtk_style_context_add_class(ctx, "nb-dark");
+    gtk_button_set_label(GTK_BUTTON(g_state.btn_theme), "Light");
+    g_state.set_status("Switched to Dark theme.");
+  } else {
+    gtk_style_context_remove_class(ctx, "nb-dark");
+    gtk_button_set_label(GTK_BUTTON(g_state.btn_theme), "Dark");
+    g_state.set_status("Switched to Light theme.");
+  }
+}
+
 inline gboolean on_stats_timer(gpointer) {
   if (g_state.active_tab == 0) {
     tabs::overview::refresh(g_state);
@@ -175,9 +189,12 @@ inline int run(int argc, char **argv) {
 
   GtkWidget *btn_web = ui::make_button("Open Web UI", true);
   g_signal_connect(btn_web, "clicked", G_CALLBACK(on_open_web), nullptr);
+  g_state.btn_theme = ui::make_button("Dark");
+  g_signal_connect(g_state.btn_theme, "clicked", G_CALLBACK(on_toggle_theme), nullptr);
   GtkWidget *badge = gtk_label_new("SERVICE RUNNING");
   ui::add_class(badge, "nb-badge");
   gtk_box_pack_end(GTK_BOX(hdr), badge, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(hdr), g_state.btn_theme, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(hdr), btn_web, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(root), hdr, FALSE, FALSE, 0);
 
