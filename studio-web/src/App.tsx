@@ -11,7 +11,6 @@ import {
   EyeOff,
   KeyRound,
   Layers,
-  Plus,
   Save,
   Search,
   Settings,
@@ -20,24 +19,22 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { CollectionsPage } from "./components/CollectionsPage";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
+import { OverviewPage } from "./components/OverviewPage";
+import { PageHeading } from "./components/PageHeading";
 import { TabBar } from "./components/TabBar";
+import { Toast } from "./components/Toast";
 import {
   Button,
   MetadataView,
   Modal,
-  ProgressBar,
-  SectionCard,
-  StatCard,
-  StatusBadge,
   tryParseNestedJson,
 } from "./components/ui";
 import {
   apiRequest,
   CollectionInfo,
-  formatBytes,
-  formatMicros,
   HealthInfo,
   parseMetrics,
   scopePath,
@@ -54,16 +51,6 @@ function pageFromHash(): Page {
   const h = window.location.hash.replace(/^#\/?/, "").toLowerCase();
   return (VALID_PAGES.includes(h as Page) ? h : "overview") as Page;
 }
-
-const METRICS = [
-  "cosine",
-  "euclidean",
-  "inner_product",
-  "squared_euclidean",
-  "manhattan",
-  "chebyshev",
-  "hamming",
-];
 
 const API_PRESETS: Array<{ label: string; method: string; path: string; body?: string }> = [
   { label: "Health", method: "GET", path: "/health" },
@@ -631,277 +618,50 @@ export default function App() {
 
       {/* Main Content */}
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-5 px-5 py-5">
-        <div>
-          <h2 className="text-lg font-bold text-[#0b3c78]">{pageMeta[page].title}</h2>
-          <p className="text-xs text-slate-500">{pageMeta[page].subtitle}</p>
-        </div>
+        <PageHeading title={pageMeta[page].title} subtitle={pageMeta[page].subtitle} />
 
         {page === "overview" && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <StatCard label="Active Vectors" value={stats?.active_vectors ?? "—"} sub={`Slots: ${stats?.total_slots ?? "—"} · Tombstones: ${stats?.tombstones ?? 0}`} />
-              <StatCard label="Dimensions" value={stats?.dim ?? "—"} sub={`Metric: ${stats?.metric ?? "—"}`} />
-              <StatCard label="Memory Footprint" value={stats ? formatBytes(stats.memory_bytes) : "—"} sub={stats?.mmap_backed ? "mmap-backed" : "in-memory"} />
-              <StatCard label="Text Documents" value={stats?.text_docs ?? "—"} sub={`HNSW: ${stats?.hnsw_enabled ? `L${stats.hnsw_max_level} (${stats.hnsw_active_nodes})` : "off"}`} />
-            </div>
-
-            <SectionCard
-              title="Persistence, Cache & Latency"
-              actions={
-                <>
-                  <Button variant="primary" onClick={() => handleAdmin("save")}>
-                    <Save className="h-3.5 w-3.5" /> Save Snapshot
-                  </Button>
-                  <Button onClick={() => handleAdmin("checkpoint")}>Checkpoint</Button>
-                  <Button onClick={() => handleAdmin("compact")}>Compact</Button>
-                  <Button onClick={() => handleAdmin("rebuild")}>Rebuild HNSW</Button>
-                </>
-              }
-              bodyClassName="grid grid-cols-1 gap-4 p-4 md:grid-cols-2"
-            >
-              <div className="grid grid-cols-3 gap-2.5 text-center">
-                {[
-                  { label: "p50 Latency", value: formatMicros(stats?.search_p50_us) },
-                  { label: "p95 Latency", value: formatMicros(stats?.search_p95_us) },
-                  { label: "p99 Latency", value: formatMicros(stats?.search_p99_us) },
-                ].map((lat) => (
-                  <div key={lat.label} className="rounded border border-slate-200 bg-slate-50 p-2.5">
-                    <div className="text-[10px] font-bold uppercase text-slate-500">{lat.label}</div>
-                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">{lat.value}</div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="text-[11px] font-bold uppercase text-slate-500">Cache entries:</label>
-                <input
-                  type="number"
-                  min={0}
-                  value={cacheCap}
-                  onChange={(e) => setCacheCap(Number(e.target.value))}
-                  className="w-24 rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
-                />
-                <Button onClick={() => handleApplyCache(false)}>Apply</Button>
-                <Button onClick={() => handleApplyCache(true)}>Clear</Button>
-                <span className="ml-auto font-mono text-xs text-slate-500">
-                  {stats?.cache_hits ?? 0} hits / {stats?.cache_misses ?? 0} misses
-                </span>
-              </div>
-              <div className="md:col-span-2 grid grid-cols-1 gap-3 sm:grid-cols-2 border-t border-slate-100 pt-3">
-                {(() => {
-                  const hits = stats?.cache_hits ?? 0;
-                  const misses = stats?.cache_misses ?? 0;
-                  const hitPct = hits + misses > 0 ? Math.round((hits / (hits + misses)) * 100) : 0;
-                  const active = stats?.active_vectors ?? 0;
-                  const slots = stats?.total_slots ?? 0;
-                  const slotPct = slots > 0 ? Math.min(100, Math.round((active / slots) * 100)) : 0;
-                  return (
-                    <>
-                      <ProgressBar label="Cache Hit Rate" valueLabel={`${hitPct}%`} percent={hitPct} />
-                      <ProgressBar label={`Slot Utilization (${active}/${slots})`} valueLabel={`${slotPct}%`} percent={slotPct} barClassName="bg-emerald-600" />
-                    </>
-                  );
-                })()}
-              </div>
-            </SectionCard>
-
-            {/* Section Card: GitHub Release Updates */}
-            <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
-                  GitHub Release Updates (SHA-256 Verified)
-                </h3>
-                <div className="flex gap-1.5">
-                  <button
-                    onClick={handleCheckUpdate}
-                    className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    ✓ Check Update
-                  </button>
-                  {updateInfo?.asset_name && (
-                    <button
-                      onClick={handleInstallUpdate}
-                      className="rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]"
-                    >
-                      Install v{updateInfo.latest}
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 p-4">
-                <div className="flex-1 min-w-[200px]">
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Release Tag</label>
-                  <input
-                    value={updateTag}
-                    onChange={(e) => setUpdateTag(e.target.value)}
-                    placeholder={`latest or v${health?.version || "1.27.0"}`}
-                    className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                </div>
-                <div className="flex-[2] min-w-[240px]">
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Status</label>
-                  <div className="rounded border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-xs text-slate-700">
-                    {updateStatus}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Section Card: Prometheus Metrics */}
-            <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
-                  Prometheus Metrics (`/metrics`)
-                </h3>
-                <input
-                  value={metricsFilter}
-                  onChange={(e) => setMetricsFilter(e.target.value)}
-                  placeholder="Filter metric…"
-                  className="w-48 rounded border border-slate-300 px-2.5 py-1 text-xs"
-                />
-              </div>
-              <div className="p-4">
-                {metricsList.length === 0 ? (
-                  <p className="text-xs text-slate-400">No metrics matched.</p>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-                    {metricsList.slice(0, 24).map((m) => (
-                      <div key={m.name} className="rounded border border-slate-200 bg-slate-50 px-3 py-2">
-                        <div className="truncate font-mono text-[11px] text-slate-500" title={m.name}>
-                          {m.name}
-                        </div>
-                        <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">{m.value}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
+          <OverviewPage
+            health={health}
+            stats={stats}
+            cacheCap={cacheCap}
+            onCacheCapChange={setCacheCap}
+            onApplyCache={handleApplyCache}
+            onAdmin={handleAdmin}
+            updateTag={updateTag}
+            onUpdateTagChange={setUpdateTag}
+            updateInfo={updateInfo}
+            updateStatus={updateStatus}
+            onCheckUpdate={handleCheckUpdate}
+            onInstallUpdate={handleInstallUpdate}
+            metricsFilter={metricsFilter}
+            onMetricsFilterChange={setMetricsFilter}
+            metricsList={metricsList}
+          />
         )}
 
         {page === "collections" && (
-          <div className="space-y-4">
-            <form onSubmit={handleCreateCollection} className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">Create New Collection</h3>
-                <button type="submit" className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]">
-                  <Plus className="h-3.5 w-3.5" /> Create Collection
-                </button>
-              </div>
-              <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Name</label>
-                  <input
-                    required
-                    pattern="[A-Za-z0-9_-]{1,64}"
-                    value={newColName}
-                    onChange={(e) => setNewColName(e.target.value)}
-                    placeholder="e.g. qwen3"
-                    className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Dimension</label>
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    max={65536}
-                    value={newColDim}
-                    onChange={(e) => setNewColDim(Number(e.target.value))}
-                    className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Metric</label>
-                  <select
-                    value={newColMetric}
-                    onChange={(e) => setNewColMetric(e.target.value)}
-                    className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs"
-                  >
-                    {METRICS.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </form>
-
-            <div className="overflow-x-auto rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-2.5">
-                <span className="text-[11px] font-bold uppercase text-slate-500">
-                  {collections.length} Collection(s)
-                </span>
-                <input
-                  value={colFilter}
-                  onChange={(e) => setColFilter(e.target.value)}
-                  placeholder="Filter collections…"
-                  className="w-48 rounded border border-slate-300 px-2.5 py-1 text-xs"
-                />
-              </div>
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
-                  <tr>
-                    <th className="px-4 py-2.5">Name</th>
-                    <th className="px-4 py-2.5">Dim</th>
-                    <th className="px-4 py-2.5">Metric</th>
-                    <th className="px-4 py-2.5">Vectors</th>
-                    <th className="px-4 py-2.5">Memory</th>
-                    <th className="px-4 py-2.5">State</th>
-                    <th className="px-4 py-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {collections
-                    .filter((c) => !colFilter.trim() || c.name.toLowerCase().includes(colFilter.trim().toLowerCase()))
-                    .map((c) => (
-                    <tr key={c.name} className="hover:bg-slate-50">
-                      <td className="px-4 py-2.5 font-mono font-semibold text-slate-800">
-                        {c.name}
-                        {c.is_default && (
-                          <span className="ml-2 rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] uppercase text-slate-500">
-                            default
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono">{c.dim}</td>
-                      <td className="px-4 py-2.5">{c.metric}</td>
-                      <td className="px-4 py-2.5 font-mono">{c.count}</td>
-                      <td className="px-4 py-2.5 font-mono">{formatBytes(c.memory_bytes)}</td>
-                      <td className="px-4 py-2.5">
-                        <StatusBadge tone={c.loaded !== false ? "ok" : "warn"}>
-                          {c.loaded !== false ? "loaded" : "unloaded"}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <button
-                          onClick={() => {
-                            setCollection(c.name);
-                            localStorage.setItem("nbase-collection", c.name);
-                            navigate("vectors");
-                          }}
-                          className="mr-1.5 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          Open
-                        </button>
-                        {!c.is_default && (
-                          <button
-                            onClick={() => handleDeleteCollection(c.name)}
-                            className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50"
-                            title="Delete collection"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <CollectionsPage
+            collections={collections}
+            baseUrl={baseUrl}
+            colFilter={colFilter}
+            onColFilterChange={setColFilter}
+            newColName={newColName}
+            onNewColNameChange={setNewColName}
+            newColDim={newColDim}
+            onNewColDimChange={setNewColDim}
+            newColMetric={newColMetric}
+            onNewColMetricChange={setNewColMetric}
+            onCreate={handleCreateCollection}
+            onOpen={(name) => {
+              setCollection(name);
+              localStorage.setItem("nbase-collection", name);
+              navigate("vectors");
+            }}
+            onDelete={handleDeleteCollection}
+            copiedKey={copiedKey}
+            onCopy={copyText}
+          />
         )}
 
         {page === "vectors" && (
@@ -1415,15 +1175,7 @@ export default function App() {
         </Modal>
       )}
 
-      {toast && (
-        <div
-          className={`fixed bottom-10 right-5 z-50 rounded px-4 py-2 text-xs font-semibold text-white shadow-lg ${
-            toast.kind === "err" ? "bg-rose-600" : "bg-[#0b3c78]"
-          }`}
-        >
-          {toast.msg}
-        </div>
-      )}
+      <Toast toast={toast} />
     </div>
   );
 }

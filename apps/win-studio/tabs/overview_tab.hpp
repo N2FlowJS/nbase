@@ -23,16 +23,17 @@ inline void refresh(State &s) {
   std::snprintf(buf, sizeof(buf),
                 "Active Vectors : %-12llu   Dimensions : %u\r\n"
                 "Total Slots    : %-12llu   Metric     : %s   (util %u%%)\r\n"
-                "Tombstones     : %-12llu   HNSW Index : %s\r\n"
+                "Tombstones     : %-12llu   HNSW Index : %s (max L%u)\r\n"
                 "Memory Usage   : %.2f MiB       Text Docs  : %llu\r\n"
-                "Query Cache    : %llu hits / %llu misses (%u%% hit rate)",
+                "Query Cache    : %llu hits / %llu misses (%u%% hit rate)   Storage: %s",
                 static_cast<unsigned long long>(st.active_vectors), st.dim,
                 static_cast<unsigned long long>(st.total_slots), engine::metric_str(st.metric), slot_pct,
-                static_cast<unsigned long long>(st.tombstones), st.hnsw_enabled ? "Enabled" : "Disabled",
+                static_cast<unsigned long long>(st.tombstones), st.hnsw_enabled ? "Enabled" : "Disabled", st.hnsw_max_level,
                 static_cast<double>(st.memory_bytes) / (1024.0 * 1024.0),
                 static_cast<unsigned long long>(st.text_docs),
                 static_cast<unsigned long long>(st.cache_hits),
-                static_cast<unsigned long long>(st.cache_misses), hit_pct);
+                static_cast<unsigned long long>(st.cache_misses), hit_pct,
+                st.mmap_backed ? "mmap" : "memory");
   SetWindowTextA(s.ov_stats, buf);
 }
 

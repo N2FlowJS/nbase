@@ -3,6 +3,8 @@
 
 #ifdef _WIN32
 
+#include <shellapi.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -42,6 +44,7 @@ inline void refresh(State &s) {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "COLLECTIONS", 40, 192, 180, 20, s.theme.font_bold));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 408, 188, 86, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 502, 188, 126, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 636, 188, 86, 26, s.theme.font_ui));
   s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 224, 696, 170, s.theme.font_mono));
@@ -57,6 +60,11 @@ inline void build(State &s, HINSTANCE hInst) {
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {
+  if (id == ID_BTN_COL_OPEN) {
+    ShellExecuteA(hwnd, "open", (std::string(s.url) + "/#collections").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    s.set_status("Opened Collections page in Web Studio.");
+    return true;
+  }
   if (id == ID_BTN_COL_REFRESH) {
     refresh(s);
     s.set_status("Refreshed collections list.");

@@ -12,6 +12,7 @@ namespace win_studio::tabs::config {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.cfg_group.add(ui::make_label(s.hwnd_main, hInst, "TOKEN & SECRET", 40, 192, 220, 20, s.theme.font_bold));
+  s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_COPY_CURL, "Copy cURL", 514, 188, 104, 26, s.theme.font_ui));
   s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_SAVE_ENV, "Save .env", 626, 188, 110, 26, s.theme.font_bold));
   s.cfg_group.add(ui::make_label(s.hwnd_main, hInst, "NBASE_API_KEY (Bearer Token)", 40, 220, 260, 18, s.theme.font_ui));
   s.cfg_token_edit = s.cfg_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 242, 466, 26, s.theme.font_mono, ES_AUTOHSCROLL | ES_PASSWORD));
@@ -30,6 +31,16 @@ inline void build(State &s, HINSTANCE hInst) {
 
 inline bool handle_command(State &s, HWND hwnd, int id) {
   switch (id) {
+    case ID_BTN_CFG_COPY_CURL: {
+      char tok[256] = {0};
+      GetWindowTextA(s.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
+      std::string cmd = tok[0]
+                            ? (std::string("curl -sS -H \"Authorization: Bearer ") + tok + "\" " + s.url + "/stats")
+                            : (std::string("curl -sS ") + s.url + "/health");
+      ui::copy_to_clipboard(hwnd, cmd.c_str());
+      s.set_status("Copied cURL command to clipboard.");
+      return true;
+    }
     case ID_BTN_CFG_SAVE_ENV:
       engine::save_env_file(s);
       return true;

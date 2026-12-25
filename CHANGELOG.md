@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added & Changed
+- **Web Studio (`studio-web/`)**: extracted `PageHeading`, `Toast`, `OverviewPage`, and `CollectionsPage` (with per-collection **Copy cURL** button), trimming `App.tsx` by ~230 lines.
+- **Win32 Native Studio (`apps/win-studio/`)**: added HNSW max level & storage mode (`mmap`/`memory`) to Overview, **Open Web** button in Collections, and **Copy cURL** button in Configuration.
+- **Docs & Tests**: synced `v1.29.0` across `docs/api-reference.md`, `docs/server.md`, `docs/README.md`, and added `GET /api/collections` smoke assertion to `tests/test_server.c`.
+
 ## [1.29.0] - 2026-12-25
 
 ### Added & Changed (Batch — 20 Tasks)
