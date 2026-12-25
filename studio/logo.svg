@@ -1,44 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="N2FlowJS Studio Logo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="N2FlowJS Logo">
   <defs>
-    <linearGradient id="nb-card-bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="100%" stop-color="#f1f5f9" />
-    </linearGradient>
-    <linearGradient id="nb-pillar" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#0b3c78" />
-      <stop offset="100%" stop-color="#1d6fd1" />
-    </linearGradient>
     <linearGradient id="nb-diag" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0b3c78" />
-      <stop offset="55%" stop-color="#2584eb" />
-      <stop offset="100%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#2584eb" />
     </linearGradient>
-    <clipPath id="nb-clip">
-      <rect width="512" height="512" rx="108" ry="108" />
-    </clipPath>
   </defs>
-
-  <g clip-path="url(#nb-clip)">
-    <!-- Clean bright white card -->
-    <rect width="512" height="512" fill="url(#nb-card-bg)" />
-    <!-- Subtle geometric outer frame -->
-    <rect x="6" y="6" width="500" height="500" rx="102" ry="102" fill="none" stroke="#e2e8f0" stroke-width="10" />
-
-    <!-- Subtle hexagonal vector grid halo -->
-    <polygon points="256,74 414,165 414,347 256,438 98,347 98,165"
-             fill="none" stroke="#cbd5e1" stroke-width="5" stroke-linejoin="round" opacity="0.55" />
-
-    <!-- Geometric 'N' ribbon mark (left pillar, diagonal flow, right pillar) -->
-    <rect x="132" y="138" width="54" height="236" rx="27" fill="url(#nb-pillar)" />
-    <rect x="326" y="138" width="54" height="236" rx="27" fill="url(#nb-pillar)" />
-    <path d="M 159 165 L 353 347" stroke="url(#nb-diag)" stroke-width="54" stroke-linecap="round" />
-
-    <!-- Crisp vector-graph node rings -->
-    <circle cx="159" cy="165" r="14" fill="#ffffff" />
-    <circle cx="353" cy="347" r="14" fill="#ffffff" />
-
-    <!-- Signature red accent node (matches Studio top stripe) -->
-    <circle cx="353" cy="165" r="24" fill="#dc2626" />
-    <circle cx="353" cy="165" r="10" fill="#ffffff" />
-  </g>
+  <rect x="8" y="8" width="496" height="496" rx="108" fill="#ffffff" stroke="#e2e8f0" stroke-width="10" />
+  <rect x="132" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
+  <rect x="322" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
+  <line x1="161" y1="165" x2="351" y2="347" stroke="url(#nb-diag)" stroke-width="58" stroke-linecap="round" />
+  <circle cx="351" cy="165" r="29" fill="#dc2626" />
 </svg>
