@@ -220,6 +220,36 @@ if(NBASE_BUILD_APPS)
   target_link_libraries(nbase_backup PRIVATE nbase_static m Threads::Threads ${NBASE_PLATFORM_LIBS})
   target_link_options(nbase_backup PRIVATE ${NBASE_LINK_OPTIONS})
 
+  if(WIN32)
+    set(NBASE_WIN_ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/nbase.ico")
+
+    set(NBASE_WIN_FILETYPE VFT_APP)
+    set(NBASE_WIN_FILEDESC "nbase HTTP/WAL Vector Database Daemon")
+    set(NBASE_WIN_INTERNALNAME "nbased")
+    set(NBASE_WIN_ORIGNAME "nbased.exe")
+    configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbased.rc @ONLY)
+    target_sources(nbased PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbased.rc)
+
+    set(NBASE_WIN_FILEDESC "nbase Command-Line Interface & Updater")
+    set(NBASE_WIN_INTERNALNAME "nbase-cli")
+    set(NBASE_WIN_ORIGNAME "nbase-cli.exe")
+    configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbase_cli.rc @ONLY)
+    target_sources(nbase_cli PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_cli.rc)
+
+    set(NBASE_WIN_FILEDESC "nbase Backup, Verify & Restore Tool")
+    set(NBASE_WIN_INTERNALNAME "nbase-backup")
+    set(NBASE_WIN_ORIGNAME "nbase-backup.exe")
+    configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbase_backup.rc @ONLY)
+    target_sources(nbase_backup PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_backup.rc)
+
+    set(NBASE_WIN_FILETYPE VFT_DLL)
+    set(NBASE_WIN_FILEDESC "nbase Vector, Graph & Full-Text Engine Library")
+    set(NBASE_WIN_INTERNALNAME "libnbase")
+    set(NBASE_WIN_ORIGNAME "libnbase.dll")
+    configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/libnbase.rc @ONLY)
+    target_sources(nbase_shared PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/libnbase.rc)
+  endif()
+
   install(TARGETS nbased nbase_cli nbase_backup
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )

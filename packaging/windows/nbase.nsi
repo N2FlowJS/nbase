@@ -5,6 +5,7 @@
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "WinMessages.nsh"
 
 !ifndef VERSION
   !define VERSION "1.26.0"
@@ -22,6 +23,15 @@ Unicode True
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\nbase"
 InstallDirRegKey HKCU "Software\nbase" "InstallDir"
+
+; PE VersionInfo metadata for the installer executable
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "nbase"
+VIAddVersionKey "CompanyName" "N2FlowJS"
+VIAddVersionKey "LegalCopyright" "Copyright (c) 2025-2026 N2FlowJS (MIT License)"
+VIAddVersionKey "FileDescription" "nbase Setup (Vector, Graph & Full-Text Database)"
+VIAddVersionKey "FileVersion" "${VERSION}.0"
+VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Modern UI configuration
 !define MUI_ICON "${STAGEDIR}\share\nbase\nbase.ico"
@@ -62,18 +72,12 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   ; Ensure default data directory exists
   CreateDirectory "$LOCALAPPDATA\nbase\data"
 
-  ; Write hidden-console VBScript launcher for nbased + Studio
-  FileOpen $0 "$INSTDIR\run-nbased.vbs" w
-  FileWrite $0 'Set sh = CreateObject("WScript.Shell")$\r$\n'
-  FileWrite $0 'sh.Run """$INSTDIR\bin\nbased.exe"" --host 127.0.0.1 --port 1307 --data-dir ""$LOCALAPPDATA\nbase\data"" --studio-dir ""$INSTDIR\share\nbase\studio""", 0, False$\r$\n'
-  FileClose $0
-
-  ; Persist install dir & register in Add/Remove Programs (HKCU)
+  ; Persist install dir & register direct auto-start (no VBScript / wscript dropper)
   WriteRegStr HKCU "Software\nbase" "InstallDir" "$INSTDIR"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase" 'wscript.exe "$INSTDIR\run-nbased.vbs"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase" '$\"$INSTDIR\bin\nbased.exe$\" --host 127.0.0.1 --port 1307 --data-dir $\"$LOCALAPPDATA\nbase\data$\" --studio-dir $\"$INSTDIR\share\nbase\studio$\"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayName" "nbase ${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "Publisher" "n2flowjs"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "Publisher" "N2FlowJS"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayIcon" "$INSTDIR\share\nbase\nbase.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
@@ -89,14 +93,21 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   ; Start Menu shortcuts
   CreateDirectory "$SMPROGRAMS\nbase"
   CreateShortcut "$SMPROGRAMS\nbase\nbase Studio.lnk" "http://127.0.0.1:1307" "" "$INSTDIR\share\nbase\nbase.ico" 0
-  CreateShortcut "$SMPROGRAMS\nbase\Start nbase Service.lnk" "wscript.exe" '"$INSTDIR\run-nbased.vbs"'
+  CreateShortcut "$SMPROGRAMS\nbase\Start nbase Service.lnk" "$INSTDIR\bin\nbased.exe" '--host 127.0.0.1 --port 1307 --data-dir "$LOCALAPPDATA\nbase\data" --studio-dir "$INSTDIR\share\nbase\studio"' "$INSTDIR\share\nbase\nbase.ico" 0
   CreateShortcut "$SMPROGRAMS\nbase\Uninstall nbase.lnk" "$INSTDIR\uninstall.exe"
 
-  ; Add $INSTDIR\bin to User PATH via PowerShell (safe, avoids 1024-byte NSIS string limit)
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$$bin = ''$INSTDIR\bin''; $$cur = [Environment]::GetEnvironmentVariable(''Path'', ''User''); $$parts = @(); if ($$cur) { $$parts = $$cur -split '';'' | Where-Object { $$_ -ne '''' } }; if ($$parts -notcontains $$bin) { [Environment]::SetEnvironmentVariable(''Path'', (($$parts + $$bin) -join '';''), ''User'') }"'
+  ; Add $INSTDIR\bin to User PATH directly via registry (no PowerShell ExecutionPolicy Bypass)
+  ReadRegStr $0 HKCU "Environment" "Path"
+  ${If} $0 == ""
+    WriteRegExpandStr HKCU "Environment" "Path" "$INSTDIR\bin"
+  ${Else}
+    StrCpy $1 "$0;$INSTDIR\bin"
+    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+  ${EndIf}
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 
-  ; Auto-start nbased + Studio immediately
-  Exec 'wscript.exe "$INSTDIR\run-nbased.vbs"'
+  ; Auto-start nbased + Studio directly
+  Exec '$\"$INSTDIR\bin\nbased.exe$\" --host 127.0.0.1 --port 1307 --data-dir $\"$LOCALAPPDATA\nbase\data$\" --studio-dir $\"$INSTDIR\share\nbase\studio$\"'
 SectionEnd
 
 Section "Uninstall"
@@ -104,15 +115,11 @@ Section "Uninstall"
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase"
 
-  ; Remove $INSTDIR\bin from User PATH
-  nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$$bin = ''$INSTDIR\bin''; $$cur = [Environment]::GetEnvironmentVariable(''Path'', ''User''); if ($$cur) { $$parts = $$cur -split '';'' | Where-Object { $$_ -ne '''' -and $$_ -ne $$bin }; [Environment]::SetEnvironmentVariable(''Path'', ($$parts -join '';''), ''User'') }"'
-
   Delete "$SMPROGRAMS\nbase\nbase Studio.lnk"
   Delete "$SMPROGRAMS\nbase\Start nbase Service.lnk"
   Delete "$SMPROGRAMS\nbase\Uninstall nbase.lnk"
   RMDir "$SMPROGRAMS\nbase"
 
-  Delete "$INSTDIR\run-nbased.vbs"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\include"
   RMDir /r "$INSTDIR\lib"
