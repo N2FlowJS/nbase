@@ -1015,6 +1015,7 @@ typedef struct nbase_http_config {
   const char *save_dir;
   uint32_t max_requests_per_sec;
   const char *cors_origin;
+  const char *studio_dir;
 } nbase_http_config_t;
 
 nbase_http_config_t nbase_http_config_default(void);

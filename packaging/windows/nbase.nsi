@@ -26,10 +26,10 @@ InstallDirRegKey HKCU "Software\nbase" "InstallDir"
 ; Modern UI configuration
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nbase ${VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, libnbase.dll, headers, and pkg-config metadata) on your computer.$\r$\n$\r$\nClick Next to continue."
-!define MUI_FINISHPAGE_RUN "$INSTDIR\bin\nbase-cli.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS "version"
-!define MUI_FINISHPAGE_RUN_TEXT "Verify installation (nbase-cli version)"
+!define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
+!define MUI_FINISHPAGE_RUN "cmd.exe"
+!define MUI_FINISHPAGE_RUN_PARAMETERS "/c start $\"$\" $\"http://127.0.0.1:1307$\""
+!define MUI_FINISHPAGE_RUN_TEXT "Open nbase Studio in browser (http://127.0.0.1:1307)"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGEDIR}\share\doc\libnbase\LICENSE"
@@ -45,8 +45,11 @@ InstallDirRegKey HKCU "Software\nbase" "InstallDir"
 ; Helper macro to append/remove $INSTDIR\bin from HKCU\Environment\Path
 !define ENV_KEY "Environment"
 
-Section "nbase (Core Engine, CLI & Daemon)" SecMain
+Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   SectionIn RO
+
+  ; Stop any running nbased.exe before overwriting binaries
+  nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
 
   SetOutPath "$INSTDIR"
   File /r "${STAGEDIR}\bin"
@@ -54,8 +57,18 @@ Section "nbase (Core Engine, CLI & Daemon)" SecMain
   File /r "${STAGEDIR}\lib"
   File /r "${STAGEDIR}\share"
 
+  ; Ensure default data directory exists
+  CreateDirectory "$LOCALAPPDATA\nbase\data"
+
+  ; Write hidden-console VBScript launcher for nbased + Studio
+  FileOpen $0 "$INSTDIR\run-nbased.vbs" w
+  FileWrite $0 'Set sh = CreateObject("WScript.Shell")$\r$\n'
+  FileWrite $0 'sh.Run """$INSTDIR\bin\nbased.exe"" --host 127.0.0.1 --port 1307 --data-dir ""$LOCALAPPDATA\nbase\data"" --studio-dir ""$INSTDIR\share\nbase\studio""", 0, False$\r$\n'
+  FileClose $0
+
   ; Persist install dir & register in Add/Remove Programs (HKCU)
   WriteRegStr HKCU "Software\nbase" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase" 'wscript.exe "$INSTDIR\run-nbased.vbs"'
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayName" "nbase ${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\nbase" "Publisher" "n2flowjs"
@@ -70,21 +83,33 @@ Section "nbase (Core Engine, CLI & Daemon)" SecMain
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
-  ; Start Menu shortcut
+  ; Start Menu shortcuts
   CreateDirectory "$SMPROGRAMS\nbase"
+  CreateShortcut "$SMPROGRAMS\nbase\nbase Studio.lnk" "http://127.0.0.1:1307"
+  CreateShortcut "$SMPROGRAMS\nbase\Start nbase Service.lnk" "wscript.exe" '"$INSTDIR\run-nbased.vbs"'
   CreateShortcut "$SMPROGRAMS\nbase\Uninstall nbase.lnk" "$INSTDIR\uninstall.exe"
 
   ; Add $INSTDIR\bin to User PATH via PowerShell (safe, avoids 1024-byte NSIS string limit)
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$$bin = ''$INSTDIR\bin''; $$cur = [Environment]::GetEnvironmentVariable(''Path'', ''User''); $$parts = @(); if ($$cur) { $$parts = $$cur -split '';'' | Where-Object { $$_ -ne '''' } }; if ($$parts -notcontains $$bin) { [Environment]::SetEnvironmentVariable(''Path'', (($$parts + $$bin) -join '';''), ''User'') }"'
+
+  ; Auto-start nbased + Studio immediately
+  Exec 'wscript.exe "$INSTDIR\run-nbased.vbs"'
 SectionEnd
 
 Section "Uninstall"
+  ; Stop running service and remove auto-start entry
+  nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase"
+
   ; Remove $INSTDIR\bin from User PATH
   nsExec::ExecToLog 'powershell -NoProfile -ExecutionPolicy Bypass -Command "$$bin = ''$INSTDIR\bin''; $$cur = [Environment]::GetEnvironmentVariable(''Path'', ''User''); if ($$cur) { $$parts = $$cur -split '';'' | Where-Object { $$_ -ne '''' -and $$_ -ne $$bin }; [Environment]::SetEnvironmentVariable(''Path'', ($$parts -join '';''), ''User'') }"'
 
+  Delete "$SMPROGRAMS\nbase\nbase Studio.lnk"
+  Delete "$SMPROGRAMS\nbase\Start nbase Service.lnk"
   Delete "$SMPROGRAMS\nbase\Uninstall nbase.lnk"
   RMDir "$SMPROGRAMS\nbase"
 
+  Delete "$INSTDIR\run-nbased.vbs"
   RMDir /r "$INSTDIR\bin"
   RMDir /r "$INSTDIR\include"
   RMDir /r "$INSTDIR\lib"

@@ -52,6 +52,7 @@ static inline bool nbase_sock_again(void) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -82,6 +83,7 @@ struct nbase_http_server {
   char *save_dir;
   uint32_t max_rps;
   char *cors_origin;
+  char *studio_dir;
 
   pthread_mutex_t rl_lock;
   uint64_t rl_sec;
@@ -5841,6 +5843,133 @@ static void handle_admin_cache(const http_conn_t *c, const char *body, size_t bo
   nbase_sbuf_free(&sb);
 }
 
+static const char *studio_mime_type(const char *name) {
+  const char *dot = strrchr(name, '.');
+  if (!dot) {
+    return NULL;
+  }
+  if (strcasecmp(dot, ".html") == 0) return "text/html; charset=utf-8";
+  if (strcasecmp(dot, ".js") == 0) return "application/javascript; charset=utf-8";
+  if (strcasecmp(dot, ".css") == 0) return "text/css; charset=utf-8";
+  if (strcasecmp(dot, ".json") == 0 || strcasecmp(dot, ".map") == 0) return "application/json; charset=utf-8";
+  if (strcasecmp(dot, ".svg") == 0) return "image/svg+xml";
+  if (strcasecmp(dot, ".png") == 0) return "image/png";
+  if (strcasecmp(dot, ".ico") == 0) return "image/x-icon";
+  if (strcasecmp(dot, ".woff2") == 0) return "font/woff2";
+  if (strcasecmp(dot, ".txt") == 0) return "text/plain; charset=utf-8";
+  return NULL;
+}
+
+static const char *studio_rel_name(const char *path, const char **out_mime) {
+  if (!path || path[0] != '/') {
+    return NULL;
+  }
+  const char *rel = (path[1] == '\0') ? "index.html" : (path + 1);
+  if (rel[0] == '\0' || strstr(rel, "..") != NULL) {
+    return NULL;
+  }
+  for (const char *p = rel; *p != '\0'; p++) {
+    unsigned char ch = (unsigned char)*p;
+    if (!(isalnum(ch) || ch == '.' || ch == '_' || ch == '-')) {
+      return NULL;
+    }
+  }
+  const char *mime = studio_mime_type(rel);
+  if (!mime) {
+    return NULL;
+  }
+  if (out_mime) {
+    *out_mime = mime;
+  }
+  return rel;
+}
+
+static bool try_serve_studio_static(const http_conn_t *c, const char *method, const char *path) {
+  if (!c || !c->srv || !c->srv->studio_dir || c->srv->studio_dir[0] == '\0') {
+    return false;
+  }
+  bool is_head = (strcmp(method, "HEAD") == 0);
+  if (!is_head && strcmp(method, "GET") != 0) {
+    return false;
+  }
+  const char *mime = NULL;
+  const char *rel = studio_rel_name(path, &mime);
+  if (!rel || !mime) {
+    return false;
+  }
+
+  size_t dlen = strlen(c->srv->studio_dir);
+  size_t rlen = strlen(rel);
+  bool has_sep = (dlen > 0U && (c->srv->studio_dir[dlen - 1U] == '/' || c->srv->studio_dir[dlen - 1U] == '\\'));
+  size_t plen = dlen + (has_sep ? 0U : 1U) + rlen + 1U;
+  char *full_path = (char *)malloc(plen);
+  if (!full_path) {
+    return false;
+  }
+  if (has_sep) {
+    snprintf(full_path, plen, "%s%s", c->srv->studio_dir, rel);
+  } else {
+    snprintf(full_path, plen, "%s/%s", c->srv->studio_dir, rel);
+  }
+
+  struct stat st;
+  if (stat(full_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+      (uint64_t)st.st_size > (16ULL * 1024ULL * 1024ULL)) {
+    free(full_path);
+    return false;
+  }
+  size_t fsize = (size_t)st.st_size;
+
+  if (is_head) {
+    const char *conn_hdr = c->keep_alive
+                               ? "Connection: keep-alive\r\nKeep-Alive: timeout=5, max=100\r\n"
+                               : "Connection: close\r\n";
+    char hdr[1024];
+    int hlen = snprintf(
+        hdr,
+        sizeof(hdr),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Length: %llu\r\n"
+        "Cache-Control: no-cache\r\n"
+        "X-Content-Type-Options: nosniff\r\n"
+        "X-Frame-Options: DENY\r\n"
+        "%s\r\n",
+        mime,
+        (unsigned long long)fsize,
+        conn_hdr);
+    if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
+      (void)send_all_sock(c->fd, hdr, (size_t)hlen);
+    }
+    free(full_path);
+    return true;
+  }
+
+  FILE *fp = fopen(full_path, "rb");
+  free(full_path);
+  if (!fp) {
+    return false;
+  }
+
+  char *buf = (fsize > 0U) ? (char *)malloc(fsize) : NULL;
+  if (fsize > 0U && !buf) {
+    fclose(fp);
+    send_error_json(c, 500, "out of memory");
+    return true;
+  }
+  size_t nread = (fsize > 0U) ? fread(buf, 1U, fsize, fp) : 0U;
+  fclose(fp);
+  if (nread != fsize) {
+    free(buf);
+    send_error_json(c, 500, "failed to read static asset");
+    return true;
+  }
+
+  send_http_response(c, 200, mime, buf ? buf : "", fsize);
+  free(buf);
+  return true;
+}
+
 static void dispatch_request(
     const http_conn_t *c,
     const char *method,
@@ -6274,6 +6403,10 @@ static void dispatch_request(
     }
   }
 
+  if (try_serve_studio_static(c, method, path)) {
+    return;
+  }
+
   send_error_json(c, 404, "not found");
 }
 
@@ -6589,7 +6722,10 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
       continue;
     }
 
-    bool is_public = (strcmp(target, "/health") == 0 || strcmp(target, "/metrics") == 0);
+    bool is_studio_pub = (srv->studio_dir != NULL && srv->studio_dir[0] != '\0' &&
+                          (strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0) &&
+                          studio_rel_name(target, NULL) != NULL);
+    bool is_public = (strcmp(target, "/health") == 0 || strcmp(target, "/metrics") == 0 || is_studio_pub);
     if (srv->api_key != NULL && srv->api_key[0] != '\0' && !is_public) {
       if (!const_time_bearer_eq(auth_val, srv->api_key)) {
         if (content_length > 0U) {
@@ -6794,6 +6930,7 @@ nbase_http_config_t nbase_http_config_default(void) {
   cfg.save_dir = NULL;
   cfg.max_requests_per_sec = 0U;
   cfg.cors_origin = NULL;
+  cfg.studio_dir = NULL;
   return cfg;
 }
 
@@ -6942,6 +7079,13 @@ nbase_status_t nbase_http_server_start(
       return NBASE_ERR_NOMEM;
     }
   }
+  if (eff.studio_dir && eff.studio_dir[0] != '\0') {
+    srv->studio_dir = dup_cstr(eff.studio_dir);
+    if (!srv->studio_dir) {
+      nbase_http_server_stop(srv);
+      return NBASE_ERR_NOMEM;
+    }
+  }
 
   for (uint32_t t = 0U; t < workers; t++) {
     if (pthread_create(&srv->worker_threads[t], NULL, worker_loop, srv) != 0) {
@@ -7033,5 +7177,6 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   free(srv->api_key);
   free(srv->save_dir);
   free(srv->cors_origin);
+  free(srv->studio_dir);
   free(srv);
 }

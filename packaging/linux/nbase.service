@@ -1,0 +1,17 @@
+[Unit]
+Description=nbase vector, graph and full-text database daemon with Studio UI
+Documentation=https://github.com/N2FlowJS/nbase
+After=network.target
+
+[Service]
+Type=simple
+Environment=NBASE_HOST=127.0.0.1
+Environment=NBASE_PORT=1307
+Environment=NBASE_DATA_DIR=/var/lib/nbase
+Environment=NBASE_STUDIO_DIR=/usr/share/nbase/studio
+ExecStart=/usr/bin/nbased --host ${NBASE_HOST} --port ${NBASE_PORT} --data-dir ${NBASE_DATA_DIR} --studio-dir ${NBASE_STUDIO_DIR}
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

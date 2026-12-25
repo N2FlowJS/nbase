@@ -241,8 +241,11 @@ install(TARGETS nbase_static nbase_shared
 install(FILES include/nbase.h include/nbase.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libnbase.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(FILES README.md LICENSE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(DIRECTORY studio/ DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/nbase/studio)
 if(WIN32)
   install(FILES packaging/windows/install.ps1 packaging/windows/install.bat DESTINATION .)
+else()
+  install(FILES packaging/linux/nbase.service DESTINATION lib/systemd/system)
 endif()
 
 set(CPACK_PACKAGE_NAME "nbase")
@@ -259,9 +262,19 @@ else()
   set(CPACK_DEBIAN_PACKAGE_SECTION "database")
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+  file(COPY
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/linux/postinst"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/linux/prerm"
+    DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/packaging/linux"
+    FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE
+  )
+  set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
+    "${CMAKE_CURRENT_BINARY_DIR}/packaging/linux/postinst;${CMAKE_CURRENT_BINARY_DIR}/packaging/linux/prerm")
   set(CPACK_RPM_PACKAGE_LICENSE "MIT")
   set(CPACK_RPM_PACKAGE_GROUP "Applications/Databases")
   set(CPACK_RPM_PACKAGE_RELEASE "1")
   set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+  set(CPACK_RPM_POST_INSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/packaging/linux/postinst")
+  set(CPACK_RPM_PRE_UNINSTALL_SCRIPT_FILE "${CMAKE_CURRENT_BINARY_DIR}/packaging/linux/prerm")
 endif()
 include(CPack)

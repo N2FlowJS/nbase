@@ -2250,6 +2250,49 @@ class NbasedIntegrationTests(unittest.TestCase):
                 self.assertEqual(srch["results"][0]["text"], "zero backup crash")
                 self.assertEqual(dst2.stop(signal.SIGTERM), 0, msg=dst2.stderr)
 
+    def test_studio_static_serving_and_auth_bypass(self) -> None:
+        studio_dir = REPO_ROOT / "studio"
+        self.assertTrue((studio_dir / "index.html").is_file())
+        with NbasedProcess(
+            ["--dim", "3", "--api-key", "studio-secret", "--studio-dir", str(studio_dir)]
+        ) as proc:
+            port = proc.wait_ready()
+
+            code, hdrs, body = request_raw(port, "GET", "/")
+            self.assertEqual(code, 200)
+            self.assertIn("text/html", hdrs.get("content-type", ""))
+            self.assertIsInstance(body, str)
+            self.assertIn("nbase", body.lower())
+
+            code, hdrs, body = request_raw(port, "GET", "/app.js")
+            self.assertEqual(code, 200)
+            self.assertIn("javascript", hdrs.get("content-type", ""))
+
+            code, hdrs, body = request_raw(port, "GET", "/style.css")
+            self.assertEqual(code, 200)
+            self.assertIn("text/css", hdrs.get("content-type", ""))
+
+            code, hdrs, body = request_raw(port, "HEAD", "/index.html")
+            self.assertEqual(code, 200)
+            self.assertIn("text/html", hdrs.get("content-type", ""))
+            self.assertGreater(int(hdrs.get("content-length", "0")), 0)
+
+            code, _, _ = request_raw(port, "GET", "/../CMakeLists.txt")
+            self.assertEqual(code, 401)
+
+            code, _, _ = request_raw(port, "GET", "/api/vectors/count")
+            self.assertEqual(code, 401)
+
+            code, _, cnt = request_json(
+                port,
+                "GET",
+                "/api/vectors/count",
+                headers={"Authorization": "Bearer studio-secret"},
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(cnt["count"], 0)
+            self.assertEqual(proc.stop(signal.SIGTERM), 0, msg=proc.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

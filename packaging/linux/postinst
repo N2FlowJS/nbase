@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+mkdir -p /var/lib/nbase
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  systemctl enable --now nbase.service >/dev/null 2>&1 || true
+fi
+
+exit 0

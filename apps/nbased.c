@@ -52,6 +52,7 @@ static void print_usage(const char *prog) {
       "  --api-key <key>      Optional Bearer API key (env NBASE_API_KEY / NBASE_API_KEYS)\n"
       "  --rate-limit <rps>   Max /api/* requests per sec (env NBASE_RATE_LIMIT, 0=off)\n"
       "  --cors-origin <orig> CORS Access-Control-Allow-Origin (env NBASE_CORS_ORIGIN / NBASE_CORS_ORIGINS)\n"
+      "  --studio-dir <dir>   Serve nbase Studio static files from directory (env NBASE_STUDIO_DIR)\n"
       "  --version            Print version and exit\n"
       "  --help               Show this help\n",
       prog);
@@ -133,6 +134,7 @@ int main(int argc, char **argv) {
   const char *api_key = getenv_nonempty("NBASE_API_KEY", "NBASE_API_KEYS");
   const char *rl_env = getenv_nonempty("NBASE_RATE_LIMIT", NULL);
   const char *cors_origin = getenv_nonempty("NBASE_CORS_ORIGIN", "NBASE_CORS_ORIGINS");
+  const char *studio_dir = getenv_nonempty("NBASE_STUDIO_DIR", NULL);
 
   if (!host || host[0] == '\0') {
     host = "127.0.0.1";
@@ -246,6 +248,8 @@ int main(int argc, char **argv) {
       }
     } else if (strcmp(argv[i], "--cors-origin") == 0) {
       cors_origin = argv[++i];
+    } else if (strcmp(argv[i], "--studio-dir") == 0) {
+      studio_dir = argv[++i];
     } else {
       fprintf(stderr, "Unknown option: %s\n", argv[i]);
       print_usage(argv[0]);
@@ -345,6 +349,7 @@ int main(int argc, char **argv) {
   hcfg.save_dir = (data_dir && data_dir[0] != '\0') ? data_dir : NULL;
   hcfg.max_requests_per_sec = rate_limit;
   hcfg.cors_origin = (cors_origin && cors_origin[0] != '\0') ? cors_origin : NULL;
+  hcfg.studio_dir = (studio_dir && studio_dir[0] != '\0') ? studio_dir : NULL;
 
   nbase_http_server_t *srv = NULL;
   nbase_status_t st = nbase_http_server_start(db, &hcfg, &srv);

@@ -44,4 +44,21 @@ if ($Parts -notcontains $BinDst) {
 
 Write-Host ""
 Write-Host "nbase installed successfully to $InstallDir"
+
+$DataDir = Join-Path $env:LOCALAPPDATA "nbase\data"
+$StudioDir = Join-Path $InstallDir "share\nbase\studio"
+$LauncherPath = Join-Path $InstallDir "run-nbased.vbs"
+New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+
+$VbsContent = @"
+Set sh = CreateObject("WScript.Shell")
+sh.Run """$BinDst\nbased.exe"" --host 127.0.0.1 --port 1307 --data-dir ""$DataDir"" --studio-dir ""$StudioDir""", 0, False
+"@
+Set-Content -Path $LauncherPath -Value $VbsContent -Encoding ASCII
+
+Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "nbase" -Value "wscript.exe `"$LauncherPath`""
+Start-Process -FilePath "wscript.exe" -ArgumentList "`"$LauncherPath`""
+
+Write-Host "nbase service auto-start enabled (HKCU Run) and started at http://127.0.0.1:1307"
+Write-Host "Studio UI: http://127.0.0.1:1307"
 Write-Host "Verify with: nbase-cli version"
