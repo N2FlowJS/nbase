@@ -1,5 +1,5 @@
-#ifndef NBASE_WIN32_UI_HPP
-#define NBASE_WIN32_UI_HPP
+#ifndef NBASE_WIN_STUDIO_UI_HPP
+#define NBASE_WIN_STUDIO_UI_HPP
 
 #ifdef _WIN32
 
@@ -12,7 +12,7 @@
 #include <cstring>
 #include <vector>
 
-namespace win32_ui {
+namespace win_studio::ui {
 
 struct Theme {
   COLORREF navy = RGB(11, 60, 120);
@@ -226,7 +226,7 @@ inline void copy_to_clipboard(HWND hwnd, const char *text) {
   CloseClipboard();
 }
 
-}  // namespace win32_ui
+}  // namespace win_studio::ui
 
 #endif  // _WIN32
-#endif  // NBASE_WIN32_UI_HPP
+#endif  // NBASE_WIN_STUDIO_UI_HPP

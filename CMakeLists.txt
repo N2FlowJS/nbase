@@ -289,7 +289,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
       set_target_properties(nbase_studio PROPERTIES OUTPUT_NAME nbase-studio)
       target_compile_features(nbase_studio PRIVATE cxx_std_17)
       target_compile_definitions(nbase_studio PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
-      target_include_directories(nbase_studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      target_include_directories(nbase_studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/win-studio)
       target_link_libraries(nbase_studio PRIVATE nbase_static ${NBASE_MATH_LIB} ${NBASE_THREADS_LIB} ws2_32 winhttp bcrypt shell32 user32 gdi32)
       set(NBASE_WIN_FILETYPE VFT_APP)
       set(NBASE_WIN_FILEDESC "nbase Studio Desktop Application")

@@ -1,0 +1,270 @@
+#ifndef NBASE_WIN_STUDIO_MAIN_HPP
+#define NBASE_WIN_STUDIO_MAIN_HPP
+
+#ifdef _WIN32
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "state.hpp"
+#include "tabs/collections_tab.hpp"
+#include "tabs/config_tab.hpp"
+#include "tabs/overview_tab.hpp"
+#include "tabs/search_tab.hpp"
+
+namespace win_studio {
+
+static State g_state;
+
+inline void switch_tab(int tab) {
+  g_state.active_tab = tab;
+  g_state.ov_group.set_visible(tab == 0);
+  g_state.col_group.set_visible(tab == 1);
+  g_state.srch_group.set_visible(tab == 2);
+  g_state.cfg_group.set_visible(tab == 3);
+
+  if (tab == 0) {
+    tabs::overview::refresh(g_state);
+    g_state.set_status("Viewing Engine Overview & GitHub Release Updates.");
+  } else if (tab == 1) {
+    tabs::collections::refresh(g_state);
+    g_state.set_status("Viewing Collections stored under data directory.");
+  } else if (tab == 2) {
+    g_state.set_status("Run live BM25 full-text search against the default collection.");
+  } else {
+    g_state.set_status("Editing Token, Endpoint & local Storage configuration.");
+  }
+
+  for (int i = 0; i < 4; i++) {
+    if (g_state.tab_btns[i]) InvalidateRect(g_state.tab_btns[i], nullptr, TRUE);
+  }
+  InvalidateRect(g_state.hwnd_main, nullptr, TRUE);
+}
+
+inline void paint_main(HWND hwnd) {
+  PAINTSTRUCT ps;
+  HDC hdc = BeginPaint(hwnd, &ps);
+  RECT cli;
+  GetClientRect(hwnd, &cli);
+
+  FillRect(hdc, &cli, g_state.theme.br_bg);
+  ui::draw_stripe(hdc, cli.right, g_state.theme);
+
+  RECT hdr = {0, 4, cli.right, 68};
+  FillRect(hdc, &hdr, g_state.theme.br_white);
+  HPEN line_pen = CreatePen(PS_SOLID, 1, g_state.theme.border);
+  HGDIOBJ old_pen = SelectObject(hdc, line_pen);
+  MoveToEx(hdc, 0, 68, nullptr);
+  LineTo(hdc, cli.right, 68);
+  MoveToEx(hdc, 0, 114, nullptr);
+  LineTo(hdc, cli.right, 114);
+  MoveToEx(hdc, 0, cli.bottom - 28, nullptr);
+  LineTo(hdc, cli.right, cli.bottom - 28);
+  SelectObject(hdc, old_pen);
+  DeleteObject(line_pen);
+
+  HICON hico = LoadIconA(GetModuleHandleA(nullptr), MAKEINTRESOURCEA(1));
+  if (hico) DrawIconEx(hdc, 20, 18, hico, 34, 34, 0, nullptr, DI_NORMAL);
+  SetBkMode(hdc, TRANSPARENT);
+  HGDIOBJ old_font = SelectObject(hdc, g_state.theme.font_title);
+  SetTextColor(hdc, g_state.theme.navy);
+  TextOutA(hdc, 64, 16, "nbase Studio", 12);
+
+  SelectObject(hdc, g_state.theme.font_mono);
+  SetTextColor(hdc, g_state.theme.muted);
+  char sub[128];
+  std::snprintf(sub, sizeof(sub), "v%s  |  %s  |  127.0.0.1:%u",
+                nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_state.port));
+  TextOutA(hdc, 64, 40, sub, static_cast<int>(std::strlen(sub)));
+
+  RECT badge = {cli.right - 178, 21, cli.right - 20, 51};
+  ui::draw_badge(hdc, badge, "SERVICE RUNNING", g_state.theme);
+
+  SelectObject(hdc, g_state.theme.font_title);
+  SetTextColor(hdc, g_state.theme.navy);
+  const char *titles[4] = {
+      "Engine Overview & Administration",
+      "Multi-Collection Management",
+      "BM25 Full-Text Search",
+      "Configuration & Token"
+  };
+  const char *subs[4] = {
+      "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates.",
+      "Inspect existing collections or create a new directory under your local data path.",
+      "Run instant BM25 full-text queries directly against the embedded nbase engine.",
+      "Manage Bearer API token, local HTTP endpoint, and storage directory."
+  };
+  TextOutA(hdc, 22, 126, titles[g_state.active_tab], static_cast<int>(std::strlen(titles[g_state.active_tab])));
+  SelectObject(hdc, g_state.theme.font_ui);
+  SetTextColor(hdc, g_state.theme.muted);
+  TextOutA(hdc, 22, 150, subs[g_state.active_tab], static_cast<int>(std::strlen(subs[g_state.active_tab])));
+
+  const int cw = cli.right - 44;
+  if (g_state.active_tab == 0) {
+    ui::draw_card(hdc, 22, 178, cw, 162, g_state.theme);
+    ui::draw_card(hdc, 22, 356, cw, 116, g_state.theme);
+  } else if (g_state.active_tab == 1 || g_state.active_tab == 2) {
+    ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
+  } else {
+    ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
+    ui::draw_card(hdc, 22, 316, cw, 156, g_state.theme);
+  }
+
+  RECT ftr = {0, cli.bottom - 27, cli.right, cli.bottom};
+  FillRect(hdc, &ftr, g_state.theme.br_white);
+  SelectObject(hdc, old_font);
+  EndPaint(hwnd, &ps);
+}
+
+inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  switch (msg) {
+    case WM_PAINT:
+      paint_main(hwnd);
+      return 0;
+    case WM_CTLCOLORSTATIC:
+      SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
+      return reinterpret_cast<LRESULT>(g_state.theme.br_white);
+    case WM_DRAWITEM: {
+      const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
+      const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_3);
+      const bool is_primary =
+          (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
+      ui::draw_owner_button(dis, is_primary, g_state.theme);
+      return TRUE;
+    }
+    case WM_TIMER:
+      if (wParam == ID_TIMER_STATS && g_state.active_tab == 0) {
+        tabs::overview::refresh(g_state);
+      }
+      return 0;
+    case WM_COMMAND: {
+      int id = LOWORD(wParam);
+      if (id >= ID_TAB_0 && id <= ID_TAB_3) {
+        switch_tab(id - ID_TAB_0);
+        return 0;
+      }
+      if (id == ID_BTN_OPEN_WEB) {
+        ShellExecuteA(hwnd, "open", g_state.url, nullptr, nullptr, SW_SHOWNORMAL);
+        g_state.set_status("Opened Web Studio in default browser.");
+        return 0;
+      }
+      if (tabs::overview::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::collections::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::search::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::config::handle_command(g_state, hwnd, id)) return 0;
+      break;
+    }
+    case WM_DESTROY:
+      KillTimer(hwnd, ID_TIMER_STATS);
+      PostQuitMessage(0);
+      return 0;
+  }
+  return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+inline int run(HINSTANCE hInst, int nCmdShow) {
+  uint16_t port = 1307U;
+  uint32_t dim = 128U;
+  const char *appdata = std::getenv("LOCALAPPDATA");
+  g_state.data_dir = appdata ? (std::string(appdata) + "\\nbase\\data") : "nbase-data";
+  for (int i = 1; i + 1 < __argc; i++) {
+    if (std::strcmp(__argv[i], "--port") == 0) port = static_cast<uint16_t>(std::strtoul(__argv[++i], nullptr, 10));
+    else if (std::strcmp(__argv[i], "--dim") == 0) dim = static_cast<uint32_t>(std::strtoul(__argv[++i], nullptr, 10));
+    else if (std::strcmp(__argv[i], "--data-dir") == 0) g_state.data_dir = __argv[++i];
+  }
+  if (appdata) CreateDirectoryA((std::string(appdata) + "\\nbase").c_str(), nullptr);
+  CreateDirectoryA(g_state.data_dir.c_str(), nullptr);
+
+  std::string vec_path = g_state.data_dir + "\\vectors.nbv";
+  FILE *fp = std::fopen(vec_path.c_str(), "rb");
+  if (fp) {
+    std::fclose(fp);
+    if (nbase_open_wal(g_state.data_dir.c_str(), &g_state.db) != NBASE_OK) {
+      MessageBoxA(nullptr, "Failed to open existing nbase WAL database.", "nbase Studio", MB_OK | MB_ICONERROR);
+      return 1;
+    }
+  } else {
+    nbase_config_t cfg = nbase_config_default(dim);
+    if (nbase_create(&cfg, &g_state.db) != NBASE_OK || nbase_wal_enable(g_state.db, g_state.data_dir.c_str()) != NBASE_OK) {
+      MessageBoxA(nullptr, "Failed to initialize nbase database.", "nbase Studio", MB_OK | MB_ICONERROR);
+      return 1;
+    }
+  }
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = port;
+  hcfg.save_dir = g_state.data_dir.c_str();
+  hcfg.studio_dir = nullptr;
+  if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+    hcfg.port = 0U;
+    if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+      nbase_close(g_state.db);
+      MessageBoxA(nullptr, "Failed to start embedded nbase HTTP server.", "nbase Studio", MB_OK | MB_ICONERROR);
+      return 1;
+    }
+  }
+  g_state.port = nbase_http_server_port(g_state.srv);
+  std::snprintf(g_state.url, sizeof(g_state.url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
+
+  g_state.theme.init();
+
+  WNDCLASSEXA wc;
+  std::memset(&wc, 0, sizeof(wc));
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = wnd_proc;
+  wc.hInstance = hInst;
+  wc.hIcon = LoadIconA(hInst, MAKEINTRESOURCEA(1));
+  wc.hCursor = LoadCursorA(nullptr, IDC_ARROW);
+  wc.hbrBackground = g_state.theme.br_bg;
+  wc.lpszClassName = "NBaseStudioNativeWnd";
+  RegisterClassExA(&wc);
+
+  const int W = 796, H = 560;
+  int sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
+  int sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
+  char title[128];
+  std::snprintf(title, sizeof(title), "nbase Studio - Service Admin (v%s)", nbase_version());
+  g_state.hwnd_main = CreateWindowExA(0, "NBaseStudioNativeWnd", title,
+                                      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                      sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
+
+  g_state.btn_open_web = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_OPEN_WEB, "Open Web UI",
+                                         474, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
+  const char *tab_labels[4] = {"Overview", "Collections", "Search", "Configuration"};
+  for (int i = 0; i < 4; i++) {
+    g_state.tab_btns[i] = ui::make_button(g_state.hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i],
+                                          22 + i * 124, 76, 118, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
+  }
+  g_state.lbl_status_bar = ui::make_label(g_state.hwnd_main, hInst, "Ready.",
+                                          22, H - 62, W - 56, 20, g_state.theme.font_ui, WS_VISIBLE | SS_LEFT);
+
+  tabs::overview::build(g_state, hInst);
+  tabs::collections::build(g_state, hInst);
+  tabs::search::build(g_state, hInst);
+  tabs::config::build(g_state, hInst);
+
+  switch_tab(0);
+  SetTimer(g_state.hwnd_main, ID_TIMER_STATS, 3000, nullptr);
+  ShowWindow(g_state.hwnd_main, nCmdShow);
+  UpdateWindow(g_state.hwnd_main);
+
+  MSG msg;
+  while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+    TranslateMessage(&msg);
+    DispatchMessageA(&msg);
+  }
+
+  g_state.theme.destroy();
+  nbase_http_server_stop(g_state.srv);
+  (void)nbase_wal_checkpoint(g_state.db);
+  nbase_close(g_state.db);
+  return 0;
+}
+
+}  // namespace win_studio
+
+#endif  // _WIN32
+#endif  // NBASE_WIN_STUDIO_MAIN_HPP

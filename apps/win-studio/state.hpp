@@ -1,0 +1,97 @@
+#ifndef NBASE_WIN_STUDIO_STATE_HPP
+#define NBASE_WIN_STUDIO_STATE_HPP
+
+#ifdef _WIN32
+
+#include <cstdint>
+#include <string>
+
+#include "components/ui.hpp"
+
+extern "C" {
+#include "nbase.h"
+#include "nbase_updater.h"
+}
+
+namespace win_studio {
+
+enum ControlId {
+  ID_TAB_0 = 100,
+  ID_TAB_1 = 101,
+  ID_TAB_2 = 102,
+  ID_TAB_3 = 103,
+  ID_BTN_OPEN_WEB = 110,
+  ID_BTN_SAVE = 120,
+  ID_BTN_CHECKPOINT = 121,
+  ID_BTN_COMPACT = 122,
+  ID_BTN_REBUILD = 123,
+  ID_BTN_CHECK_UPDATE = 124,
+  ID_BTN_INSTALL_UPDATE = 125,
+  ID_BTN_COL_REFRESH = 130,
+  ID_BTN_COL_CREATE = 131,
+  ID_BTN_COL_DELETE = 132,
+  ID_BTN_SRCH_RUN = 140,
+  ID_BTN_SRCH_COPY = 141,
+  ID_BTN_CFG_SHOW = 150,
+  ID_BTN_CFG_GEN = 151,
+  ID_BTN_CFG_COPY_TOK = 152,
+  ID_BTN_CFG_COPY_URL = 153,
+  ID_BTN_CFG_OPEN_DATA = 154,
+  ID_BTN_CFG_SAVE_ENV = 155,
+  ID_TIMER_STATS = 201
+};
+
+struct State {
+  nbase_db_t *db = nullptr;
+  nbase_http_server_t *srv = nullptr;
+  uint16_t port = 1307U;
+  char url[64] = "http://127.0.0.1:1307";
+  std::string data_dir;
+  std::string api_token;
+  nbase_update_info_t pending_update = {};
+  bool has_update_info = false;
+  bool show_token = false;
+  int active_tab = 0;
+
+  ui::Theme theme;
+  HWND hwnd_main = nullptr;
+  HWND tab_btns[4] = {nullptr, nullptr, nullptr, nullptr};
+  HWND btn_open_web = nullptr;
+  HWND lbl_status_bar = nullptr;
+
+  ui::ControlGroup ov_group, col_group, srch_group, cfg_group;
+
+  /* Overview */
+  HWND ov_stats = nullptr;
+  HWND ov_tag_edit = nullptr;
+  HWND ov_upd_lbl = nullptr;
+  HWND ov_install_btn = nullptr;
+
+  /* Collections */
+  HWND col_list = nullptr;
+  HWND col_name = nullptr;
+  HWND col_dim = nullptr;
+  HWND col_metric = nullptr;
+
+  /* Search */
+  HWND srch_query = nullptr;
+  HWND srch_k = nullptr;
+  HWND srch_out = nullptr;
+
+  /* Config */
+  HWND cfg_token_edit = nullptr;
+  HWND cfg_show_btn = nullptr;
+  HWND cfg_url_edit = nullptr;
+  HWND cfg_data_edit = nullptr;
+
+  void set_status(const char *msg) const {
+    if (lbl_status_bar) {
+      SetWindowTextA(lbl_status_bar, msg);
+    }
+  }
+};
+
+}  // namespace win_studio
+
+#endif  // _WIN32
+#endif  // NBASE_WIN_STUDIO_STATE_HPP
