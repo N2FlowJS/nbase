@@ -1,0 +1,317 @@
+#include "nbase.h"
+
+#include <ctype.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#define nb_close(s) closesocket(s)
+#else
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#define nb_close(s) close(s)
+#endif
+
+static char g_host[256] = "127.0.0.1";
+static uint16_t g_port = 1307;
+static char g_api_key[256] = "";
+
+static bool parse_url(const char *url) {
+  const char *p = url;
+  if (strncmp(p, "http://", 7) == 0) p += 7;
+  const char *slash = strchr(p, '/');
+  size_t len = slash ? (size_t)(slash - p) : strlen(p);
+  if (len == 0 || len >= 180) return false;
+  char hp[180];
+  memcpy(hp, p, len);
+  hp[len] = '\0';
+  char *colon = strrchr(hp, ':');
+  if (colon) {
+    *colon = '\0';
+    int pv = atoi(colon + 1);
+    g_port = (pv > 0 && pv <= 65535) ? (uint16_t)pv : 1307;
+  }
+  snprintf(g_host, sizeof(g_host), "%s", hp);
+  return true;
+}
+
+static size_t json_esc(const char *src, char *dst, size_t cap) {
+  size_t j = 0;
+  for (size_t i = 0; src && src[i] != '\0' && j + 6 < cap; i++) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == '"' || c == '\\') { dst[j++] = '\\'; dst[j++] = (char)c; }
+    else if (c == '\n') { dst[j++] = '\\'; dst[j++] = 'n'; }
+    else if (c == '\r') { dst[j++] = '\\'; dst[j++] = 'r'; }
+    else if (c == '\t') { dst[j++] = '\\'; dst[j++] = 't'; }
+    else if (c < 0x20U) { j += (size_t)snprintf(dst + j, cap - j, "\\u%04x", (unsigned int)c); }
+    else { dst[j++] = (char)c; }
+  }
+  dst[j] = '\0';
+  return j;
+}
+
+static bool json_str(const char *json, const char *key, char *out, size_t cap) {
+  char pat[96];
+  snprintf(pat, sizeof(pat), "\"%s\"", key);
+  const char *p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ' || *p == '\t' || *p == ':') p++;
+  if (*p != '"') return false;
+  p++;
+  size_t j = 0;
+  while (*p != '\0' && *p != '"' && j + 1 < cap) {
+    if (*p == '\\' && p[1] != '\0') {
+      p++;
+      if (*p == 'n') out[j++] = '\n';
+      else if (*p == 't') out[j++] = '\t';
+      else out[j++] = *p;
+      p++;
+    } else {
+      out[j++] = *p++;
+    }
+  }
+  out[j] = '\0';
+  return true;
+}
+
+static bool json_u64(const char *json, const char *key, uint64_t *out) {
+  char pat[96];
+  snprintf(pat, sizeof(pat), "\"%s\"", key);
+  const char *p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ' || *p == '\t' || *p == ':') p++;
+  if (!isdigit((unsigned char)*p)) return false;
+  *out = strtoull(p, NULL, 10);
+  return true;
+}
+
+static bool extract_id_raw(const char *line, char *out, size_t cap) {
+  const char *p = strstr(line, "\"id\"");
+  if (!p) return false;
+  p = strchr(p + 4, ':');
+  if (!p) return false;
+  p++;
+  while (*p == ' ' || *p == '\t') p++;
+  size_t j = 0;
+  if (*p == '"') {
+    out[j++] = *p++;
+    while (*p != '\0' && *p != '"' && j + 2 < cap) out[j++] = *p++;
+    if (*p == '"') out[j++] = *p++;
+  } else {
+    while (*p != '\0' && *p != ',' && *p != '}' && *p != ' ' && *p != '\r' && *p != '\n' && j + 1 < cap) {
+      out[j++] = *p++;
+    }
+  }
+  out[j] = '\0';
+  return j > 0;
+}
+
+static char *http_call(const char *method, const char *path, const char *body, int *out_status) {
+  *out_status = 0;
+  char port_s[16];
+  snprintf(port_s, sizeof(port_s), "%u", (unsigned int)g_port);
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(g_host, port_s, &hints, &res) != 0) return NULL;
+
+  int fd = -1;
+  for (struct addrinfo *it = res; it; it = it->ai_next) {
+    fd = (int)socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (fd < 0) continue;
+#ifndef _WIN32
+    struct timeval tv = {10, 0};
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+#endif
+    if (connect(fd, it->ai_addr, it->ai_addrlen) == 0) break;
+    nb_close(fd);
+    fd = -1;
+  }
+  freeaddrinfo(res);
+  if (fd < 0) return NULL;
+
+  size_t blen = body ? strlen(body) : 0;
+  char hdr[1024];
+  int hlen = snprintf(
+      hdr,
+      sizeof(hdr),
+      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s%s%s\r\n",
+      method,
+      path,
+      g_host,
+      (unsigned int)g_port,
+      blen,
+      g_api_key[0] ? "X-API-Key: " : "",
+      g_api_key[0] ? g_api_key : "",
+      g_api_key[0] ? "\r\n" : "");
+  (void)send(fd, hdr, (size_t)hlen, 0);
+  if (blen > 0) (void)send(fd, body, blen, 0);
+
+  size_t cap = 8192, len = 0;
+  char *raw = (char *)malloc(cap);
+  if (!raw) { nb_close(fd); return NULL; }
+  while (1) {
+    if (len + 4096 + 1 > cap) {
+      size_t nc = cap * 2;
+      if (nc > 4U * 1024U * 1024U) break;
+      char *tmp = (char *)realloc(raw, nc);
+      if (!tmp) break;
+      raw = tmp;
+      cap = nc;
+    }
+    int n = (int)recv(fd, raw + len, cap - len - 1, 0);
+    if (n <= 0) break;
+    len += (size_t)n;
+  }
+  raw[len] = '\0';
+  nb_close(fd);
+
+  char *sep = strstr(raw, "\r\n\r\n");
+  if (!sep) { free(raw); return NULL; }
+  const char *sp = strchr(raw, ' ');
+  *out_status = sp ? atoi(sp + 1) : 0;
+  size_t bl = len - (size_t)(sep + 4 - raw);
+  char *out = (char *)malloc(bl + 1);
+  if (out) { memcpy(out, sep + 4, bl); out[bl] = '\0'; }
+  free(raw);
+  return out;
+}
+
+static void write_result(const char *id_raw, const char *text, bool is_err) {
+  size_t tlen = text ? strlen(text) : 0;
+  char *esc = (char *)malloc(tlen * 2 + 16);
+  if (!esc) return;
+  json_esc(text ? text : "", esc, tlen * 2 + 16);
+  printf(
+      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}],\"isError\":%s}}\n",
+      id_raw,
+      esc,
+      is_err ? "true" : "false");
+  fflush(stdout);
+  free(esc);
+}
+
+static void dispatch_http(const char *id_raw, const char *method, const char *path, const char *body) {
+  int status = 0;
+  char *resp = http_call(method, path, body, &status);
+  if (!resp) {
+    write_result(id_raw, "Failed to reach nbased HTTP API", true);
+    return;
+  }
+  write_result(id_raw, resp, status >= 400);
+  free(resp);
+}
+
+static void handle_tools_list(const char *id_raw) {
+  printf(
+      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":["
+      "{\"name\":\"nbase_health\",\"description\":\"Check nbased server health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_stats\",\"description\":\"Get vector DB stats (count, dim, memory, cache hit rate)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
+      "{\"name\":\"nbase_get_vector\",\"description\":\"Fetch a vector record and metadata by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
+      "{\"name\":\"nbase_delete_vector\",\"description\":\"Delete a vector record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
+      "{\"name\":\"nbase_save\",\"description\":\"Persist database snapshot to disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+      "]}}\n",
+      id_raw);
+  fflush(stdout);
+}
+
+static void handle_tools_call(const char *id_raw, const char *line) {
+  char name[64] = {0};
+  const char *params = strstr(line, "\"params\"");
+  if (!params || !json_str(params, "name", name, sizeof(name))) {
+    write_result(id_raw, "Missing tool name", true);
+    return;
+  }
+  const char *args = strstr(params, "\"arguments\"");
+  if (!args) args = "{}";
+
+  if (strcmp(name, "nbase_health") == 0) {
+    dispatch_http(id_raw, "GET", "/health", NULL);
+  } else if (strcmp(name, "nbase_stats") == 0) {
+    dispatch_http(id_raw, "GET", "/stats", NULL);
+  } else if (strcmp(name, "nbase_search_text") == 0) {
+    char q[512] = {0}, eq[1024], body[1280];
+    uint64_t k = 10;
+    (void)json_str(args, "query", q, sizeof(q));
+    (void)json_u64(args, "k", &k);
+    json_esc(q, eq, sizeof(eq));
+    snprintf(body, sizeof(body), "{\"query\":\"%s\",\"k\":%llu,\"include_meta\":true,\"include_text\":true}", eq, (unsigned long long)(k > 0 ? k : 10));
+    dispatch_http(id_raw, "POST", "/api/search/text", body);
+  } else if (strcmp(name, "nbase_get_vector") == 0) {
+    uint64_t id = 0;
+    (void)json_u64(args, "id", &id);
+    char body[128];
+    snprintf(body, sizeof(body), "{\"ids\":[%llu],\"include_meta\":true,\"include_text\":true}", (unsigned long long)id);
+    dispatch_http(id_raw, "POST", "/api/vectors/get", body);
+  } else if (strcmp(name, "nbase_delete_vector") == 0) {
+    uint64_t id = 0;
+    (void)json_u64(args, "id", &id);
+    char body[128];
+    snprintf(body, sizeof(body), "{\"ids\":[%llu]}", (unsigned long long)id);
+    dispatch_http(id_raw, "POST", "/api/vectors/delete", body);
+  } else if (strcmp(name, "nbase_save") == 0) {
+    dispatch_http(id_raw, "POST", "/api/admin/save", "{}");
+  } else {
+    write_result(id_raw, "Unknown tool", true);
+  }
+}
+
+int main(int argc, char **argv) {
+#ifdef _WIN32
+  WSADATA wsa;
+  (void)WSAStartup(MAKEWORD(2, 2), &wsa);
+#endif
+  const char *eu = getenv("NBASE_URL");
+  if (eu && eu[0]) (void)parse_url(eu);
+  const char *ek = getenv("NBASE_API_KEY");
+  if (ek && ek[0]) snprintf(g_api_key, sizeof(g_api_key), "%s", ek);
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) (void)parse_url(argv[++i]);
+    else if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) snprintf(g_api_key, sizeof(g_api_key), "%s", argv[++i]);
+    else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+      fprintf(stderr, "nbase-mcp — MCP stdio server for nbase\nUsage: %s [--url http://127.0.0.1:1307] [--api-key <key>]\n", argv[0]);
+      return 0;
+    }
+  }
+
+  char line[65536];
+  while (fgets(line, sizeof(line), stdin) != NULL) {
+    char method[128] = {0};
+    if (!json_str(line, "method", method, sizeof(method))) continue;
+    char id_raw[64];
+    if (!extract_id_raw(line, id_raw, sizeof(id_raw))) continue;
+    if (strcmp(method, "initialize") == 0) {
+      printf(
+          "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\","
+          "\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"nbase-mcp\",\"version\":\"1.33.0\"}}}\n",
+          id_raw);
+      fflush(stdout);
+    } else if (strcmp(method, "ping") == 0) {
+      printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\n", id_raw);
+      fflush(stdout);
+    } else if (strcmp(method, "tools/list") == 0) {
+      handle_tools_list(id_raw);
+    } else if (strcmp(method, "tools/call") == 0) {
+      handle_tools_call(id_raw, line);
+    } else {
+      printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n", id_raw);
+      fflush(stdout);
+    }
+  }
+#ifdef _WIN32
+  WSACleanup();
+#endif
+  return 0;
+}
