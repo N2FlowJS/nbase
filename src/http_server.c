@@ -7,6 +7,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <direct.h>
 #define strcasecmp _stricmp
 #define strncasecmp _strnicmp
 #ifndef SHUT_WR
@@ -25,6 +26,7 @@ static inline bool nbase_sock_again(void) {
 }
 #else
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -65,6 +67,15 @@ static inline bool nbase_sock_again(void) {
 #define NBASE_HTTP_MAX_KEEPALIVE_REQS 100U
 #define NBASE_HTTP_LAT_WINDOW 256U
 #define NBASE_HTTP_DEFAULT_MAX_RESPONSE_BYTES (64U * 1024U * 1024U)
+
+typedef struct http_collection {
+  char *name;
+  nbase_db_t *db;
+  char *save_dir;
+  bool is_default;
+  bool deleting;
+  uint64_t refcount;
+} http_collection_t;
 
 struct nbase_http_server {
   nbase_db_t *db;
@@ -110,6 +121,13 @@ struct nbase_http_server {
   uint32_t q_count;
   bool stop;
 
+  pthread_mutex_t coll_lock;
+  pthread_cond_t coll_cond;
+  http_collection_t *collections;
+  size_t collection_count;
+  size_t collection_cap;
+  char *collections_root;
+
   pthread_t accept_thread;
   bool accept_started;
   pthread_t *worker_threads;
@@ -120,6 +138,8 @@ typedef struct http_conn {
   nbase_http_server_t *srv;
   int fd;
   bool keep_alive;
+  nbase_db_t *db;
+  const char *save_dir;
 } http_conn_t;
 
 static char *dup_cstr(const char *s) {
@@ -1087,7 +1107,7 @@ static void handle_metrics(const http_conn_t *c) {
 
 static void handle_stats(const http_conn_t *c) {
   nbase_stats_t st_val;
-  nbase_status_t st = nbase_stats(c->srv->db, &st_val);
+  nbase_status_t st = nbase_stats(c->db, &st_val);
   if (st != NBASE_OK) {
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     return;
@@ -1248,7 +1268,6 @@ static void handle_write_vectors(
     const char *body,
     size_t body_len,
     bool is_upsert) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -1265,7 +1284,7 @@ static void handle_write_vectors(
     }
 
     nbase_stats_t db_st;
-    if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+    if (nbase_stats(c->db, &db_st) != NBASE_OK) {
       nbase_json_free(root);
       send_error_json(c, 500, "failed to read db stats");
       return;
@@ -1340,7 +1359,7 @@ static void handle_write_vectors(
         st = NBASE_ERR_ALREADY_EXISTS;
       } else if (st == NBASE_OK) {
         bool any_exist = false;
-        st = http_check_ids_existence(srv->db, ids, count, NULL, &any_exist);
+        st = http_check_ids_existence(c->db, ids, count, NULL, &any_exist);
         if (st == NBASE_OK && any_exist) {
           st = NBASE_ERR_ALREADY_EXISTS;
         }
@@ -1349,12 +1368,12 @@ static void handle_write_vectors(
     uint32_t vectors_written = 0U;
     if (st == NBASE_OK) {
       st = is_upsert
-               ? nbase_upsert_batch_ex(srv->db, ids, vecs, count, dim, threads, &vectors_written)
-               : nbase_add_batch_ex(srv->db, ids, vecs, count, dim, threads, &vectors_written);
+               ? nbase_upsert_batch_ex(c->db, ids, vecs, count, dim, threads, &vectors_written)
+               : nbase_add_batch_ex(c->db, ids, vecs, count, dim, threads, &vectors_written);
     }
     free(vecs);
     if (st == NBASE_OK) {
-      st = apply_json_items_meta_and_text(srv->db, ids, jbulk->items, count);
+      st = apply_json_items_meta_and_text(c->db, ids, jbulk->items, count);
       if (st != NBASE_OK) {
         free(ids);
         nbase_json_free(root);
@@ -1420,7 +1439,7 @@ static void handle_write_vectors(
     return;
   }
 
-  st = is_upsert ? nbase_upsert(srv->db, id, vec, dim) : nbase_add(srv->db, id, vec, dim);
+  st = is_upsert ? nbase_upsert(c->db, id, vec, dim) : nbase_add(c->db, id, vec, dim);
   free(vec);
   if (st != NBASE_OK) {
     nbase_json_free(root);
@@ -1434,7 +1453,7 @@ static void handle_write_vectors(
     uint32_t fcnt = 0U;
     st = parse_meta_fields_obj(jmeta, &fields, &fcnt);
     if (st == NBASE_OK && fcnt > 0U) {
-      st = nbase_set_meta(srv->db, id, fields, fcnt);
+      st = nbase_set_meta(c->db, id, fields, fcnt);
     }
     free(fields);
     if (st != NBASE_OK) {
@@ -1447,7 +1466,7 @@ static void handle_write_vectors(
   }
 
   if (jtxt != NULL && jtxt->type == NBASE_JSON_STRING) {
-    st = nbase_set_text(srv->db, id, jtxt->str);
+    st = nbase_set_text(c->db, id, jtxt->str);
     if (st != NBASE_OK) {
       nbase_json_free(root);
       char error[192];
@@ -1485,7 +1504,6 @@ static bool parse_include_flags(
     bool *inc_text);
 
 static void handle_get_vectors_batch(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -1509,7 +1527,7 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
     return;
@@ -1541,7 +1559,7 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
   }
   nbase_json_free(root);
 
-  nbase_status_t st = nbase_get_batch(srv->db, ids, cnt, dim, vecs, found);
+  nbase_status_t st = nbase_get_batch(c->db, ids, cnt, dim, vecs, found);
   if (st != NBASE_OK) {
     free(ids);
     free(vecs);
@@ -1564,7 +1582,7 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
       send_error_json(c, 500, "out of memory");
       return;
     }
-    st = nbase_get_text_batch(srv->db, ids, cnt, texts, tfound);
+    st = nbase_get_text_batch(c->db, ids, cnt, texts, tfound);
     if (st != NBASE_OK) {
       nbase_free_texts(texts, cnt);
       free(texts);
@@ -1608,7 +1626,7 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
       }
       if (inc_meta) {
         nbase_sbuf_append(&sb, ",\"metadata\":");
-        append_meta_json(&sb, srv->db, ids[i]);
+        append_meta_json(&sb, c->db, ids[i]);
       }
       if (inc_text) {
         if (tfound[i] && texts[i] != NULL) {
@@ -1634,7 +1652,6 @@ static void handle_get_vectors_batch(const http_conn_t *c, const char *body, siz
 }
 
 static void handle_vectors_exists(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -1676,7 +1693,7 @@ static void handle_vectors_exists(const http_conn_t *c, const char *body, size_t
   }
 
   uint32_t existing_cnt = 0U;
-  nbase_status_t st = nbase_contains_batch(srv->db, ids, cnt, found, &existing_cnt);
+  nbase_status_t st = nbase_contains_batch(c->db, ids, cnt, found, &existing_cnt);
   if (st != NBASE_OK) {
     if (found != stack_found) {
       free(found);
@@ -1817,11 +1834,11 @@ static void export_unfiltered_ndjson(
   uint64_t total = 0ULL;
   while (true) {
     uint32_t got = 0U;
-    st = nbase_list_ids(srv->db, offset, page_cap, ids, &got, &total);
+    st = nbase_list_ids(c->db, offset, page_cap, ids, &got, &total);
     if (st != NBASE_OK || got == 0U) {
       break;
     }
-    st = append_ndjson_batch(&sb, srv->db, ids, got, dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
+    st = append_ndjson_batch(&sb, c->db, ids, got, dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
     if (st == NBASE_OK && export_response_limit_exceeded(&sb, srv->max_response_bytes)) {
       st = NBASE_ERR_INVALID_ARG;
       break;
@@ -1888,13 +1905,12 @@ static bool parse_include_flags(
 }
 
 static void handle_export_vectors(const http_conn_t *c, const char *query_str) {
-  nbase_http_server_t *srv = c->srv;
   bool inc_vec = query_param_bool(query_str, "includeVectors", true);
   bool inc_meta = query_param_bool(query_str, "includeMetadata", true);
   bool inc_text = query_param_bool(query_str, "includeText", true);
 
   nbase_stats_t db_st;
-  nbase_status_t st = nbase_stats(srv->db, &db_st);
+  nbase_status_t st = nbase_stats(c->db, &db_st);
   if (st != NBASE_OK) {
     send_error_json(c, 500, nbase_strerror(st));
     return;
@@ -2043,7 +2059,7 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
   }
 
   nbase_stats_t db_st;
-  nbase_status_t st = nbase_stats(srv->db, &db_st);
+  nbase_status_t st = nbase_stats(c->db, &db_st);
   if (st != NBASE_OK) {
     free(conds);
     free(req_ids);
@@ -2086,7 +2102,7 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
       return;
     }
     uint32_t matched = 0U;
-    st = nbase_query_meta(srv->db, &meta_flt, cap, match_ids, &matched);
+    st = nbase_query_meta(c->db, &meta_flt, cap, match_ids, &matched);
     if (st != NBASE_OK) {
       free(match_ids);
       free(conds);
@@ -2120,7 +2136,7 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
       send_error_json(c, 500, "out of memory");
       return;
     }
-    nbase_status_t chk_st = nbase_contains_batch(srv->db, req_ids, req_cnt, req_found, NULL);
+    nbase_status_t chk_st = nbase_contains_batch(c->db, req_ids, req_cnt, req_found, NULL);
     if (chk_st != NBASE_OK) {
       free(req_found);
       free(req_ids);
@@ -2168,7 +2184,7 @@ static void handle_export_vectors_post(const http_conn_t *c, const char *body, s
       chunk_n = page_cap;
     }
     st = append_ndjson_batch(
-        &sb, srv->db, export_ids + off, chunk_n, db_st.dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
+        &sb, c->db, export_ids + off, chunk_n, db_st.dim, inc_vec, inc_meta, inc_text, vecs, found, srv->max_response_bytes);
     if (st == NBASE_OK && export_response_limit_exceeded(&sb, srv->max_response_bytes)) {
       st = NBASE_ERR_INVALID_ARG;
       break;
@@ -2199,7 +2215,6 @@ static void handle_import_vectors(
     const char *query_str,
     const char *body,
     size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   bool is_upsert = query_param_bool(query_str, "upsert", false);
   uint32_t threads = 0U;
   char tbuf[32];
@@ -2213,7 +2228,7 @@ static void handle_import_vectors(
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     send_error_json(c, 500, "failed to read db stats");
     return;
   }
@@ -2344,7 +2359,7 @@ static void handle_import_vectors(
         st = NBASE_ERR_ALREADY_EXISTS;
       } else if (st == NBASE_OK) {
         bool any_exist = false;
-        st = http_check_ids_existence(srv->db, ids, count, NULL, &any_exist);
+        st = http_check_ids_existence(c->db, ids, count, NULL, &any_exist);
         if (st == NBASE_OK && any_exist) {
           st = NBASE_ERR_ALREADY_EXISTS;
         }
@@ -2352,11 +2367,11 @@ static void handle_import_vectors(
     }
     if (st == NBASE_OK) {
       st = is_upsert
-               ? nbase_upsert_batch_ex(srv->db, ids, vecs, count, db_st.dim, threads, &vectors_written)
-               : nbase_add_batch_ex(srv->db, ids, vecs, count, db_st.dim, threads, &vectors_written);
+               ? nbase_upsert_batch_ex(c->db, ids, vecs, count, db_st.dim, threads, &vectors_written)
+               : nbase_add_batch_ex(c->db, ids, vecs, count, db_st.dim, threads, &vectors_written);
     }
     if (st == NBASE_OK) {
-      st = apply_json_items_meta_and_text(srv->db, ids, roots, count);
+      st = apply_json_items_meta_and_text(c->db, ids, roots, count);
       if (st != NBASE_OK) {
         for (uint32_t j = 0U; j < count; j++) {
           nbase_json_free(roots[j]);
@@ -2398,7 +2413,6 @@ static void handle_import_vectors(
 }
 
 static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
-  nbase_http_server_t *srv = c->srv;
   uint64_t offset = 0ULL;
   uint32_t limit = 50U;
   char obuf[32];
@@ -2430,7 +2444,7 @@ static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
 
   uint32_t got = 0U;
   uint64_t total = 0ULL;
-  nbase_status_t st = nbase_list_ids(srv->db, offset, limit, ids, &got, &total);
+  nbase_status_t st = nbase_list_ids(c->db, offset, limit, ids, &got, &total);
   if (st != NBASE_OK) {
     free(ids);
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
@@ -2440,7 +2454,7 @@ static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
   uint32_t dim = 0U;
   if (inc_vec && got > 0U) {
     nbase_stats_t db_st;
-    st = nbase_stats(srv->db, &db_st);
+    st = nbase_stats(c->db, &db_st);
     if (st != NBASE_OK) {
       free(ids);
       send_error_json(c, 500, nbase_strerror(st));
@@ -2450,7 +2464,7 @@ static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
   }
 
   http_batch_enrich_t enrich;
-  if (!http_batch_enrich_load(srv->db, ids, got, dim, inc_vec, inc_text, &enrich)) {
+  if (!http_batch_enrich_load(c->db, ids, got, dim, inc_vec, inc_text, &enrich)) {
     free(ids);
     send_error_json(c, 500, "out of memory");
     return;
@@ -2471,7 +2485,7 @@ static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
   nbase_sbuf_append(&sb, "],\"results\":[");
   for (uint32_t i = 0U; i < got; i++) {
     nbase_sbuf_appendf(&sb, i == 0U ? "{\"id\":%llu" : ",{\"id\":%llu", (unsigned long long)ids[i]);
-    append_enriched_fields_json(&sb, srv->db, ids[i], i, inc_meta, inc_vec, inc_text, false, &enrich);
+    append_enriched_fields_json(&sb, c->db, ids[i], i, inc_meta, inc_vec, inc_text, false, &enrich);
     nbase_sbuf_append_n(&sb, "}", 1U);
   }
   nbase_sbuf_append(&sb, "]}");
@@ -2483,7 +2497,6 @@ static void handle_list_vectors(const http_conn_t *c, const char *query_str) {
 }
 
 static void handle_put_vector_id(const http_conn_t *c, uint64_t id, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -2508,7 +2521,7 @@ static void handle_put_vector_id(const http_conn_t *c, uint64_t id, const char *
 
   nbase_status_t st = validate_json_item_metadata(root);
   if (st == NBASE_OK) {
-    st = nbase_upsert(srv->db, id, vec, dim);
+    st = nbase_upsert(c->db, id, vec, dim);
   }
   free(vec);
   if (st == NBASE_OK) {
@@ -2518,13 +2531,13 @@ static void handle_put_vector_id(const http_conn_t *c, uint64_t id, const char *
       uint32_t fcnt = 0U;
       st = parse_meta_fields_obj(jmeta, &fields, &fcnt);
       if (st == NBASE_OK && fcnt > 0U) {
-        st = nbase_set_meta(srv->db, id, fields, fcnt);
+        st = nbase_set_meta(c->db, id, fields, fcnt);
       }
       free(fields);
     }
   }
   if (st == NBASE_OK && jtxt != NULL && jtxt->type == NBASE_JSON_STRING) {
-    st = nbase_set_text(srv->db, id, jtxt->str);
+    st = nbase_set_text(c->db, id, jtxt->str);
   }
   nbase_json_free(root);
 
@@ -2565,7 +2578,7 @@ static void http_patch_item_free(http_patch_item_t *it) {
 }
 
 static bool parse_and_validate_patch_item(
-    const nbase_http_server_t *srv,
+    const nbase_db_t *db,
     uint32_t expected_dim,
     const nbase_json_t *obj,
     uint64_t id,
@@ -2637,7 +2650,7 @@ static bool parse_and_validate_patch_item(
       out->clear_text = true;
     }
   }
-  if (!nbase_contains(srv->db, id)) {
+  if (!nbase_contains(db, id)) {
     http_patch_item_free(out);
     *out_http_code = 404;
     *out_msg = nbase_strerror(NBASE_ERR_NOT_FOUND);
@@ -2674,7 +2687,6 @@ static nbase_status_t apply_patch_item(nbase_db_t *db, const http_patch_item_t *
 }
 
 static void handle_patch_vector_id(const http_conn_t *c, uint64_t id, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -2683,17 +2695,17 @@ static void handle_patch_vector_id(const http_conn_t *c, uint64_t id, const char
   }
 
   nbase_stats_t db_st;
-  (void)nbase_stats(srv->db, &db_st);
+  (void)nbase_stats(c->db, &db_st);
   http_patch_item_t item;
   int err_code = 400;
   const char *err_msg = "invalid request";
-  if (!parse_and_validate_patch_item(srv, db_st.dim, root, id, &item, &err_code, &err_msg)) {
+  if (!parse_and_validate_patch_item(c->db, db_st.dim, root, id, &item, &err_code, &err_msg)) {
     nbase_json_free(root);
     send_error_json(c, err_code, err_msg);
     return;
   }
 
-  nbase_status_t st = apply_patch_item(srv->db, &item);
+  nbase_status_t st = apply_patch_item(c->db, &item);
   http_patch_item_free(&item);
   nbase_json_free(root);
 
@@ -2710,7 +2722,6 @@ static void handle_patch_vector_id(const http_conn_t *c, uint64_t id, const char
 }
 
 static void handle_patch_vectors_batch(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -2734,7 +2745,7 @@ static void handle_patch_vectors_batch(const http_conn_t *c, const char *body, s
   }
 
   nbase_stats_t db_st;
-  (void)nbase_stats(srv->db, &db_st);
+  (void)nbase_stats(c->db, &db_st);
   int err_code = 0;
   const char *err_msg = NULL;
 
@@ -2751,7 +2762,7 @@ static void handle_patch_vectors_batch(const http_conn_t *c, const char *body, s
       err_msg = "each item requires unsigned 64-bit integer id";
       break;
     }
-    if (!parse_and_validate_patch_item(srv, db_st.dim, it, id, &items[i], &err_code, &err_msg)) {
+    if (!parse_and_validate_patch_item(c->db, db_st.dim, it, id, &items[i], &err_code, &err_msg)) {
       break;
     }
   }
@@ -2768,7 +2779,7 @@ static void handle_patch_vectors_batch(const http_conn_t *c, const char *body, s
 
   nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < cnt && st == NBASE_OK; i++) {
-    st = apply_patch_item(srv->db, &items[i]);
+    st = apply_patch_item(c->db, &items[i]);
   }
   for (uint32_t i = 0U; i < cnt; i++) {
     http_patch_item_free(&items[i]);
@@ -2801,7 +2812,7 @@ static void handle_put_vector_text(const http_conn_t *c, uint64_t id, const char
     send_error_json(c, 400, "text string field is required");
     return;
   }
-  nbase_status_t st = nbase_set_text(c->srv->db, id, jtxt->str);
+  nbase_status_t st = nbase_set_text(c->db, id, jtxt->str);
   nbase_json_free(root);
   if (st != NBASE_OK) {
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
@@ -2815,8 +2826,7 @@ static void handle_put_vector_text(const http_conn_t *c, uint64_t id, const char
 }
 
 static void handle_get_vector_id(const http_conn_t *c, uint64_t id, const char *query_str) {
-  nbase_http_server_t *srv = c->srv;
-  if (!nbase_contains(srv->db, id)) {
+  if (!nbase_contains(c->db, id)) {
     send_error_json(c, 404, nbase_strerror(NBASE_ERR_NOT_FOUND));
     return;
   }
@@ -2825,7 +2835,7 @@ static void handle_get_vector_id(const http_conn_t *c, uint64_t id, const char *
   bool inc_text = query_param_bool(query_str, "includeText", false);
 
   nbase_stats_t db_st;
-  nbase_status_t st = nbase_stats(srv->db, &db_st);
+  nbase_status_t st = nbase_stats(c->db, &db_st);
   if (st != NBASE_OK) {
     send_error_json(c, 500, nbase_strerror(st));
     return;
@@ -2836,15 +2846,15 @@ static void handle_get_vector_id(const http_conn_t *c, uint64_t id, const char *
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"id\":%llu,\"dimension\":%u", (unsigned long long)id, db_st.dim);
   if (inc_vec) {
     nbase_sbuf_append(&sb, ",\"vector\":");
-    append_vector_json(&sb, srv->db, id, db_st.dim);
+    append_vector_json(&sb, c->db, id, db_st.dim);
   }
   if (inc_meta) {
     nbase_sbuf_append(&sb, ",\"metadata\":");
-    append_meta_json(&sb, srv->db, id);
+    append_meta_json(&sb, c->db, id);
   }
   if (inc_text) {
     nbase_sbuf_append(&sb, ",\"text\":");
-    append_text_json(&sb, srv->db, id);
+    append_text_json(&sb, c->db, id);
   }
   nbase_sbuf_append(&sb, "}");
   send_sbuf_json(c, 200, &sb);
@@ -2896,7 +2906,7 @@ static void send_similar_results(
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", got);
-  append_result_entries_json(&sb, c->srv->db, res, got, dim, inc_meta, inc_vec, inc_text);
+  append_result_entries_json(&sb, c->db, res, got, dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   send_sbuf_json(c, 200, &sb);
   nbase_sbuf_free(&sb);
@@ -2971,7 +2981,7 @@ static void handle_get_similar(const http_conn_t *c, uint64_t id, const char *qu
   bool inc_text = query_param_bool(query_str, "includeText", false);
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     send_error_json(c, 500, "failed to read db stats");
     return;
   }
@@ -2986,8 +2996,8 @@ static void handle_get_similar(const http_conn_t *c, uint64_t id, const char *qu
   uint32_t got = 0U;
   nbase_status_t st =
       use_radius
-          ? nbase_find_similar_radius(srv->db, id, max_distance, k, NULL, res, &got)
-          : nbase_find_similar(srv->db, id, k, NULL, res, &got);
+          ? nbase_find_similar_radius(c->db, id, max_distance, k, NULL, res, &got)
+          : nbase_find_similar(c->db, id, k, NULL, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -3062,7 +3072,7 @@ static void handle_post_similar(
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
@@ -3081,8 +3091,8 @@ static void handle_post_similar(
   uint32_t got = 0U;
   nbase_status_t st =
       use_radius
-          ? nbase_find_similar_radius(srv->db, id, max_distance, k, &opts, res, &got)
-          : nbase_find_similar(srv->db, id, k, &opts, res, &got);
+          ? nbase_find_similar_radius(c->db, id, max_distance, k, &opts, res, &got)
+          : nbase_find_similar(c->db, id, k, &opts, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -3176,7 +3186,7 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(ids);
     free(conds);
     nbase_json_free(root);
@@ -3185,7 +3195,7 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
   }
 
   bool all_exist = false;
-  nbase_status_t chk_st = http_check_ids_existence(srv->db, ids, cnt, &all_exist, NULL);
+  nbase_status_t chk_st = http_check_ids_existence(c->db, ids, cnt, &all_exist, NULL);
   if (chk_st != NBASE_OK || !all_exist) {
     free(ids);
     free(conds);
@@ -3214,8 +3224,8 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
   nbase_status_t st =
       use_radius
           ? nbase_find_similar_radius_batch(
-                srv->db, ids, cnt, max_distance, k, &opts, res_buf, res_cnts)
-          : nbase_find_similar_batch(srv->db, ids, cnt, k, &opts, res_buf, res_cnts);
+                c->db, ids, cnt, max_distance, k, &opts, res_buf, res_cnts)
+          : nbase_find_similar_batch(c->db, ids, cnt, k, &opts, res_buf, res_cnts);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, cnt, t1 - t0);
 
@@ -3234,7 +3244,7 @@ static void handle_search_similar_batch(const http_conn_t *c, const char *body, 
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", cnt);
   append_result_batch_json(
-      &sb, srv->db, res_buf, res_cnts, cnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
+      &sb, c->db, res_buf, res_cnts, cnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(res_buf);
   free(res_cnts);
@@ -3270,10 +3280,10 @@ static void handle_id_metadata_write(
   nbase_status_t st = parse_meta_fields_obj(src, &fields, &fcnt);
   if (st == NBASE_OK) {
     if (!is_update) {
-      st = nbase_set_meta(c->srv->db, id, fields, fcnt);
+      st = nbase_set_meta(c->db, id, fields, fcnt);
     } else if (fcnt > 0U) {
-      st = nbase_update_meta(c->srv->db, id, fields, fcnt);
-    } else if (!nbase_contains(c->srv->db, id)) {
+      st = nbase_update_meta(c->db, id, fields, fcnt);
+    } else if (!nbase_contains(c->db, id)) {
       st = NBASE_ERR_NOT_FOUND;
     }
   }
@@ -3369,8 +3379,8 @@ static void handle_batch_metadata(
 
   if (st == NBASE_OK) {
     st = is_update
-             ? nbase_update_meta_batch(c->srv->db, items, cnt)
-             : nbase_set_meta_batch(c->srv->db, items, cnt);
+             ? nbase_update_meta_batch(c->db, items, cnt)
+             : nbase_set_meta_batch(c->db, items, cnt);
   }
 
   for (uint32_t i = 0U; i < cnt; i++) {
@@ -3435,7 +3445,7 @@ static void handle_batch_text(const http_conn_t *c, const char *body, size_t bod
   }
 
   if (st == NBASE_OK) {
-    st = nbase_set_text_batch(c->srv->db, ids, texts, cnt);
+    st = nbase_set_text_batch(c->db, ids, texts, cnt);
   }
   free(ids);
   free((void *)texts);
@@ -3478,7 +3488,7 @@ static void handle_count_vectors(const http_conn_t *c, const char *body, size_t 
   }
 
   uint64_t cnt = 0ULL;
-  nbase_status_t st = nbase_count(c->srv->db, has_filter ? &meta_flt : NULL, &cnt);
+  nbase_status_t st = nbase_count(c->db, has_filter ? &meta_flt : NULL, &cnt);
   free(conds);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -3888,8 +3898,8 @@ static void handle_search(const http_conn_t *c, const char *body, size_t body_le
   uint32_t got = 0U;
   nbase_status_t st = use_radius
                           ? nbase_search_radius(
-                                srv->db, query, dim, max_distance, fetch_k, &opts, cands, &got)
-                          : nbase_search(srv->db, query, dim, fetch_k, &opts, cands, &got);
+                                c->db, query, dim, max_distance, fetch_k, &opts, cands, &got)
+                          : nbase_search(c->db, query, dim, fetch_k, &opts, cands, &got);
   free(conds);
   free(query);
 
@@ -3897,14 +3907,14 @@ static void handle_search(const http_conn_t *c, const char *body, size_t body_le
   uint32_t out_n = got;
   if (st == NBASE_OK && do_rerank) {
     if (rerank_method == 2 || (rerank_method == 0 && weight_cnt > 0U)) {
-      st = nbase_rerank_weighted(srv->db, cands, got, weights, weight_cnt, k, final_res, &out_n);
+      st = nbase_rerank_weighted(c->db, cands, got, weights, weight_cnt, k, final_res, &out_n);
     } else if (rerank_method == 3) {
       out_n = (got < k) ? got : k;
       if (out_n > 0U) {
         memcpy(final_res, cands, (size_t)out_n * sizeof(nbase_result_t));
       }
     } else {
-      st = nbase_rerank_mmr(srv->db, cands, got, k, mmr_lambda, final_res, &out_n);
+      st = nbase_rerank_mmr(c->db, cands, got, k, mmr_lambda, final_res, &out_n);
     }
     out_ptr = final_res;
   }
@@ -3923,7 +3933,7 @@ static void handle_search(const http_conn_t *c, const char *body, size_t body_le
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", out_n);
-  append_result_entries_json(&sb, srv->db, out_ptr, out_n, dim, inc_meta, inc_vec, inc_text);
+  append_result_entries_json(&sb, c->db, out_ptr, out_n, dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(cands);
   free(final_res);
@@ -4010,7 +4020,7 @@ static void handle_search_radius(const http_conn_t *c, const char *body, size_t 
   uint64_t t0 = monotonic_us();
   uint32_t got = 0U;
   nbase_status_t st = nbase_search_radius(
-      srv->db, query, dim, max_distance, max_results, &opts, res, &got);
+      c->db, query, dim, max_distance, max_results, &opts, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -4026,7 +4036,7 @@ static void handle_search_radius(const http_conn_t *c, const char *body, size_t 
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", got);
-  append_result_entries_json(&sb, srv->db, res, got, dim, inc_meta, inc_vec, inc_text);
+  append_result_entries_json(&sb, c->db, res, got, dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(res);
   send_sbuf_json(c, 200, &sb);
@@ -4066,7 +4076,7 @@ static void handle_vector_batch_search_common(
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
     return;
@@ -4178,8 +4188,8 @@ static void handle_vector_batch_search_common(
   nbase_status_t st =
       use_radius
           ? nbase_search_radius_batch(
-                srv->db, queries, qcnt, dim, max_distance, stride_k, &opts, results, counts)
-          : nbase_search_batch(srv->db, queries, qcnt, dim, stride_k, &opts, results, counts);
+                c->db, queries, qcnt, dim, max_distance, stride_k, &opts, results, counts)
+          : nbase_search_batch(c->db, queries, qcnt, dim, stride_k, &opts, results, counts);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, qcnt, t1 - t0);
 
@@ -4202,7 +4212,7 @@ static void handle_vector_batch_search_common(
     nbase_sbuf_append(&sb, "{\"success\":true,\"results\":[");
   }
   append_result_batch_json(
-      &sb, srv->db, results, counts, qcnt, stride_k, dim, inc_meta, inc_vec, inc_text);
+      &sb, c->db, results, counts, qcnt, stride_k, dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(results);
   free(counts);
@@ -4224,7 +4234,6 @@ static void handle_search_radius_batch(const http_conn_t *c, const char *body, s
 }
 
 static void handle_search_metadata(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -4270,7 +4279,7 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
@@ -4288,7 +4297,7 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
   uint32_t got = 0U;
   uint64_t total = 0ULL;
   nbase_status_t st = nbase_query_meta_ex(
-      srv->db, meta_flt.count > 0U ? &meta_flt : NULL, offset, limit, ids, &got, &total);
+      c->db, meta_flt.count > 0U ? &meta_flt : NULL, offset, limit, ids, &got, &total);
   free(conds);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -4298,7 +4307,7 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
   }
 
   http_batch_enrich_t enrich;
-  if (!http_batch_enrich_load(srv->db, ids, got, db_st.dim, inc_vec, inc_text, &enrich)) {
+  if (!http_batch_enrich_load(c->db, ids, got, db_st.dim, inc_vec, inc_text, &enrich)) {
     free(ids);
     send_error_json(c, 500, "out of memory");
     return;
@@ -4315,7 +4324,7 @@ static void handle_search_metadata(const http_conn_t *c, const char *body, size_
       got);
   for (uint32_t i = 0U; i < got; i++) {
     nbase_sbuf_appendf(&sb, i == 0U ? "{\"id\":%llu" : ",{\"id\":%llu", (unsigned long long)ids[i]);
-    append_enriched_fields_json(&sb, srv->db, ids[i], i, inc_meta, inc_vec, inc_text, true, &enrich);
+    append_enriched_fields_json(&sb, c->db, ids[i], i, inc_meta, inc_vec, inc_text, true, &enrich);
     nbase_sbuf_append_n(&sb, "}", 1U);
   }
   nbase_sbuf_append(&sb, "]}");
@@ -4412,7 +4421,7 @@ static void handle_search_text(const http_conn_t *c, const char *body, size_t bo
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
@@ -4430,7 +4439,7 @@ static void handle_search_text(const http_conn_t *c, const char *body, size_t bo
   uint64_t t0 = monotonic_us();
   uint32_t got = 0U;
   nbase_status_t st = nbase_search_text(
-      srv->db, jq->str, k, meta_flt.count > 0U ? &meta_flt : NULL, res, &got);
+      c->db, jq->str, k, meta_flt.count > 0U ? &meta_flt : NULL, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -4446,7 +4455,7 @@ static void handle_search_text(const http_conn_t *c, const char *body, size_t bo
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", got);
-  append_scored_entries_json(&sb, srv->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
+  append_scored_entries_json(&sb, c->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(res);
   send_sbuf_json(c, 200, &sb);
@@ -4513,7 +4522,7 @@ static void handle_search_text_batch(const http_conn_t *c, const char *body, siz
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
     send_error_json(c, 500, "failed to read db stats");
@@ -4538,7 +4547,7 @@ static void handle_search_text_batch(const http_conn_t *c, const char *body, siz
 
   uint64_t t0 = monotonic_us();
   nbase_status_t st = nbase_search_text_batch(
-      srv->db,
+      c->db,
       qptrs,
       qcnt,
       k,
@@ -4553,7 +4562,7 @@ static void handle_search_text_batch(const http_conn_t *c, const char *body, siz
   nbase_sbuf_init(&sb);
   if (st == NBASE_OK) {
     nbase_sbuf_appendf(&sb, "{\"success\":true,\"queryCount\":%u,\"results\":[", qcnt);
-    append_scored_batch_json(&sb, srv->db, res, counts, qcnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
+    append_scored_batch_json(&sb, c->db, res, counts, qcnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
     nbase_sbuf_append(&sb, "]}");
   }
   free((void *)qptrs);
@@ -4672,7 +4681,7 @@ static void handle_search_hybrid(const http_conn_t *c, const char *body, size_t 
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     free(conds);
     free(qvec);
     nbase_json_free(root);
@@ -4692,7 +4701,7 @@ static void handle_search_hybrid(const http_conn_t *c, const char *body, size_t 
   uint64_t t0 = monotonic_us();
   uint32_t got = 0U;
   nbase_status_t st = nbase_search_hybrid(
-      srv->db, qvec, qdim, qtext, k, alpha, rrf_k, &opts, res, &got);
+      c->db, qvec, qdim, qtext, k, alpha, rrf_k, &opts, res, &got);
   uint64_t t1 = monotonic_us();
   record_search_latency(srv, 1ULL, t1 - t0);
 
@@ -4709,7 +4718,7 @@ static void handle_search_hybrid(const http_conn_t *c, const char *body, size_t 
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
   nbase_sbuf_appendf(&sb, "{\"success\":true,\"count\":%u,\"results\":[", got);
-  append_scored_entries_json(&sb, srv->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
+  append_scored_entries_json(&sb, c->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
   nbase_sbuf_append(&sb, "]}");
   free(res);
   send_sbuf_json(c, 200, &sb);
@@ -4847,7 +4856,7 @@ static void handle_search_hybrid_batch(const http_conn_t *c, const char *body, s
   }
 
   nbase_stats_t db_st;
-  if (nbase_stats(srv->db, &db_st) != NBASE_OK) {
+  if (nbase_stats(c->db, &db_st) != NBASE_OK) {
     for (uint32_t q = 0U; q < qcnt; q++) {
       free(qvecs[q]);
     }
@@ -4901,12 +4910,12 @@ static void handle_search_hybrid_batch(const http_conn_t *c, const char *body, s
     if (st == NBASE_OK) {
       uint64_t t0 = monotonic_us();
       st = nbase_search_hybrid_batch(
-          srv->db, packed_vecs, db_st.dim, qtexts, qcnt, k, alpha, rrf_k, &opts, res_all, counts);
+          c->db, packed_vecs, db_st.dim, qtexts, qcnt, k, alpha, rrf_k, &opts, res_all, counts);
       uint64_t t1 = monotonic_us();
       record_search_latency(srv, (uint64_t)qcnt, t1 - t0);
       if (st == NBASE_OK) {
         append_scored_batch_json(
-            &sb, srv->db, res_all, counts, qcnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
+            &sb, c->db, res_all, counts, qcnt, k, db_st.dim, inc_meta, inc_vec, inc_text);
       }
     }
     free(packed_vecs);
@@ -4917,12 +4926,12 @@ static void handle_search_hybrid_batch(const http_conn_t *c, const char *body, s
     for (uint32_t q = 0U; q < qcnt; q++) {
       uint32_t got = 0U;
       st = nbase_search_hybrid(
-          srv->db, qvecs[q], qdims[q], qtexts[q], k, alpha, rrf_k, &opts, res, &got);
+          c->db, qvecs[q], qdims[q], qtexts[q], k, alpha, rrf_k, &opts, res, &got);
       if (st != NBASE_OK) {
         break;
       }
       nbase_sbuf_append(&sb, q == 0U ? "[" : ",[");
-      append_scored_entries_json(&sb, srv->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
+      append_scored_entries_json(&sb, c->db, res, got, db_st.dim, inc_meta, inc_vec, inc_text);
       nbase_sbuf_append_n(&sb, "]", 1U);
     }
     uint64_t t1 = monotonic_us();
@@ -5001,7 +5010,7 @@ static void handle_search_relationships(const http_conn_t *c, const char *body, 
   nbase_edge_t *edges = NULL;
   uint64_t edge_cnt = 0ULL;
   nbase_status_t st = nbase_extract_relationships_filtered(
-      c->srv->db, k_neighbors, max_distance, has_filter ? &meta_flt : NULL, &edges, &edge_cnt);
+      c->db, k_neighbors, max_distance, has_filter ? &meta_flt : NULL, &edges, &edge_cnt);
   free(conds);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -5028,7 +5037,6 @@ static void handle_search_relationships(const http_conn_t *c, const char *body, 
 }
 
 static void handle_search_communities(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   uint32_t k_neighbors = 5U;
   float max_distance = 1.0f;
   nbase_json_t *root = NULL;
@@ -5073,7 +5081,7 @@ static void handle_search_communities(const http_conn_t *c, const char *body, si
   }
 
   nbase_stats_t db_st;
-  nbase_status_t st = nbase_stats(srv->db, &db_st);
+  nbase_status_t st = nbase_stats(c->db, &db_st);
   if (st != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
@@ -5102,7 +5110,7 @@ static void handle_search_communities(const http_conn_t *c, const char *body, si
     return;
   }
   uint32_t got_ids = 0U;
-  st = nbase_query_meta(srv->db, has_filter ? &meta_flt : NULL, cap, ids, &got_ids);
+  st = nbase_query_meta(c->db, has_filter ? &meta_flt : NULL, cap, ids, &got_ids);
   if (st != NBASE_OK) {
     free(conds);
     nbase_json_free(root);
@@ -5121,7 +5129,7 @@ static void handle_search_communities(const http_conn_t *c, const char *body, si
   nbase_edge_t *edges = NULL;
   uint64_t edge_cnt = 0ULL;
   st = nbase_extract_relationships_filtered(
-      srv->db, k_neighbors, max_distance, has_filter ? &meta_flt : NULL, &edges, &edge_cnt);
+      c->db, k_neighbors, max_distance, has_filter ? &meta_flt : NULL, &edges, &edge_cnt);
   free(conds);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -5214,7 +5222,6 @@ static bool parse_json_u64_id_array(
 }
 
 static void handle_delete_vectors(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -5234,7 +5241,7 @@ static void handle_delete_vectors(const http_conn_t *c, const char *body, size_t
       nbase_json_free(root);
       return;
     }
-    st = nbase_delete_batch(srv->db, ids, cnt, &deleted);
+    st = nbase_delete_batch(c->db, ids, cnt, &deleted);
     free(ids);
   } else if (jflt != NULL && jflt->type != NBASE_JSON_NULL) {
     nbase_meta_cond_t *conds = NULL;
@@ -5245,7 +5252,7 @@ static void handle_delete_vectors(const http_conn_t *c, const char *body, size_t
       send_error_json(c, 400, "non-empty metadata filters required");
       return;
     }
-    st = nbase_delete_by_filter(srv->db, &meta_flt, &deleted);
+    st = nbase_delete_by_filter(c->db, &meta_flt, &deleted);
     free(conds);
   } else {
     nbase_json_free(root);
@@ -5283,7 +5290,6 @@ static void handle_delete_ids_attr_batch(
     const char *body,
     size_t body_len,
     http_batch_delete_ids_fn fn) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -5300,7 +5306,7 @@ static void handle_delete_ids_attr_batch(
   }
 
   uint32_t deleted = 0U;
-  nbase_status_t st = fn(srv->db, ids, cnt, &deleted);
+  nbase_status_t st = fn(c->db, ids, cnt, &deleted);
   free(ids);
   nbase_json_free(root);
   if (st != NBASE_OK) {
@@ -5328,7 +5334,6 @@ static void handle_get_ids_attr_batch(
     const char *body,
     size_t body_len,
     bool is_meta) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -5353,13 +5358,13 @@ static void handle_get_ids_attr_batch(
     if (!found) {
       st = NBASE_ERR_NOMEM;
     } else if (is_meta) {
-      st = nbase_contains_batch(srv->db, ids, cnt, found, NULL);
+      st = nbase_contains_batch(c->db, ids, cnt, found, NULL);
     } else {
       texts = calloc(cnt, sizeof(char *));
       if (!texts) {
         st = NBASE_ERR_NOMEM;
       } else {
-        st = nbase_get_text_batch(srv->db, ids, cnt, texts, found);
+        st = nbase_get_text_batch(c->db, ids, cnt, texts, found);
       }
     }
   }
@@ -5375,7 +5380,7 @@ static void handle_get_ids_attr_batch(
         nbase_sbuf_append(&sb, "\"found\":false,\"metadata\":null}");
       } else {
         nbase_sbuf_append(&sb, "\"found\":true,\"metadata\":");
-        append_meta_json(&sb, srv->db, ids[i]);
+        append_meta_json(&sb, c->db, ids[i]);
         nbase_sbuf_append_n(&sb, "}", 1U);
       }
     } else if (found[i] && texts[i] != NULL) {
@@ -5531,7 +5536,6 @@ static void handle_distance(const http_conn_t *c, const char *body, size_t body_
 }
 
 static void handle_rerank(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   nbase_json_t *root = NULL;
   if (nbase_json_parse(body, body_len, &root) != NBASE_OK || root->type != NBASE_JSON_OBJECT) {
     nbase_json_free(root);
@@ -5684,7 +5688,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
   uint32_t out_n = 0U;
   if (cand_cnt > 0U) {
     if (rerank_method == 2) {
-      st = nbase_rerank_weighted(srv->db, cands, cand_cnt, weights, weight_cnt, k, out_res, &out_n);
+      st = nbase_rerank_weighted(c->db, cands, cand_cnt, weights, weight_cnt, k, out_res, &out_n);
     } else if (rerank_method == 3) {
       uint64_t *cand_ids = malloc((size_t)cand_cnt * sizeof(uint64_t));
       if (!cand_ids) {
@@ -5694,7 +5698,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
           cand_ids[i] = cands[i].id;
         }
         bool all_exist = false;
-        st = http_check_ids_existence(srv->db, cand_ids, cand_cnt, &all_exist, NULL);
+        st = http_check_ids_existence(c->db, cand_ids, cand_cnt, &all_exist, NULL);
         free(cand_ids);
         if (st == NBASE_OK && !all_exist) {
           st = NBASE_ERR_NOT_FOUND;
@@ -5708,7 +5712,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
         }
       }
     } else {
-      st = nbase_rerank_mmr(srv->db, cands, cand_cnt, k, lambda, out_res, &out_n);
+      st = nbase_rerank_mmr(c->db, cands, cand_cnt, k, lambda, out_res, &out_n);
     }
   }
 
@@ -5724,7 +5728,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
   uint32_t vec_dim = 0U;
   if (inc_vec && out_n > 0U) {
     nbase_stats_t db_st;
-    st = nbase_stats(srv->db, &db_st);
+    st = nbase_stats(c->db, &db_st);
     if (st != NBASE_OK) {
       free(out_res);
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
@@ -5742,7 +5746,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
       for (uint32_t i = 0U; i < out_n; i++) {
         out_ids[i] = out_res[i].id;
       }
-      loaded = http_batch_enrich_load(srv->db, out_ids, out_n, vec_dim, inc_vec, inc_text, &enrich);
+      loaded = http_batch_enrich_load(c->db, out_ids, out_n, vec_dim, inc_vec, inc_text, &enrich);
       free(out_ids);
     }
     if (!loaded) {
@@ -5767,7 +5771,7 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
         (unsigned long long)out_res[i].id,
         (double)out_res[i].distance);
     append_enriched_fields_json(
-        &sb, srv->db, out_res[i].id, i, inc_meta, inc_vec, inc_text, true, &enrich);
+        &sb, c->db, out_res[i].id, i, inc_meta, inc_vec, inc_text, true, &enrich);
     nbase_sbuf_append_n(&sb, "}", 1U);
   }
   nbase_sbuf_append(&sb, "]}");
@@ -5778,7 +5782,6 @@ static void handle_rerank(const http_conn_t *c, const char *body, size_t body_le
 }
 
 static void handle_admin_cache(const http_conn_t *c, const char *body, size_t body_len) {
-  nbase_http_server_t *srv = c->srv;
   bool has_max = false;
   uint32_t max_entries = 0U;
   bool do_clear = false;
@@ -5815,10 +5818,10 @@ static void handle_admin_cache(const http_conn_t *c, const char *body, size_t bo
 
   nbase_status_t st = NBASE_OK;
   if (has_max) {
-    st = nbase_cache_configure(srv->db, max_entries);
+    st = nbase_cache_configure(c->db, max_entries);
   }
   if (st == NBASE_OK && do_clear) {
-    st = nbase_cache_clear(srv->db);
+    st = nbase_cache_clear(c->db);
   }
   if (st != NBASE_OK) {
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
@@ -5826,7 +5829,7 @@ static void handle_admin_cache(const http_conn_t *c, const char *body, size_t bo
   }
 
   nbase_stats_t db_st;
-  st = nbase_stats(srv->db, &db_st);
+  st = nbase_stats(c->db, &db_st);
   if (st != NBASE_OK) {
     send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     return;
@@ -5970,6 +5973,505 @@ static bool try_serve_studio_static(const http_conn_t *c, const char *method, co
   return true;
 }
 
+static bool coll_name_valid(const char *name) {
+  if (!name || name[0] == '\0') {
+    return false;
+  }
+  size_t n = strlen(name);
+  if (n > 64U) {
+    return false;
+  }
+  for (size_t i = 0U; i < n; i++) {
+    unsigned char ch = (unsigned char)name[i];
+    if (!(isalnum(ch) || ch == '_' || ch == '-')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static char *coll_path_join(const char *a, const char *b) {
+  size_t al = strlen(a);
+  size_t bl = strlen(b);
+  bool has_sep = (al > 0U && (a[al - 1U] == '/' || a[al - 1U] == '\\'));
+  size_t len = al + (has_sep ? 0U : 1U) + bl + 1U;
+  char *out = (char *)malloc(len);
+  if (!out) {
+    return NULL;
+  }
+  if (has_sep) {
+    snprintf(out, len, "%s%s", a, b);
+  } else {
+    snprintf(out, len, "%s/%s", a, b);
+  }
+  return out;
+}
+
+static bool coll_mkdir_one(const char *dir) {
+#ifdef _WIN32
+  if (_mkdir(dir) == 0 || errno == EEXIST) {
+    return true;
+  }
+#else
+  if (mkdir(dir, 0755) == 0 || errno == EEXIST) {
+    return true;
+  }
+#endif
+  struct stat st;
+  return (stat(dir, &st) == 0 && S_ISDIR(st.st_mode));
+}
+
+static void coll_remove_dir_recursive(const char *dir) {
+  if (!dir || dir[0] == '\0') {
+    return;
+  }
+#ifdef _WIN32
+  char *pattern = coll_path_join(dir, "*");
+  if (pattern) {
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    free(pattern);
+    if (h != INVALID_HANDLE_VALUE) {
+      do {
+        if (strcmp(fd.cFileName, ".") == 0 || strcmp(fd.cFileName, "..") == 0) {
+          continue;
+        }
+        char *child = coll_path_join(dir, fd.cFileName);
+        if (child) {
+          if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            coll_remove_dir_recursive(child);
+          } else {
+            (void)remove(child);
+          }
+          free(child);
+        }
+      } while (FindNextFileA(h, &fd));
+      FindClose(h);
+    }
+  }
+  (void)_rmdir(dir);
+#else
+  DIR *d = opendir(dir);
+  if (d) {
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+        continue;
+      }
+      char *child = coll_path_join(dir, ent->d_name);
+      if (child) {
+        struct stat st;
+        if (stat(child, &st) == 0 && S_ISDIR(st.st_mode)) {
+          coll_remove_dir_recursive(child);
+        } else {
+          (void)unlink(child);
+        }
+        free(child);
+      }
+    }
+    closedir(d);
+  }
+  (void)rmdir(dir);
+#endif
+}
+
+static bool coll_registry_append_locked(
+    nbase_http_server_t *srv,
+    const char *name,
+    nbase_db_t *db,
+    const char *save_dir,
+    bool is_default) {
+  if (srv->collection_count == srv->collection_cap) {
+    size_t new_cap = (srv->collection_cap == 0U) ? 8U : (srv->collection_cap * 2U);
+    http_collection_t *arr = (http_collection_t *)realloc(srv->collections, new_cap * sizeof(*arr));
+    if (!arr) {
+      return false;
+    }
+    srv->collections = arr;
+    srv->collection_cap = new_cap;
+  }
+  char *name_dup = dup_cstr(name);
+  char *dir_dup = (save_dir && save_dir[0] != '\0') ? dup_cstr(save_dir) : NULL;
+  if (!name_dup || (save_dir && save_dir[0] != '\0' && !dir_dup)) {
+    free(name_dup);
+    free(dir_dup);
+    return false;
+  }
+  http_collection_t *slot = &srv->collections[srv->collection_count++];
+  memset(slot, 0, sizeof(*slot));
+  slot->name = name_dup;
+  slot->db = db;
+  slot->save_dir = dir_dup;
+  slot->is_default = is_default;
+  slot->deleting = false;
+  slot->refcount = 0ULL;
+  return true;
+}
+
+static http_collection_t *coll_find_locked(nbase_http_server_t *srv, const char *name, size_t *out_idx) {
+  for (size_t i = 0U; i < srv->collection_count; i++) {
+    if (strcmp(srv->collections[i].name, name) == 0) {
+      if (out_idx) {
+        *out_idx = i;
+      }
+      return &srv->collections[i];
+    }
+  }
+  return NULL;
+}
+
+static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t **out_db, const char **out_dir) {
+  pthread_mutex_lock(&srv->coll_lock);
+  http_collection_t *col = coll_find_locked(srv, name, NULL);
+  if (!col || col->deleting) {
+    pthread_mutex_unlock(&srv->coll_lock);
+    return false;
+  }
+  col->refcount++;
+  *out_db = col->db;
+  *out_dir = col->save_dir;
+  pthread_mutex_unlock(&srv->coll_lock);
+  return true;
+}
+
+static void coll_release(nbase_http_server_t *srv, const char *name) {
+  pthread_mutex_lock(&srv->coll_lock);
+  http_collection_t *col = coll_find_locked(srv, name, NULL);
+  if (col && col->refcount > 0ULL) {
+    col->refcount--;
+    if (col->deleting && col->refcount == 0ULL) {
+      pthread_cond_broadcast(&srv->coll_cond);
+    }
+  }
+  pthread_mutex_unlock(&srv->coll_lock);
+}
+
+static void coll_load_existing(nbase_http_server_t *srv) {
+  if (!srv->collections_root) {
+    return;
+  }
+#ifdef _WIN32
+  char *pattern = coll_path_join(srv->collections_root, "*");
+  if (!pattern) {
+    return;
+  }
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(pattern, &fd);
+  free(pattern);
+  if (h == INVALID_HANDLE_VALUE) {
+    return;
+  }
+  do {
+    if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+      continue;
+    }
+    const char *name = fd.cFileName;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "default") == 0 || !coll_name_valid(name)) {
+      continue;
+    }
+    char *dir = coll_path_join(srv->collections_root, name);
+    if (!dir) {
+      continue;
+    }
+    char *vec = coll_path_join(dir, "vectors.nbv");
+    struct stat st;
+    if (vec && stat(vec, &st) == 0) {
+      nbase_db_t *cdb = NULL;
+      if (nbase_open_wal(dir, &cdb) == NBASE_OK && cdb != NULL) {
+        pthread_mutex_lock(&srv->coll_lock);
+        if (!coll_find_locked(srv, name, NULL)) {
+          if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
+            nbase_close(cdb);
+          }
+        } else {
+          nbase_close(cdb);
+        }
+        pthread_mutex_unlock(&srv->coll_lock);
+      }
+    }
+    free(vec);
+    free(dir);
+  } while (FindNextFileA(h, &fd));
+  FindClose(h);
+#else
+  DIR *d = opendir(srv->collections_root);
+  if (!d) {
+    return;
+  }
+  struct dirent *ent;
+  while ((ent = readdir(d)) != NULL) {
+    const char *name = ent->d_name;
+    if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0 || strcmp(name, "default") == 0 || !coll_name_valid(name)) {
+      continue;
+    }
+    char *dir = coll_path_join(srv->collections_root, name);
+    if (!dir) {
+      continue;
+    }
+    struct stat st_dir;
+    if (stat(dir, &st_dir) == 0 && S_ISDIR(st_dir.st_mode)) {
+      char *vec = coll_path_join(dir, "vectors.nbv");
+      struct stat st_vec;
+      if (vec && stat(vec, &st_vec) == 0) {
+        nbase_db_t *cdb = NULL;
+        if (nbase_open_wal(dir, &cdb) == NBASE_OK && cdb != NULL) {
+          pthread_mutex_lock(&srv->coll_lock);
+          if (!coll_find_locked(srv, name, NULL)) {
+            if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
+              nbase_close(cdb);
+            }
+          } else {
+            nbase_close(cdb);
+          }
+          pthread_mutex_unlock(&srv->coll_lock);
+        }
+      }
+      free(vec);
+    }
+    free(dir);
+  }
+  closedir(d);
+#endif
+}
+
+static void append_collection_json(nbase_sbuf_t *sb, const char *name, bool is_default, nbase_db_t *db) {
+  nbase_stats_t st;
+  memset(&st, 0, sizeof(st));
+  (void)nbase_stats(db, &st);
+  nbase_sbuf_append(sb, "{\"name\":");
+  nbase_sbuf_append_json_str(sb, name);
+  nbase_sbuf_appendf(
+      sb,
+      ",\"dim\":%u,\"metric\":\"%s\",\"count\":%llu,\"active_vectors\":%llu,"
+      "\"memory_bytes\":%llu,\"is_default\":%s}",
+      st.dim,
+      metric_name_str(st.metric),
+      (unsigned long long)st.active_vectors,
+      (unsigned long long)st.active_vectors,
+      (unsigned long long)st.memory_bytes,
+      is_default ? "true" : "false");
+}
+
+static void handle_collections_list(const http_conn_t *c) {
+  nbase_http_server_t *srv = c->srv;
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"collections\":[");
+
+  pthread_mutex_lock(&srv->coll_lock);
+  size_t emitted = 0U;
+  for (size_t i = 0U; i < srv->collection_count; i++) {
+    if (srv->collections[i].deleting) {
+      continue;
+    }
+    if (emitted > 0U) {
+      nbase_sbuf_append(&sb, ",");
+    }
+    append_collection_json(&sb, srv->collections[i].name, srv->collections[i].is_default, srv->collections[i].db);
+    emitted++;
+  }
+  pthread_mutex_unlock(&srv->coll_lock);
+
+  nbase_sbuf_appendf(&sb, "],\"count\":%llu}", (unsigned long long)emitted);
+  send_sbuf_json(c, 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_collections_create(const http_conn_t *c, const char *body, size_t body_len) {
+  nbase_http_server_t *srv = c->srv;
+  nbase_json_t *root = NULL;
+  if (!body || body_len == 0U || nbase_json_parse(body, body_len, &root) != NBASE_OK ||
+      !root || root->type != NBASE_JSON_OBJECT) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid json body");
+    return;
+  }
+
+  const nbase_json_t *jname = nbase_json_obj_get(root, "name");
+  const nbase_json_t *jdim = nbase_json_obj_get(root, "dim");
+  const nbase_json_t *jmetric = nbase_json_obj_get(root, "metric");
+  const nbase_json_t *jcache = nbase_json_obj_get(root, "cacheSize");
+  if (!jcache) {
+    jcache = nbase_json_obj_get(root, "cache_size");
+  }
+
+  if (!jname || jname->type != NBASE_JSON_STRING || !coll_name_valid(jname->str)) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid collection name (use 1-64 chars: A-Z, a-z, 0-9, _, -)");
+    return;
+  }
+
+  uint64_t dim64 = 0ULL;
+  if (!jdim || !parse_json_u64(jdim, &dim64) || dim64 == 0ULL || dim64 > (uint64_t)NBASE_MAX_DIM) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid dim");
+    return;
+  }
+
+  nbase_metric_t metric = NBASE_METRIC_EUCLIDEAN;
+  if (jmetric) {
+    if (jmetric->type != NBASE_JSON_STRING || !parse_metric_str(jmetric->str, &metric)) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid metric");
+      return;
+    }
+  }
+
+  uint64_t cache_cap = 0ULL;
+  if (jcache) {
+    if (!parse_json_u64(jcache, &cache_cap) || cache_cap > (uint64_t)UINT32_MAX) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid cacheSize");
+      return;
+    }
+  }
+
+  char name_buf[65];
+  snprintf(name_buf, sizeof(name_buf), "%s", jname->str);
+  nbase_json_free(root);
+
+  pthread_mutex_lock(&srv->coll_lock);
+  bool exists = (coll_find_locked(srv, name_buf, NULL) != NULL);
+  pthread_mutex_unlock(&srv->coll_lock);
+  if (exists) {
+    send_error_json(c, 409, "collection already exists");
+    return;
+  }
+
+  nbase_config_t cfg = nbase_config_default((uint32_t)dim64);
+  cfg.metric = metric;
+  nbase_db_t *cdb = NULL;
+  nbase_status_t st = nbase_create(&cfg, &cdb);
+  if (st != NBASE_OK) {
+    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    return;
+  }
+  if (cache_cap > 0ULL && nbase_cache_configure(cdb, (uint32_t)cache_cap) != NBASE_OK) {
+    nbase_close(cdb);
+    send_error_json(c, 500, "failed to configure cache");
+    return;
+  }
+
+  char *coll_dir = NULL;
+  if (srv->collections_root) {
+    if (!coll_mkdir_one(srv->collections_root)) {
+      nbase_close(cdb);
+      send_error_json(c, 500, "failed to create collections directory");
+      return;
+    }
+    coll_dir = coll_path_join(srv->collections_root, name_buf);
+    if (!coll_dir || !coll_mkdir_one(coll_dir)) {
+      free(coll_dir);
+      nbase_close(cdb);
+      send_error_json(c, 500, "failed to create collection directory");
+      return;
+    }
+    st = nbase_wal_enable(cdb, coll_dir);
+    if (st != NBASE_OK) {
+      coll_remove_dir_recursive(coll_dir);
+      free(coll_dir);
+      nbase_close(cdb);
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      return;
+    }
+  }
+
+  pthread_mutex_lock(&srv->coll_lock);
+  if (coll_find_locked(srv, name_buf, NULL) != NULL) {
+    pthread_mutex_unlock(&srv->coll_lock);
+    nbase_close(cdb);
+    if (coll_dir) {
+      coll_remove_dir_recursive(coll_dir);
+      free(coll_dir);
+    }
+    send_error_json(c, 409, "collection already exists");
+    return;
+  }
+  bool added = coll_registry_append_locked(srv, name_buf, cdb, coll_dir, false);
+  pthread_mutex_unlock(&srv->coll_lock);
+
+  if (!added) {
+    nbase_close(cdb);
+    if (coll_dir) {
+      coll_remove_dir_recursive(coll_dir);
+      free(coll_dir);
+    }
+    send_error_json(c, 500, "out of memory");
+    return;
+  }
+  free(coll_dir);
+
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"collection\":");
+  append_collection_json(&sb, name_buf, false, cdb);
+  nbase_sbuf_append(&sb, "}");
+  send_sbuf_json(c, 201, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_collection_get(const http_conn_t *c, const char *name) {
+  nbase_http_server_t *srv = c->srv;
+  nbase_db_t *cdb = NULL;
+  const char *cdir = NULL;
+  if (!coll_acquire(srv, name, &cdb, &cdir)) {
+    send_error_json(c, 404, "collection not found");
+    return;
+  }
+  (void)cdir;
+  bool is_def = (strcmp(name, "default") == 0);
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"collection\":");
+  append_collection_json(&sb, name, is_def, cdb);
+  nbase_sbuf_append(&sb, "}");
+  coll_release(srv, name);
+  send_sbuf_json(c, 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_collection_delete(const http_conn_t *c, const char *name) {
+  if (strcmp(name, "default") == 0) {
+    send_error_json(c, 400, "cannot delete default collection");
+    return;
+  }
+  nbase_http_server_t *srv = c->srv;
+  pthread_mutex_lock(&srv->coll_lock);
+  size_t idx = 0U;
+  http_collection_t *col = coll_find_locked(srv, name, &idx);
+  if (!col || col->deleting) {
+    pthread_mutex_unlock(&srv->coll_lock);
+    send_error_json(c, 404, "collection not found");
+    return;
+  }
+  col->deleting = true;
+  while (col->refcount > 0ULL) {
+    pthread_cond_wait(&srv->coll_cond, &srv->coll_lock);
+    col = coll_find_locked(srv, name, &idx);
+    if (!col) {
+      pthread_mutex_unlock(&srv->coll_lock);
+      send_error_json(c, 404, "collection not found");
+      return;
+    }
+  }
+  char *old_name = col->name;
+  nbase_db_t *old_db = col->db;
+  char *old_dir = col->save_dir;
+  for (size_t i = idx + 1U; i < srv->collection_count; i++) {
+    srv->collections[i - 1U] = srv->collections[i];
+  }
+  srv->collection_count--;
+  pthread_mutex_unlock(&srv->coll_lock);
+
+  nbase_close(old_db);
+  if (old_dir) {
+    coll_remove_dir_recursive(old_dir);
+    free(old_dir);
+  }
+  free(old_name);
+  send_json_response(c, 200, "{\"success\":true}", 16U);
+}
+
 static void dispatch_request(
     const http_conn_t *c,
     const char *method,
@@ -5978,6 +6480,77 @@ static void dispatch_request(
     const char *body,
     size_t body_len) {
   nbase_http_server_t *srv = c->srv;
+  if (strcmp(path, "/api/collections") == 0) {
+    if (strcmp(method, "GET") == 0) {
+      handle_collections_list(c);
+      return;
+    }
+    if (strcmp(method, "POST") == 0) {
+      handle_collections_create(c, body, body_len);
+      return;
+    }
+    send_error_json(c, 405, "method not allowed");
+    return;
+  }
+  if (strncmp(path, "/api/collections/", 17U) == 0) {
+    const char *rest = path + 17U;
+    const char *slash = strchr(rest, '/');
+    size_t nlen = slash ? (size_t)(slash - rest) : strlen(rest);
+    if (nlen == 0U || nlen > 64U) {
+      send_error_json(c, 400, "invalid collection name");
+      return;
+    }
+    char cname[65];
+    memcpy(cname, rest, nlen);
+    cname[nlen] = '\0';
+    if (!coll_name_valid(cname)) {
+      send_error_json(c, 400, "invalid collection name");
+      return;
+    }
+    if (!slash || slash[1] == '\0') {
+      if (strcmp(method, "GET") == 0) {
+        handle_collection_get(c, cname);
+        return;
+      }
+      if (strcmp(method, "DELETE") == 0) {
+        handle_collection_delete(c, cname);
+        return;
+      }
+      send_error_json(c, 405, "method not allowed");
+      return;
+    }
+    nbase_db_t *cdb = NULL;
+    const char *cdir = NULL;
+    if (!coll_acquire(srv, cname, &cdb, &cdir)) {
+      send_error_json(c, 404, "collection not found");
+      return;
+    }
+    const char *sub = slash + 1;
+    if (strncmp(sub, "collections", 11U) == 0 && (sub[11] == '\0' || sub[11] == '/')) {
+      coll_release(srv, cname);
+      send_error_json(c, 400, "nested collections are not supported");
+      return;
+    }
+    char rewritten[2048];
+    if (strcmp(sub, "stats") == 0) {
+      snprintf(rewritten, sizeof(rewritten), "/stats");
+    } else if (strcmp(sub, "health") == 0) {
+      snprintf(rewritten, sizeof(rewritten), "/health");
+    } else {
+      int rn = snprintf(rewritten, sizeof(rewritten), "/api/%s", sub);
+      if (rn < 0 || (size_t)rn >= sizeof(rewritten)) {
+        coll_release(srv, cname);
+        send_error_json(c, 414, "uri too long");
+        return;
+      }
+    }
+    http_conn_t cc = *c;
+    cc.db = cdb;
+    cc.save_dir = cdir;
+    dispatch_request(&cc, method, rewritten, query_str, body, body_len);
+    coll_release(srv, cname);
+    return;
+  }
   if (strcmp(path, "/health") == 0) {
     if (strcmp(method, "GET") == 0) {
       handle_health(c);
@@ -6212,13 +6785,13 @@ static void dispatch_request(
     return;
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/save") == 0) {
-    if (!srv->save_dir) {
+    if (!c->save_dir) {
       send_error_json(c, 400, "save_dir is not configured");
       return;
     }
-    nbase_status_t st = nbase_wal_checkpoint(srv->db);
+    nbase_status_t st = nbase_wal_checkpoint(c->db);
     if (st == NBASE_ERR_UNSUPPORTED) {
-      st = nbase_save(srv->db, srv->save_dir);
+      st = nbase_save(c->db, c->save_dir);
     }
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
@@ -6228,7 +6801,7 @@ static void dispatch_request(
     return;
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/checkpoint") == 0) {
-    nbase_status_t st = nbase_wal_checkpoint(srv->db);
+    nbase_status_t st = nbase_wal_checkpoint(c->db);
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     } else {
@@ -6237,7 +6810,7 @@ static void dispatch_request(
     return;
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/compact") == 0) {
-    nbase_status_t st = nbase_compact(srv->db);
+    nbase_status_t st = nbase_compact(c->db);
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     } else {
@@ -6246,7 +6819,7 @@ static void dispatch_request(
     return;
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/rebuild") == 0) {
-    nbase_status_t st = nbase_rebuild_hnsw_mt(srv->db, srv->num_workers);
+    nbase_status_t st = nbase_rebuild_hnsw_mt(c->db, srv->num_workers);
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     } else {
@@ -6277,7 +6850,7 @@ static void dispatch_request(
         return;
       }
       if (strcmp(method, "HEAD") == 0) {
-        bool ex = nbase_contains(srv->db, id);
+        bool ex = nbase_contains(c->db, id);
         send_http_response(c, ex ? 200 : 404, "application/json", "", 0U);
         return;
       }
@@ -6290,7 +6863,7 @@ static void dispatch_request(
         return;
       }
       if (strcmp(method, "DELETE") == 0) {
-        nbase_status_t st = nbase_delete(srv->db, id);
+        nbase_status_t st = nbase_delete(c->db, id);
         if (st != NBASE_OK) {
           send_error_json(c, http_code_for_status(st), nbase_strerror(st));
         } else {
@@ -6303,7 +6876,7 @@ static void dispatch_request(
     }
 
     if (strcmp(slash, "/exists") == 0 && strcmp(method, "GET") == 0) {
-      bool exists = nbase_contains(srv->db, id);
+      bool exists = nbase_contains(c->db, id);
       if (exists) {
         send_json_response(c, 200, "{\"success\":true,\"exists\":true}", 30U);
       } else {
@@ -6325,19 +6898,19 @@ static void dispatch_request(
     }
     if (strcmp(slash, "/metadata") == 0) {
       if (strcmp(method, "HEAD") == 0) {
-        bool ex = nbase_contains(srv->db, id);
+        bool ex = nbase_contains(c->db, id);
         send_http_response(c, ex ? 200 : 404, "application/json", "", 0U);
         return;
       }
       if (strcmp(method, "GET") == 0) {
-        if (!nbase_contains(srv->db, id)) {
+        if (!nbase_contains(c->db, id)) {
           send_error_json(c, 404, nbase_strerror(NBASE_ERR_NOT_FOUND));
           return;
         }
         nbase_sbuf_t sb;
         nbase_sbuf_init(&sb);
         nbase_sbuf_appendf(&sb, "{\"success\":true,\"id\":%llu,\"metadata\":", (unsigned long long)id);
-        append_meta_json(&sb, srv->db, id);
+        append_meta_json(&sb, c->db, id);
         nbase_sbuf_append_n(&sb, "}", 1U);
         send_sbuf_json(c, 200, &sb);
         nbase_sbuf_free(&sb);
@@ -6352,7 +6925,7 @@ static void dispatch_request(
         return;
       }
       if (strcmp(method, "DELETE") == 0) {
-        nbase_status_t st = nbase_delete_meta(srv->db, id);
+        nbase_status_t st = nbase_delete_meta(c->db, id);
         if (st != NBASE_OK) {
           send_error_json(c, http_code_for_status(st), nbase_strerror(st));
         } else {
@@ -6366,20 +6939,20 @@ static void dispatch_request(
     if (strcmp(slash, "/text") == 0) {
       if (strcmp(method, "HEAD") == 0) {
         size_t tlen = 0U;
-        bool ex = nbase_contains(srv->db, id) &&
-                  nbase_get_text(srv->db, id, NULL, 0U, &tlen) == NBASE_OK;
+        bool ex = nbase_contains(c->db, id) &&
+                  nbase_get_text(c->db, id, NULL, 0U, &tlen) == NBASE_OK;
         send_http_response(c, ex ? 200 : 404, "application/json", "", 0U);
         return;
       }
       if (strcmp(method, "GET") == 0) {
-        if (!nbase_contains(srv->db, id)) {
+        if (!nbase_contains(c->db, id)) {
           send_error_json(c, 404, nbase_strerror(NBASE_ERR_NOT_FOUND));
           return;
         }
         nbase_sbuf_t sb;
         nbase_sbuf_init(&sb);
         nbase_sbuf_appendf(&sb, "{\"success\":true,\"id\":%llu,\"text\":", (unsigned long long)id);
-        append_text_json(&sb, srv->db, id);
+        append_text_json(&sb, c->db, id);
         nbase_sbuf_append_n(&sb, "}", 1U);
         send_sbuf_json(c, 200, &sb);
         nbase_sbuf_free(&sb);
@@ -6390,7 +6963,7 @@ static void dispatch_request(
         return;
       }
       if (strcmp(method, "DELETE") == 0) {
-        nbase_status_t st = nbase_delete_text(srv->db, id);
+        nbase_status_t st = nbase_delete_text(c->db, id);
         if (st != NBASE_OK) {
           send_error_json(c, http_code_for_status(st), nbase_strerror(st));
         } else {
@@ -6549,7 +7122,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
 
   char *cbuf = malloc(NBASE_HTTP_MAX_HDR + 1U);
   if (!cbuf) {
-    http_conn_t err_c = {srv, fd, false};
+    http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
     send_error_json(&err_c, 500, "out of memory");
     return;
   }
@@ -6574,7 +7147,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
     }
 
     if (hdr_end == NULL) {
-      http_conn_t err_c = {srv, fd, false};
+      http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
       send_error_json(&err_c, 400, "request header too large or malformed");
       need_linger = true;
       break;
@@ -6585,7 +7158,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
 
     char *line_end = strstr(cbuf, "\r\n");
     if (!line_end || line_end > hdr_end) {
-      http_conn_t err_c = {srv, fd, false};
+      http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
       send_error_json(&err_c, 400, "malformed request line");
       need_linger = true;
       break;
@@ -6596,7 +7169,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
     char target[2048];
     char version[16];
     if (sscanf(cbuf, "%15s %2047s %15s", method, target, version) != 3) {
-      http_conn_t err_c = {srv, fd, false};
+      http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
       send_error_json(&err_c, 400, "malformed request line");
       need_linger = true;
       break;
@@ -6639,7 +7212,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
         }
         if (strcasecmp(cur, "Content-Length") == 0) {
           if (has_content_length) {
-            http_conn_t err_c = {srv, fd, false};
+            http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
             send_error_json(&err_c, 400, "duplicate Content-Length header");
             need_linger = true;
             goto done;
@@ -6651,13 +7224,13 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
             vlen--;
           }
           if (!parse_u64_str(val, vlen, &cl64)) {
-            http_conn_t err_c = {srv, fd, false};
+            http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
             send_error_json(&err_c, 400, "invalid Content-Length");
             need_linger = true;
             goto done;
           }
           if (cl64 > (uint64_t)srv->max_body_bytes) {
-            http_conn_t err_c = {srv, fd, false};
+            http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
             send_error_json(&err_c, 413, "payload too large");
             need_linger = true;
             goto done;
@@ -6665,7 +7238,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
           content_length = (size_t)cl64;
         } else if (strcasecmp(cur, "Authorization") == 0) {
           if (has_authorization) {
-            http_conn_t err_c = {srv, fd, false};
+            http_conn_t err_c = {srv, fd, false, srv->db, srv->save_dir};
             send_error_json(&err_c, 400, "duplicate Authorization header");
             need_linger = true;
             goto done;
@@ -6696,7 +7269,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
       keep_alive = false;
     }
 
-    http_conn_t c = {srv, fd, keep_alive};
+    http_conn_t c = {srv, fd, keep_alive, srv->db, srv->save_dir};
     if (has_chunked) {
       c.keep_alive = false;
       send_error_json(&c, 400, "chunked transfer encoding not supported");
@@ -7055,6 +7628,8 @@ nbase_status_t nbase_http_server_start(
   pthread_mutex_init(&srv->rl_lock, NULL);
   pthread_mutex_init(&srv->lat_lock, NULL);
   pthread_mutex_init(&srv->q_lock, NULL);
+  pthread_mutex_init(&srv->coll_lock, NULL);
+  pthread_cond_init(&srv->coll_cond, NULL);
   pthread_cond_init(&srv->q_not_empty, NULL);
   pthread_cond_init(&srv->q_not_full, NULL);
 
@@ -7068,6 +7643,11 @@ nbase_status_t nbase_http_server_start(
   if (eff.save_dir && eff.save_dir[0] != '\0') {
     srv->save_dir = dup_cstr(eff.save_dir);
     if (!srv->save_dir) {
+      nbase_http_server_stop(srv);
+      return NBASE_ERR_NOMEM;
+    }
+    srv->collections_root = coll_path_join(srv->save_dir, "collections");
+    if (!srv->collections_root) {
       nbase_http_server_stop(srv);
       return NBASE_ERR_NOMEM;
     }
@@ -7086,6 +7666,15 @@ nbase_status_t nbase_http_server_start(
       return NBASE_ERR_NOMEM;
     }
   }
+
+  pthread_mutex_lock(&srv->coll_lock);
+  bool def_ok = coll_registry_append_locked(srv, "default", srv->db, srv->save_dir, true);
+  pthread_mutex_unlock(&srv->coll_lock);
+  if (!def_ok) {
+    nbase_http_server_stop(srv);
+    return NBASE_ERR_NOMEM;
+  }
+  coll_load_existing(srv);
 
   for (uint32_t t = 0U; t < workers; t++) {
     if (pthread_create(&srv->worker_threads[t], NULL, worker_loop, srv) != 0) {
@@ -7168,11 +7757,32 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   }
 #endif
 
+  pthread_mutex_lock(&srv->coll_lock);
+  for (size_t i = 0U; i < srv->collection_count; i++) {
+    http_collection_t *col = &srv->collections[i];
+    if (!col->is_default && col->db != NULL) {
+      if (col->save_dir != NULL) {
+        (void)nbase_wal_checkpoint(col->db);
+      }
+      nbase_close(col->db);
+    }
+    free(col->name);
+    free(col->save_dir);
+  }
+  free(srv->collections);
+  srv->collections = NULL;
+  srv->collection_count = 0U;
+  srv->collection_cap = 0U;
+  pthread_mutex_unlock(&srv->coll_lock);
+
   pthread_cond_destroy(&srv->q_not_full);
   pthread_cond_destroy(&srv->q_not_empty);
+  pthread_cond_destroy(&srv->coll_cond);
+  pthread_mutex_destroy(&srv->coll_lock);
   pthread_mutex_destroy(&srv->q_lock);
   pthread_mutex_destroy(&srv->lat_lock);
   pthread_mutex_destroy(&srv->rl_lock);
+  free(srv->collections_root);
   free(srv->worker_threads);
   free(srv->api_key);
   free(srv->save_dir);

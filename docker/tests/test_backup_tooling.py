@@ -38,7 +38,7 @@ class _StatefulMockServer:
         self,
         dim: int = 3,
         metric: str = "cosine",
-        version: str = "1.25.0",
+        version: str = "1.26.0",
         api_key: str = "",
     ) -> None:
         self.dim = dim
@@ -230,7 +230,7 @@ class ManifestTests(unittest.TestCase):
             "format": "nbase-ndjson-backup",
             "format_version": 1,
             "created_at": "2026-12-15T12:00:00+00:00",
-            "server_version": "1.25.0",
+            "server_version": "1.26.0",
             "dimension": 3,
             "metric": "cosine",
             "vectors": 2,
@@ -263,7 +263,7 @@ class ManifestTests(unittest.TestCase):
 
 class BackupVerifyRestoreEndToEndTests(unittest.TestCase):
     def test_full_roundtrip_backup_verify_restore_and_upsert(self) -> None:
-        source = _StatefulMockServer(dim=3, metric="cosine", version="1.25.0", api_key="top-secret")
+        source = _StatefulMockServer(dim=3, metric="cosine", version="1.26.0", api_key="top-secret")
         target = _StatefulMockServer(dim=3, metric="euclidean", version="1.24.0", api_key="top-secret")
         try:
             source.records = {
@@ -299,7 +299,7 @@ class BackupVerifyRestoreEndToEndTests(unittest.TestCase):
                 self.assertEqual(manifest["vectors"], 3)
                 self.assertEqual(manifest["dimension"], 3)
                 self.assertEqual(manifest["metric"], "cosine")
-                self.assertEqual(manifest["server_version"], "1.25.0")
+                self.assertEqual(manifest["server_version"], "1.26.0")
 
                 # Verify valid backup + manifest
                 v_res = _run_script("verify.py", [str(backup_file)])
@@ -309,7 +309,7 @@ class BackupVerifyRestoreEndToEndTests(unittest.TestCase):
                 # Restore to clean target (add mode) with differing version/metric emits warnings cleanly
                 r_res = _run_script("restore.py", [target.base_url, str(backup_file)], env=env)
                 self.assertEqual(r_res.returncode, 0, r_res.stderr)
-                self.assertIn("Warning: backup came from nbase 1.25.0", r_res.stderr)
+                self.assertIn("Warning: backup came from nbase 1.26.0", r_res.stderr)
                 self.assertIn("Warning: backup metric is cosine", r_res.stderr)
                 self.assertEqual(target.records, source.records)
 
@@ -519,7 +519,7 @@ class VerifyAndRestoreEdgeTests(unittest.TestCase):
                 "format": "nbase-ndjson-backup",
                 "format_version": 1,
                 "created_at": "2026-12-15T12:00:00+00:00",
-                "server_version": "1.25.0",
+                "server_version": "1.26.0",
                 "dimension": 2,
                 "metric": "cosine",
                 "vectors": 1,

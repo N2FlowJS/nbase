@@ -1,8 +1,8 @@
-# nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.25.0)
+# nbase / libnbase (Pure C11 / C++17 Vector, Graph & Full-Text Engine — v1.26.0)
 
 `nbase` is a standalone, zero-dependency, pure-C11 (with header-only C++17 RAII wrapper [`include/nbase.hpp`](include/nbase.hpp)) embedded vector, metadata, graph, and full-text database engine (`libnbase.a` / `libnbase.so`), persistent HTTP/1.1 Keep-Alive REST daemon (`nbased`), and streaming NDJSON CLI (`nbase-cli`) with AVX2/NEON SIMD distance & quantization kernels, flat `mmap` storage, CRC32 Write-Ahead Log recovery, thread-safe LRU query result cache, typed binary metadata filtering & batch/filter deletion, DB-integrated & partitioned BM25 full-text + Hybrid RRF batch search, Dynamic Online Clustered Vector DB (`.nbcl`), IVF-PQ (parallel batch encoding), PQ, SIMD SQ8 (AVX2 encode/decode/distance), 1-bit Binary Quantization (`BQ`), multi-probe LSH, lock-striped parallel HNSW build & search, deterministic parallel K-Means++, MMR & metadata-weighted reranking, filtered k-NN graph & Union-Find community analytics, multi-partition durable LRU storage with full batch/rerank/graph parity & `memory_bytes` telemetry, Prometheus P50/P95/P99 `/metrics`, CORS & rate limiting, strict RFC 8259 JSON, installable `pkg-config` packaging, and native Docker deployment.
 
-## Architecture & Core Features (`v1.25.0`)
+## Architecture & Core Features (`v1.26.0`)
 
 - **C11 Public API** ([`include/nbase.h`](include/nbase.h)):
   - Single-DB handle (`nbase_db_t`): `create`, `open`, `open_mmap`, `open_wal`, `wal_enable`, `wal_checkpoint`, `save`, `close`, `add`, `add_batch`, `upsert`, `upsert_batch`, `delete`, `delete_batch`, `delete_by_filter`, `get`, `get_batch`, `contains`, `count`, `list_ids`, `set_meta`, `set_meta_batch`, `update_meta`, `update_meta_batch`, `delete_meta`, `delete_meta_batch`, `set_text`, `set_text_batch`, `delete_text`, `delete_text_batch`, `search`, `search_radius`, `search_radius_batch`, `find_similar`, `find_similar_batch`, `search_batch`, `search_text`, `search_text_batch`, `search_hybrid`, `search_hybrid_batch`, `rebuild_hnsw`, `rebuild_hnsw_mt`, `compact`, `cache_configure`, `cache_clear`, `stats` (with `text_docs`, `memory_bytes`, `cache_capacity`, `cache_entries`, `cache_hits`, `cache_misses`).
@@ -33,7 +33,7 @@
 ## Building, Installing & Testing
 
 ```bash
-# Release build & install (builds libnbase.a, libnbase.so.1 -> libnbase.so.1.25.0, nbased, nbase-cli, test_nbase, bench_nbase, libnbase.pc, nbase.hpp)
+# Release build & install (builds libnbase.a, libnbase.so.1 -> libnbase.so.1.26.0, nbased, nbase-cli, test_nbase, bench_nbase, libnbase.pc, nbase.hpp)
 cmake -S . -B /tmp/nbase-release -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/nbase-release -j
 ctest --test-dir /tmp/nbase-release --output-on-failure

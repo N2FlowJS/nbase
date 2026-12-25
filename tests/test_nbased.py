@@ -2293,6 +2293,130 @@ class NbasedIntegrationTests(unittest.TestCase):
             self.assertEqual(cnt["count"], 0)
             self.assertEqual(proc.stop(signal.SIGTERM), 0, msg=proc.stderr)
 
+    def test_multi_collection_different_dims_and_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with NbasedProcess(["--dim", "3", "--data-dir", tmpdir]) as proc:
+                port = proc.wait_ready()
+
+                code, _, listed = request_json(port, "GET", "/api/collections")
+                self.assertEqual(code, 200)
+                self.assertEqual(listed["count"], 1)
+                self.assertEqual(listed["collections"][0]["name"], "default")
+                self.assertEqual(listed["collections"][0]["dim"], 3)
+
+                code, _, created = request_json(
+                    port,
+                    "POST",
+                    "/api/collections",
+                    payload={"name": "qwen", "dim": 5, "metric": "cosine"},
+                )
+                self.assertEqual(code, 201)
+                self.assertEqual(created["collection"]["name"], "qwen")
+                self.assertEqual(created["collection"]["dim"], 5)
+                self.assertEqual(created["collection"]["metric"], "cosine")
+
+                code, _, dup = request_json(
+                    port,
+                    "POST",
+                    "/api/collections",
+                    payload={"name": "qwen", "dim": 5},
+                )
+                self.assertEqual(code, 409)
+
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/collections",
+                    payload={"name": "bad/name", "dim": 4},
+                )
+                self.assertEqual(code, 400)
+
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/collections/qwen/collections",
+                    payload={"name": "nested", "dim": 4},
+                )
+                self.assertEqual(code, 400)
+
+                # Insert into default (dim=3) and qwen (dim=5)
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors",
+                    payload={"id": 1, "vector": [1.0, 0.0, 0.0], "text": "default three dim"},
+                )
+                self.assertEqual(code, 201)
+
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/collections/qwen/vectors",
+                    payload={"id": 100, "vector": [1.0, 0.0, 0.0, 0.5, 0.25], "text": "qwen five dim"},
+                )
+                self.assertEqual(code, 201)
+
+                # Dimension mismatch rejected per collection
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/vectors",
+                    payload={"id": 2, "vector": [1.0, 0.0, 0.0, 0.5, 0.25]},
+                )
+                self.assertEqual(code, 400)
+
+                code, _, _ = request_json(
+                    port,
+                    "POST",
+                    "/api/collections/qwen/vectors",
+                    payload={"id": 101, "vector": [1.0, 0.0, 0.0]},
+                )
+                self.assertEqual(code, 400)
+
+                # Search & stats scoped to collection
+                code, _, qstats = request_json(port, "GET", "/api/collections/qwen/stats")
+                self.assertEqual(code, 200)
+                self.assertEqual(qstats["dim"], 5)
+                self.assertEqual(qstats["active_vectors"], 1)
+
+                code, _, qres = request_json(
+                    port,
+                    "POST",
+                    "/api/collections/qwen/search",
+                    payload={"query": [1.0, 0.0, 0.0, 0.5, 0.25], "k": 1, "includeText": True},
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(qres["results"][0]["id"], 100)
+                self.assertEqual(qres["results"][0]["text"], "qwen five dim")
+
+                # Cannot delete default
+                code, _, _ = request_json(port, "DELETE", "/api/collections/default")
+                self.assertEqual(code, 400)
+
+                self.assertEqual(proc.stop(signal.SIGTERM), 0, msg=proc.stderr)
+
+            # Restart and verify auto-discovery & persistence of qwen collection
+            with NbasedProcess(["--dim", "3", "--data-dir", tmpdir]) as proc2:
+                port2 = proc2.wait_ready()
+                code, _, listed2 = request_json(port2, "GET", "/api/collections")
+                self.assertEqual(code, 200)
+                names = {c["name"] for c in listed2["collections"]}
+                self.assertEqual(names, {"default", "qwen"})
+
+                code, _, rec = request_json(
+                    port2, "GET", "/api/collections/qwen/vectors/100?includeText=true"
+                )
+                self.assertEqual(code, 200)
+                self.assertEqual(rec["text"], "qwen five dim")
+
+                code, _, _ = request_json(port2, "DELETE", "/api/collections/qwen")
+                self.assertEqual(code, 200)
+
+                code, _, _ = request_json(port2, "GET", "/api/collections/qwen")
+                self.assertEqual(code, 404)
+
+                self.assertEqual(proc2.stop(signal.SIGTERM), 0, msg=proc2.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

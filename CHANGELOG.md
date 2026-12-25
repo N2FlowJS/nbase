@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0] - 2026-12-25
+
+### Added
+- **Multi-Collection Support (Multiple Dimensions in One `nbased` Instance)**:
+  - New collection management REST API in `src/http_server.c`: `GET /api/collections`, `POST /api/collections` (`{ name, dim, metric, cacheSize }`), `GET /api/collections/:name`, and `DELETE /api/collections/:name` (with refcounted safe concurrent deletion).
+  - Full route prefixing for `/api/collections/:name/*` (including `/stats`, `/vectors`, `/search`, `/search/hybrid`, `/search/text`, `/admin/*`) reusing existing handlers with zero duplication, while `/api/*` continues targeting `default` for 100% backward compatibility.
+  - Automatic persistent storage under `<data-dir>/collections/<name>/` and auto-discovery on server restart.
+  - **nbase Studio** collection selector, create-collection modal (custom name, `dim`, `metric`), and delete action in `studio/`.
+  - Added integration test `test_multi_collection_different_dims_and_restart` in `tests/test_nbased.py`.
+
 ## [1.25.0] - 2026-12-25
 
 ### Added & Changed

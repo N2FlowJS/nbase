@@ -318,3 +318,8 @@ th{text-align:left}
 .api-submit-row .search-submit{margin-top:0;flex:1}
 .api-submit-row .toolbar-button{height:32px;white-space:nowrap}
 @media(max-width:480px){.metrics-panel{padding:13px}}
+.collection-bar{display:flex;align-items:center;gap:6px;padding:0 4px 8px}
+.collection-select{flex:1;min-width:0;height:34px;border:1px solid #d9dee7;border-radius:9px;background:#fff;color:#1e293b;padding:0 8px;font:500 13px/1 'DM Sans',sans-serif;outline:none}
+.collection-select:focus{border-color:#5b6ef5;box-shadow:0 0 0 3px rgba(91,110,245,.12)}
+.collection-add-btn,.collection-del-btn{width:32px;height:32px;flex:0 0 32px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+.collection-del-btn:hover{color:#dc2626;border-color:#fecaca;background:#fef2f2}

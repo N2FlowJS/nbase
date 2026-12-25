@@ -88,7 +88,7 @@ jobs:
           mkdir -p dist-win64
           cpack --config build-win64/CPackConfig.cmake -B dist-win64
           VER="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_REF_NAME" = "main" ]; then VER="1.25.0"; fi
+          if [ "$GITHUB_REF_NAME" = "main" ]; then VER="1.26.0"; fi
           rm -rf win64-stage win64-stage-raw
           mkdir -p win64-stage
           unzip -q dist-win64/*.zip -d win64-stage-raw
@@ -127,8 +127,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v1.25.0' || github.ref_name }}
-          name: ${{ github.ref_name == 'main' && 'nbase v1.25.0 (Trial)' || format('nbase {0}', github.ref_name) }}
+          tag_name: ${{ github.ref_name == 'main' && 'v1.26.0' || github.ref_name }}
+          name: ${{ github.ref_name == 'main' && 'nbase v1.26.0 (Trial)' || format('nbase {0}', github.ref_name) }}
           prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |

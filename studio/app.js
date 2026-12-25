@@ -82,7 +82,7 @@
       return text + decoder.decode();
     } finally { signal?.removeEventListener('abort', abortRead); reader.releaseLock(); }
   }
-  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, filterDeleteTimer: null, filterDeleteRequest: 0, filterDeleteController: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map(), toolMode: 'distance', toolRequest: 0, toolController: null };
+  const state = { base: readLocalStorage('nbase-studio-url') || window.location.origin, key: readSessionKey(), profiles: loadConnectionProfiles(), activeProfileId: '', collections: [], activeCollection: readLocalStorage('nbase-studio-collection') || 'default', stats: null, telemetryHistory: [], activeTask: null, overviewRequest: 0, vectorRequest: 0, searchRequest: 0, searchController: null, graphRequest: 0, graphController: null, batchRequest: 0, batchController: null, apiExplorerRequest: 0, apiExplorerController: null, apiResponseRaw: '', apiResponsePretty: false, editRequest: 0, connectionGeneration: 0, settingsRequest: 0, offset: 0, limit: 6, total: 0, results: [], selectedIds: new Set(), editingRecord: null, editingMetadataRaw: '', searchMode: 'vector', searchOffset: 0, searchTotal: 0, searchLimit: 100, metrics: null, graphMode: 'relationships', filterTimer: null, filterDeleteTimer: null, filterDeleteRequest: 0, filterDeleteController: null, includeMetadata: false, includeText: false, toastTimer: null, communityGroups: [], communityCount: 0, communityPage: 0, communityIdPages: new Map(), toolMode: 'distance', toolRequest: 0, toolController: null };
   const searchButtonLabel = (mode) => mode === 'text' ? 'Search text' : mode === 'hybrid' ? 'Hybrid search' : mode === 'metadata' ? 'Find records' : mode === 'radius' ? 'Radius search' : 'Search vectors';
   const matchingProfiles = state.profiles.filter((profile) => profile.base === state.base);
   state.activeProfileId = matchingProfiles.length === 1 ? matchingProfiles[0].id : '';
@@ -102,12 +102,20 @@
     }
     return body;
   };
+  function rewriteCollectionPath(path) {
+    const col = state.activeCollection || 'default';
+    if (!col || col === 'default') return path;
+    if (path === '/stats' || path.startsWith('/stats?')) return `/api/collections/${encodeURIComponent(col)}/${path.slice(1)}`;
+    if (path.startsWith('/api/') && !path.startsWith('/api/collections')) return `/api/collections/${encodeURIComponent(col)}/${path.slice(5)}`;
+    return path;
+  }
   const api = async (path, options = {}) => {
     const generation = state.connectionGeneration;
     const taskSignal = options.task?.controller.signal; const { task, ...requestOptions } = options;
     const staleError = () => { const error = new Error('Connection changed while this request was in progress.'); error.name = 'AbortError'; return error; };
     try {
-      const result = await requestAt(state.base, state.key, path, { ...requestOptions, ...(taskSignal ? { signal: taskSignal } : {}) });
+      const targetPath = rewriteCollectionPath(path);
+      const result = await requestAt(state.base, state.key, targetPath, { ...requestOptions, ...(taskSignal ? { signal: taskSignal } : {}) });
       if (generation !== state.connectionGeneration) throw staleError();
       return result;
     } catch (error) { if (generation !== state.connectionGeneration) throw staleError(); throw error; }
@@ -395,9 +403,40 @@
     $('#distance-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('cpu')}</span><strong>Distance calculator ready</strong><span>Paste a query and one or more candidate vectors.</span></div>`;
     $('#rerank-results').innerHTML = `<div class="results-placeholder"><span class="placeholder-icon">${icon('activity')}</span><strong>Rerank playground ready</strong><span>Paste candidates with their current distances.</span></div>`;
   }
+  function renderCollectionSelect() {
+    const sel = $('#collection-select');
+    const delBtn = $('#delete-collection-btn');
+    if (!sel) return;
+    const list = state.collections.length ? state.collections : [{ name: 'default', dim: state.stats?.dim || 0, metric: state.stats?.metric || '' }];
+    sel.innerHTML = list.map((c) => {
+      const label = c.dim ? `${c.name} (${c.dim}d)` : c.name;
+      return `<option value="${escapeHtml(c.name)}">${escapeHtml(label)}</option>`;
+    }).join('');
+    if (!list.some((c) => c.name === state.activeCollection)) state.activeCollection = 'default';
+    sel.value = state.activeCollection;
+    if (delBtn) delBtn.hidden = state.activeCollection === 'default';
+  }
+  async function loadCollections(signal) {
+    try {
+      const data = await requestAt(state.base, state.key, '/api/collections', { signal });
+      if (data?.success && Array.isArray(data.collections)) {
+        state.collections = data.collections;
+        if (!state.collections.some((c) => c.name === state.activeCollection)) {
+          state.activeCollection = 'default';
+          try { localStorage.setItem('nbase-studio-collection', 'default'); } catch {}
+        }
+        renderCollectionSelect();
+      }
+    } catch {
+      state.collections = [];
+      state.activeCollection = 'default';
+      renderCollectionSelect();
+    }
+  }
   async function loadOverview() {
     const request = ++state.overviewRequest;
     try {
+      await loadCollections();
       const [health, stats] = await withRequestTimeout((signal) => Promise.all([api('/health', { signal }), api('/stats', { signal })]), 'Server status check');
       if (request !== state.overviewRequest) return;
       validateStats(stats);
@@ -2094,6 +2133,64 @@
       return;
     }
     if (event.key === 'Escape' && openBackdrop) { if (!state.activeTask) { event.preventDefault(); closeModal(openBackdrop.id); } }
+  });
+  $('#collection-select')?.addEventListener('change', async (event) => {
+    const next = event.target.value || 'default';
+    state.activeCollection = next;
+    state.offset = 0;
+    state.selectedIds.clear();
+    try { localStorage.setItem('nbase-studio-collection', next); } catch {}
+    renderCollectionSelect();
+    await loadOverview();
+    toast(`Switched to collection "${next}"`);
+  });
+  const closeCollectionModal = () => closeModal('collection-modal');
+  $('#open-collection-modal')?.addEventListener('click', () => {
+    $('#col-status').textContent = '';
+    $('#col-name').value = '';
+    openModal('collection-modal');
+    setTimeout(() => $('#col-name')?.focus(), 40);
+  });
+  $('#close-collection-modal')?.addEventListener('click', closeCollectionModal);
+  $('#cancel-collection-modal')?.addEventListener('click', closeCollectionModal);
+  $('#collection-form')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const name = $('#col-name').value.trim();
+    const dim = Number($('#col-dim').value);
+    const metric = $('#col-metric').value;
+    const statusEl = $('#col-status');
+    statusEl.textContent = 'Creating…';
+    try {
+      await requestAt(state.base, state.key, '/api/collections', {
+        method: 'POST',
+        body: JSON.stringify({ name, dim, metric }),
+      });
+      state.activeCollection = name;
+      state.offset = 0;
+      state.selectedIds.clear();
+      try { localStorage.setItem('nbase-studio-collection', name); } catch {}
+      closeCollectionModal();
+      await loadOverview();
+      toast(`Collection "${name}" (${dim}d, ${metric}) created`);
+    } catch (error) {
+      statusEl.textContent = error.message || 'Failed to create collection';
+    }
+  });
+  $('#delete-collection-btn')?.addEventListener('click', async () => {
+    const name = state.activeCollection;
+    if (!name || name === 'default') return;
+    if (!window.confirm(`Delete collection "${name}" and all of its vectors permanently?`)) return;
+    try {
+      await requestAt(state.base, state.key, `/api/collections/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      state.activeCollection = 'default';
+      state.offset = 0;
+      state.selectedIds.clear();
+      try { localStorage.setItem('nbase-studio-collection', 'default'); } catch {}
+      await loadOverview();
+      toast(`Collection "${name}" deleted`);
+    } catch (error) {
+      toast(error.message || 'Failed to delete collection');
+    }
   });
   setInterval(() => { if (document.visibilityState === 'visible') loadOverview(); }, 30000);
   if (storageUnavailable) toast('Browser storage is unavailable. Studio will use this tab’s default connection settings.');
