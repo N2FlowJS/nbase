@@ -397,7 +397,10 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) (void)parse_url(argv[++i]);
     else if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) snprintf(g_api_key, sizeof(g_api_key), "%s", argv[++i]);
-    else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+    else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
+      printf("nbase-mcp 1.33.0\n");
+      return 0;
+    } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
       fprintf(stderr, "nbase-mcp — MCP stdio server for nbase\nUsage: %s [--url http://127.0.0.1:1307] [--api-key <key>]\n", argv[0]);
       return 0;
     }
