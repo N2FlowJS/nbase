@@ -410,7 +410,7 @@ int main(int argc, char **argv) {
     if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) (void)parse_url(argv[++i]);
     else if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) snprintf(g_api_key, sizeof(g_api_key), "%s", argv[++i]);
     else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
-      printf("nbase-mcp 1.33.0\n");
+      printf("nbase-mcp %d.%d.%d\n", NBASE_VERSION_MAJOR, NBASE_VERSION_MINOR, NBASE_VERSION_PATCH);
       return 0;
     } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
       fprintf(stderr, "nbase-mcp — MCP stdio server for nbase\nUsage: %s [--url http://127.0.0.1:1307] [--api-key <key>]\n", argv[0]);
@@ -427,8 +427,11 @@ int main(int argc, char **argv) {
     if (strcmp(method, "initialize") == 0) {
       printf(
           "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"protocolVersion\":\"2024-11-05\","
-          "\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"nbase-mcp\",\"version\":\"1.33.0\"}}}\n",
-          id_raw);
+          "\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"nbase-mcp\",\"version\":\"%d.%d.%d\"}}}\n",
+          id_raw,
+          NBASE_VERSION_MAJOR,
+          NBASE_VERSION_MINOR,
+          NBASE_VERSION_PATCH);
       fflush(stdout);
     } else if (strcmp(method, "ping") == 0) {
       printf("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{}}\n", id_raw);

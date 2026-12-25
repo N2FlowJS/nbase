@@ -8,12 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Pure C11 MCP Server (`apps/nbase_mcp.c`, `.agents/skills/nbase-mcp/SKILL.md`)**: Added zero-dependency stdio JSON-RPC `2024-11-05` MCP server (`nbase-mcp`) exposing 10 agent memory tools (`nbase_health`, `nbase_stats`, `nbase_remember`, `nbase_search_text`, `nbase_search_vector`, `nbase_search_hybrid`, `nbase_get_related`, `nbase_get_vector`, `nbase_delete_vector`, `nbase_save`) plus an Agent Skill guide.
+- **Pure C11 MCP Server (`apps/nbase_mcp.c`, `.agents/skills/nbase-mcp/SKILL.md`, `tests/test_nbase_mcp.cmake`)**: Added zero-dependency stdio JSON-RPC `2024-11-05` MCP server (`nbase-mcp`) exposing 14 agent memory & admin tools (`nbase_health`, `nbase_stats`, `nbase_remember`, `nbase_search_text`, `nbase_search_vector`, `nbase_search_hybrid`, `nbase_get_related`, `nbase_get_vector`, `nbase_delete_vector`, `nbase_count`, `nbase_save`, `nbase_compact`, `nbase_checkpoint`, `nbase_rebuild_hnsw`), `--version` flag, cross-platform CMake smoke test (`nbase_mcp_smoke`), CPack/Windows installer packaging with PE VersionInfo, and an Agent Skill guide.
 - **Bilingual Wiki Search Suite (`tests/test_wiki_search.c`)**: Added pure C11 EN/VI Wikipedia search & multi-precision test suite (32 articles; Recall@5 `FP32=1.000`, `SQ8=0.980`, `BQ=0.480`).
 - **Hugging Face Wikipedia Benchmark (`tools/nbase_hf_bench.c`)**: Added pure C11 benchmark pulling real Wikipedia datasets & calling Ollama/Docker Model Runner OpenAI-compatible `/embeddings` with UTF-8 safe truncation and live progress output.
 - **Linux Studio Vector Card List (`apps/linux-studio/`)**: Upgraded the Vectors tab to a full-width card list matching Web Studio (ID, vector preview badge, UTF-8 text preview, metadata summary, double-click detail dialog).
 - **Overview KPIs & Index Stats (`apps/linux-studio/`, `apps/win-studio/`)**: Matched the Overview tab on both Linux GTK3 and Win32 Native Studios to Web Studio (4 KPI stat cards, `HNSW Nodes`/`HNSW Deleted`/`Cache Capacity`, Cache Hit Rate & Slot Utilization progress bars).
-- **GitHub Pages Landing Page (`docs/index.html`, `docs/docs.html`)**: Added a zero-dependency Light/Dark landing page matching `nflow v2.0` while preserving Docsify documentation at `docs/docs.html`.
+- **GitHub Pages Landing & Docs (`docs/index.html`, `docs/docs.html`, `docs/fonts/`)**: Added a zero-dependency Light/Dark landing page matching `nflow v2.0`, rewrote `docs/docs.html` as a zero-dependency inline Markdown viewer (no Docsify, no CDN), and bundled offline `Prompt` fonts.
 
 ### Changed
 - **Benchmarks Documentation (`docs/benchmarks.md`)**: Recorded live Hugging Face Wikipedia multi-precision Recall@k results (200×384d MiniLM and EN/VI 1024d `qwen3-embedding:0.6b`).
