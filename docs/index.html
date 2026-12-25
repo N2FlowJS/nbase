@@ -1,52 +1,223 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <title>NBase Documentation</title>
-  <link rel="icon" type="image/svg+xml" href="./assets/nbase.svg">
-  <link rel="icon" type="image/png" href="./assets/nbase.png">
-  <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1" />
-  <meta name="description" content="Description">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0">
-  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify@4/lib/themes/vue.css">
-  <link rel="stylesheet" href="//cdn.jsdelivr.net/npm/docsify-table-helper@0.1.1/dist/docsify-table.min.css">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nbase — Pure C11 Vector, BM25 &amp; Hybrid Search Database</title>
+  <meta name="description" content="Ultra-lightweight pure C11 embedded and server vector database with HNSW, IVF-PQ, SQ8/BQ quantization, BM25 full-text, RRF hybrid ranking, and native Studios." />
+  <link rel="icon" type="image/svg+xml" href="./assets/nbase.svg" />
+  <link rel="icon" type="image/png" href="./assets/nbase.png" />
   <style>
-    body, .markdown-section, .sidebar { font-family: "Prompt", system-ui, sans-serif !important; }
+    :root {
+      --bg: #070d1a;
+      --surface: #0f172a;
+      --surface-2: #111c33;
+      --border: #1e293b;
+      --fg: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #2563eb;
+      --accent-soft: #1d4ed8;
+      --green: #10b981;
+      --code-bg: #020617;
+    }
+    :root.light {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e2e8f0;
+      --fg: #0f172a;
+      --muted: #475569;
+      --accent: #0b3c78;
+      --accent-soft: #2563eb;
+      --code-bg: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: "Prompt", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.6;
+    }
+    a { color: #60a5fa; text-decoration: none; }
+    :root.light a { color: #0b3c78; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px);
+      background: color-mix(in srgb, var(--bg) 82%, transparent);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--fg); }
+    .brand img { width: 30px; height: 30px; }
+    .nav-links { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent); color: #fff !important;
+      padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;
+      border: 1px solid transparent; cursor: pointer;
+    }
+    .btn:hover { background: var(--accent-soft); }
+    .btn-ghost {
+      background: var(--surface); color: var(--fg) !important;
+      border: 1px solid var(--border); padding: 9px 14px;
+    }
+    .btn-ghost:hover { background: var(--surface-2); }
+    header.hero { padding: 72px 0 48px; text-align: center; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+      margin-bottom: 20px;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+    h1 { font-size: clamp(32px, 5vw, 52px); line-height: 1.12; margin: 0 auto 18px; max-width: 840px; letter-spacing: -0.02em; }
+    .hero p { font-size: 17px; color: var(--muted); max-width: 680px; margin: 0 auto 28px; }
+    .actions { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 40px 0 12px; }
+    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; text-align: center; }
+    .metric b { display: block; font-size: 24px; color: var(--fg); }
+    .metric span { font-size: 12.5px; color: var(--muted); }
+    section { padding: 48px 0; border-top: 1px solid var(--border); }
+    h2 { font-size: 26px; margin: 0 0 10px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 26px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+    .card h3 { margin: 0 0 6px; font-size: 16px; }
+    .card p { margin: 0; font-size: 14px; color: var(--muted); }
+    pre { background: var(--code-bg); color: #e2e8f0; padding: 16px; border-radius: 10px; overflow-x: auto; font-size: 13px; border: 1px solid var(--border); margin: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; }
+    th { background: var(--surface-2); color: var(--muted); font-weight: 600; }
+    tr:last-child td { border-bottom: none; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; }
+    .tag { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(37, 99, 235, 0.14); color: #60a5fa; margin-bottom: 6px; }
+    :root.light .tag { color: #0b3c78; }
+    footer { padding: 36px 0 48px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    @media (max-width: 720px) { .nav-links a.hide-sm { display: none; } }
   </style>
 </head>
 <body>
-  <div id="app"></div>
+  <nav>
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <img src="./assets/nbase.svg" alt="nbase" />
+        <span>nbase</span>
+      </a>
+      <div class="nav-links">
+        <a class="hide-sm" href="#features">Features</a>
+        <a class="hide-sm" href="#benchmarks">Benchmarks</a>
+        <a class="hide-sm" href="#studios">Studios</a>
+        <a class="hide-sm" href="docs.html">Docs</a>
+        <button class="btn btn-ghost" onclick="toggleTheme()" id="themeBtn">Light</button>
+        <a class="btn" href="https://github.com/N2FlowJS/nbase">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <header class="hero">
+      <div class="pill"><span class="dot"></span> v1.33.0 &bull; Pure C11 / C++17 &bull; Zero Runtime Dependencies</div>
+      <h1>Vector, BM25 &amp; Hybrid Search Database — Built in Pure C11</h1>
+      <p>
+        Embeddable library and standalone HTTP server featuring HNSW, IVF-PQ, SQ8/BQ quantization,
+        WAL durability, native Web/Linux/Win32 Studios, and seamless pairing with
+        <a href="https://github.com/N2FlowJS/nflow">nflow v2.0</a>.
+      </p>
+      <div class="actions">
+        <a class="btn" href="docs.html">Read Documentation</a>
+        <a class="btn btn-ghost" href="https://github.com/N2FlowJS/nbase/releases">Download Releases</a>
+        <a class="btn btn-ghost" href="https://github.com/N2FlowJS/nflow">Pair with nflow</a>
+      </div>
+      <div class="metrics">
+        <div class="metric"><b>1.000</b><span>SQ8 Recall@5 (Wiki 1024d)</span></div>
+        <div class="metric"><b>0.995</b><span>SQ8 Recall@10 (200×384d)</span></div>
+        <div class="metric"><b>185 / 185</b><span>C11 tests (ASan &amp; TSan)</span></div>
+        <div class="metric"><b>3 Studios</b><span>Web, Linux GTK3 &amp; Win32</span></div>
+        <div class="metric"><b>4 SDKs</b><span>Node.js, Python, Rust, .NET</span></div>
+      </div>
+    </header>
+
+    <section id="features">
+      <h2>Engine Architecture</h2>
+      <p class="sub">Single C11 core designed for predictable low-latency retrieval on both edge PCs and production servers.</p>
+      <div class="grid">
+        <div class="card"><h3>ANN Vector Indexes</h3><p>HNSW graph search, IVF-PQ compressed search, LSH, clustered/partitioned collections, and SIMD-accelerated distance kernels.</p></div>
+        <div class="card"><h3>Multi-Precision Quantization</h3><p>Exact <code>FP32</code>, 4× smaller <code>SQ8</code> (near-lossless recall), and 32× smaller <code>BQ</code> (1-bit Hamming binary quantization).</p></div>
+        <div class="card"><h3>Hybrid BM25 + Vector (RRF)</h3><p>Built-in Okapi BM25 full-text index combined with dense HNSW vectors via Reciprocal Rank Fusion and metadata filters.</p></div>
+        <div class="card"><h3>ACID Durability</h3><p>Write-Ahead Logging (WAL), atomic CRC32-verified snapshots, backup/restore CLI (<code>nbase-backup</code>), and crash recovery.</p></div>
+        <div class="card"><h3>REST Server (<code>nbased</code>)</h3><p>Zero-dependency HTTP/1.1 API with keep-alive, API key auth, CORS, NDJSON import/export, batch endpoints, and Prometheus metrics.</p></div>
+        <div class="card"><h3>Native Embeddings Ready</h3><p>Works directly with Ollama, Docker Model Runner, or any OpenAI-compatible <code>/embeddings</code> server across all Studios.</p></div>
+      </div>
+    </section>
+
+    <section id="benchmarks">
+      <h2>Live Wikipedia Benchmarks</h2>
+      <p class="sub">Measured with <code>nbase_hf_bench</code> against real Hugging Face Wikipedia datasets &amp; local <code>qwen3-embedding:0.6b</code> (1024d).</p>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Dataset</th><th>Dimensions</th><th>K</th><th>FP32 Recall</th><th>SQ8 Recall</th><th>BQ Recall</th></tr></thead>
+          <tbody>
+            <tr><td>EN Wikipedia (MiniLM-L6-v2)</td><td>384d (200 docs)</td><td>10</td><td><b>1.000</b></td><td><b>0.995</b></td><td>0.745</td></tr>
+            <tr><td>VI Wikipedia (<code>qwen3-embedding:0.6b</code>)</td><td>1024d (20 docs)</td><td>5</td><td><b>1.000</b></td><td><b>1.000</b></td><td>0.800</td></tr>
+            <tr><td>EN Wikipedia (<code>qwen3-embedding:0.6b</code>)</td><td>1024d (20 docs)</td><td>5</td><td><b>1.000</b></td><td><b>1.000</b></td><td>0.800</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="studios">
+      <h2>Native &amp; Web Studios</h2>
+      <p class="sub">One unified experience with offline bundled <code>Prompt</code> typography, Light/Dark themes, and multi-model embedding config.</p>
+      <div class="grid">
+        <div class="card"><span class="tag">EMBEDDED</span><h3>Web Studio</h3><p>React + TypeScript + Tailwind SPA embedded directly inside <code>nbased</code> and served at <code>http://127.0.0.1:1307</code>.</p></div>
+        <div class="card"><span class="tag">GTK3 NATIVE</span><h3>Linux Native Studio</h3><p>Pure C++17 GTK3 desktop app (no WebView) with card-based Vector Records, Overview KPIs, Search, and Collection manager.</p></div>
+        <div class="card"><span class="tag">WIN32 NATIVE</span><h3>Windows Native Studio</h3><p>Pure Win32 GDI Unicode desktop app (no WebView) built via MSVC with owner-drawn result cards and GitHub Release updater.</p></div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <h2>Quick Start</h2>
+      <p class="sub">Build the engine, server, CLI, and run all 185 tests in seconds.</p>
+      <pre><code>git clone https://github.com/N2FlowJS/nbase.git
+cd nbase
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+
+# Run standalone server + embedded Web Studio
+./build/nbased --port 1307 --dim 1024 --data-dir ./data
+
+# Pair with nflow v2.0 AI Gateway (Semantic Cache + Trace Storage)
+nflowd --port 8787 --upstream http://127.0.0.1:11434/v1 --nbase-url http://127.0.0.1:1307</code></pre>
+    </section>
+
+    <footer>
+      <div>&copy; N2FlowJS &bull; Open-source pure C11 vector &amp; hybrid database</div>
+      <div>
+        <a href="docs.html">Full Docs</a> &middot;
+        <a href="https://github.com/N2FlowJS/nbase">GitHub</a> &middot;
+        <a href="https://github.com/N2FlowJS/nbase/releases">Releases</a> &middot;
+        <a href="https://github.com/N2FlowJS/nflow">nflow v2.0</a>
+      </div>
+    </footer>
+  </main>
+
   <script>
-    window.$docsify = {
-      name: 'NBase Docs',
-      logo: './assets/nbase.svg',
-      repo: 'https://github.com/n2flowjs/nbase',
-      loadSidebar: true,
-      subMaxLevel: 3,
-      auto2top: true,
-      search: {
-        maxAge: 86400000,
-        paths: 'auto',
-        placeholder: 'Type to search',
-        noData: 'No Results!',
-        depth: 6
-      },
-      pagination: {
-        previousText: 'Previous',
-        nextText: 'Next',
-        crossChapter: true,
-        crossChapterText: true,
-      }
+    const root = document.documentElement;
+    const btn = document.getElementById('themeBtn');
+    function applyTheme(mode) {
+      root.classList.toggle('light', mode === 'light');
+      btn.textContent = mode === 'light' ? 'Dark' : 'Light';
     }
+    function toggleTheme() {
+      const next = root.classList.contains('light') ? 'dark' : 'light';
+      localStorage.setItem('nbase-pages-theme', next);
+      applyTheme(next);
+    }
+    applyTheme(localStorage.getItem('nbase-pages-theme') || 'dark');
   </script>
-  <script src="//cdn.jsdelivr.net/npm/docsify@4"></script>
-  <script src="//cdn.jsdelivr.net/npm/docsify/lib/plugins/search.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/docsify-pagination/dist/docsify-pagination.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-typescript.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/prismjs@1/components/prism-bash.min.js"></script>
-  <script src="//cdn.jsdelivr.net/npm/docsify-table-helper@0.1.1/dist/docsify-table.min.js"></script>
 </body>
 </html>
