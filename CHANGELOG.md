@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Web Studio (`studio-web/`)**: Extracted `hooks/useToast.ts` with unmount timer cleanup, added `Ctrl+K` / `Cmd+K` shortcut to jump to Search, and cleared stale search results and selections when switching collections; rebuilt and re-embedded into `src/studio_assets.gen.h`.
 - **Web Studio (`studio-web/`)**: Extracted `lib/helpers.ts`, `VectorsPage.tsx`, `SearchPage.tsx`, `ApiExplorerPage.tsx`, `SettingsPage.tsx`, and `VectorInspectModal.tsx` (reducing `App.tsx` from 1,181 lines to 750 lines), rebuilt and re-embedded into `src/studio_assets.gen.h`.
-- **Tests (`tests/test_server.c`)**: Added authenticated `GET /api/vectors/count`, `GET /metrics`, and `POST /api/search/text` empty-query checks inside `test_http_server_embedded_studio`.
+- **Tests (`tests/test_server.c`)**: Added authenticated `GET /api/vectors/count`, `GET /metrics`, `POST /api/search/text` empty-query, `404` unknown route, and `OPTIONS /api/vectors` CORS preflight checks inside `test_http_server_embedded_studio`.
 
 ### Fixed
+- **Win32 Native Studio (`apps/win-studio/`)**: Validated collection names (`[A-Za-z0-9_-]`) in `collections_tab.hpp` before creating directories, and guarded null `s.db` handles in `overview_tab.hpp` and `vectors_tab.hpp`.
 - **Win32 Native Studio (`apps/win-studio/`)**: Switched clipboard helpers to Unicode (`CF_UNICODETEXT`) via `copy_wide_to_clipboard` + `get_window_text_wide` so copying Vietnamese/UTF-8 BM25 search results and vector details no longer truncates or garbles non-ASCII characters; removed dead `id == 0` selection branch in `vectors_tab.hpp`.
 
 ### Changed

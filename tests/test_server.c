@@ -4167,6 +4167,14 @@ static void test_http_server_embedded_studio(void) {
   ASSERT_TRUE(r.status == 200 || r.status == 400);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "GET", "/api/does-not-exist", "emb-secret", NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "OPTIONS", "/api/vectors", NULL, NULL, &r));
+  ASSERT_TRUE(r.status == 204 || r.status == 200);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }

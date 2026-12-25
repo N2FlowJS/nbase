@@ -81,6 +81,19 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
       s.set_status("Enter a valid non-default collection name and dimension.");
       return true;
     }
+    bool valid_name = true;
+    for (const char *p = name; *p; ++p) {
+      char c = *p;
+      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+        valid_name = false;
+        break;
+      }
+    }
+    if (!valid_name) {
+      s.set_status("Collection name may only contain A-Z, a-z, 0-9, '_' or '-'.");
+      return true;
+    }
     std::string cols_root = s.data_dir + "\\collections";
     CreateDirectoryA(cols_root.c_str(), nullptr);
     std::string cdir = cols_root + "\\" + name;

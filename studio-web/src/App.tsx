@@ -30,6 +30,7 @@ import {
   VectorRecord,
 } from "./lib/api";
 import { Page, pageFromHash } from "./lib/helpers";
+import { useToast } from "./hooks/useToast";
 
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromHash);
@@ -47,9 +48,7 @@ export default function App() {
   const [collections, setCollections] = useState<CollectionInfo[]>([]);
   const [metricsRaw, setMetricsRaw] = useState("");
   const [metricsFilter, setMetricsFilter] = useState("");
-  const [statusMsg, setStatusMsg] = useState("Ready.");
-  const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
-  const [copiedKey, setCopiedKey] = useState("");
+  const { statusMsg, setStatusMsg, toast, copiedKey, showToast, copyText } = useToast();
 
   // Vectors state
   const [vectors, setVectors] = useState<VectorRecord[]>([]);
@@ -97,23 +96,6 @@ export default function App() {
   const [reqBody, setReqBody] = useState("");
   const [reqOutput, setReqOutput] = useState("");
   const [reqStatus, setReqStatus] = useState("");
-
-  const showToast = (msg: string, kind: "ok" | "err" = "ok") => {
-    setStatusMsg(msg);
-    setToast({ msg, kind });
-    setTimeout(() => setToast((cur) => (cur?.msg === msg ? null : cur)), 3200);
-  };
-
-  const copyText = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setStatusMsg("Copied to clipboard.");
-      setTimeout(() => setCopiedKey((c) => (c === key ? "" : c)), 1500);
-    } catch {
-      showToast("Clipboard permission denied", "err");
-    }
-  };
 
   const api = useCallback(
     <T = unknown,>(path: string, opts?: RequestInit & { responseType?: "json" | "text" }) =>
@@ -173,6 +155,10 @@ export default function App() {
       if (e.key === "Escape") {
         setInspectVec(null);
         setImportOpen(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPage("search");
+        window.location.hash = "search";
       }
     };
     window.addEventListener("hashchange", onHash);
@@ -556,6 +542,9 @@ export default function App() {
           setCollection(name);
           localStorage.setItem("nbase-collection", name);
           setVecOffset(0);
+          setSelectedIds([]);
+          setSearchResults([]);
+          setSearchMs(null);
         }}
         onToggleDark={() => setDark((d) => !d)}
         onRefresh={() => {
@@ -606,6 +595,10 @@ export default function App() {
             onOpen={(name) => {
               setCollection(name);
               localStorage.setItem("nbase-collection", name);
+              setVecOffset(0);
+              setSelectedIds([]);
+              setSearchResults([]);
+              setSearchMs(null);
               navigate("vectors");
             }}
             onDelete={handleDeleteCollection}

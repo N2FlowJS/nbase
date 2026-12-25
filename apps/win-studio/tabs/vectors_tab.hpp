@@ -154,6 +154,10 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       return true;
     }
     case ID_BTN_VEC_DELETE: {
+      if (!s.db) {
+        s.set_status("Database handle is not initialized.");
+        return true;
+      }
       char buf[48] = {0};
       GetWindowTextA(s.vec_id_edit, buf, static_cast<int>(sizeof(buf)));
       if (!buf[0]) {

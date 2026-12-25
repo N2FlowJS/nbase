@@ -56,30 +56,35 @@ inline void build(State &s, HINSTANCE hInst) {
 inline bool handle_command(State &s, HWND hwnd, int id) {
   switch (id) {
     case ID_BTN_SAVE: {
+      if (!s.db) { s.set_status("Database handle is not initialized."); return true; }
       nbase_status_t st = nbase_save(s.db, s.data_dir.c_str());
       s.set_status(st == NBASE_OK ? "Snapshot saved to disk." : nbase_strerror(st));
       refresh(s);
       return true;
     }
     case ID_BTN_CHECKPOINT: {
+      if (!s.db) { s.set_status("Database handle is not initialized."); return true; }
       nbase_status_t st = nbase_wal_checkpoint(s.db);
       s.set_status(st == NBASE_OK ? "WAL checkpoint completed." : nbase_strerror(st));
       refresh(s);
       return true;
     }
     case ID_BTN_COMPACT: {
+      if (!s.db) { s.set_status("Database handle is not initialized."); return true; }
       nbase_status_t st = nbase_compact(s.db);
       s.set_status(st == NBASE_OK ? "Storage compaction completed." : nbase_strerror(st));
       refresh(s);
       return true;
     }
     case ID_BTN_REBUILD: {
+      if (!s.db) { s.set_status("Database handle is not initialized."); return true; }
       nbase_status_t st = nbase_rebuild_hnsw(s.db);
       s.set_status(st == NBASE_OK ? "HNSW index rebuilt." : nbase_strerror(st));
       refresh(s);
       return true;
     }
     case ID_BTN_CLEAR_CACHE: {
+      if (!s.db) { s.set_status("Database handle is not initialized."); return true; }
       nbase_status_t st = nbase_cache_clear(s.db);
       s.set_status(st == NBASE_OK ? "Query cache cleared." : nbase_strerror(st));
       refresh(s);
