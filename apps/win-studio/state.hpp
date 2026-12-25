@@ -20,6 +20,7 @@ enum ControlId {
   ID_TAB_1 = 101,
   ID_TAB_2 = 102,
   ID_TAB_3 = 103,
+  ID_TAB_4 = 104,
   ID_BTN_OPEN_WEB = 110,
   ID_BTN_SAVE = 120,
   ID_BTN_CHECKPOINT = 121,
@@ -38,6 +39,13 @@ enum ControlId {
   ID_BTN_CFG_COPY_URL = 153,
   ID_BTN_CFG_OPEN_DATA = 154,
   ID_BTN_CFG_SAVE_ENV = 155,
+  ID_BTN_VEC_REFRESH = 160,
+  ID_BTN_VEC_PREV = 161,
+  ID_BTN_VEC_NEXT = 162,
+  ID_BTN_VEC_LOOKUP = 163,
+  ID_BTN_VEC_DELETE = 164,
+  ID_BTN_VEC_COPY = 165,
+  ID_VEC_LIST = 166,
   ID_TIMER_STATS = 201
 };
 
@@ -55,11 +63,18 @@ struct State {
 
   ui::Theme theme;
   HWND hwnd_main = nullptr;
-  HWND tab_btns[4] = {nullptr, nullptr, nullptr, nullptr};
+  HWND tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   HWND btn_open_web = nullptr;
   HWND lbl_status_bar = nullptr;
 
-  ui::ControlGroup ov_group, col_group, srch_group, cfg_group;
+  ui::ControlGroup ov_group, col_group, vec_group, srch_group, cfg_group;
+
+  /* Vectors */
+  HWND vec_id_edit = nullptr;
+  HWND vec_list = nullptr;
+  HWND vec_detail = nullptr;
+  uint64_t vec_offset = 0ULL;
+  uint64_t vec_total = 0ULL;
 
   /* Overview */
   HWND ov_stats = nullptr;

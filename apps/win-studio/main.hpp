@@ -13,6 +13,7 @@
 #include "tabs/config_tab.hpp"
 #include "tabs/overview_tab.hpp"
 #include "tabs/search_tab.hpp"
+#include "tabs/vectors_tab.hpp"
 
 namespace win_studio {
 
@@ -22,8 +23,9 @@ inline void switch_tab(int tab) {
   g_state.active_tab = tab;
   g_state.ov_group.set_visible(tab == 0);
   g_state.col_group.set_visible(tab == 1);
-  g_state.srch_group.set_visible(tab == 2);
-  g_state.cfg_group.set_visible(tab == 3);
+  g_state.vec_group.set_visible(tab == 2);
+  g_state.srch_group.set_visible(tab == 3);
+  g_state.cfg_group.set_visible(tab == 4);
 
   if (tab == 0) {
     tabs::overview::refresh(g_state);
@@ -32,12 +34,14 @@ inline void switch_tab(int tab) {
     tabs::collections::refresh(g_state);
     g_state.set_status("Viewing Collections stored under data directory.");
   } else if (tab == 2) {
+    tabs::vectors::refresh_list(g_state);
+  } else if (tab == 3) {
     g_state.set_status("Run live BM25 full-text search against the default collection.");
   } else {
     g_state.set_status("Editing Token, Endpoint & local Storage configuration.");
   }
 
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 5; i++) {
     if (g_state.tab_btns[i]) InvalidateRect(g_state.tab_btns[i], nullptr, TRUE);
   }
   InvalidateRect(g_state.hwnd_main, nullptr, TRUE);
@@ -84,15 +88,17 @@ inline void paint_main(HWND hwnd) {
 
   SelectObject(hdc, g_state.theme.font_title);
   SetTextColor(hdc, g_state.theme.navy);
-  const char *titles[4] = {
+  const char *titles[5] = {
       "Engine Overview & Administration",
       "Multi-Collection Management",
+      "Vector Records Browser",
       "BM25 Full-Text Search",
       "Configuration & Token"
   };
-  const char *subs[4] = {
+  const char *subs[5] = {
       "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates.",
       "Inspect existing collections or create a new directory under your local data path.",
+      "Paginate IDs, inspect vector values, UTF-8 text, and metadata, or delete records.",
       "Run instant BM25 full-text queries directly against the embedded nbase engine.",
       "Manage Bearer API token, local HTTP endpoint, and storage directory."
   };
@@ -105,7 +111,7 @@ inline void paint_main(HWND hwnd) {
   if (g_state.active_tab == 0) {
     ui::draw_card(hdc, 22, 178, cw, 162, g_state.theme);
     ui::draw_card(hdc, 22, 356, cw, 116, g_state.theme);
-  } else if (g_state.active_tab == 1 || g_state.active_tab == 2) {
+  } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
   } else {
     ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
@@ -128,7 +134,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       return reinterpret_cast<LRESULT>(g_state.theme.br_white);
     case WM_DRAWITEM: {
       const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
-      const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_3);
+      const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
       const bool is_primary =
           (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
       ui::draw_owner_button(dis, is_primary, g_state.theme);
@@ -141,7 +147,8 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       return 0;
     case WM_COMMAND: {
       int id = LOWORD(wParam);
-      if (id >= ID_TAB_0 && id <= ID_TAB_3) {
+      int code = HIWORD(wParam);
+      if (id >= ID_TAB_0 && id <= ID_TAB_4) {
         switch_tab(id - ID_TAB_0);
         return 0;
       }
@@ -152,6 +159,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       }
       if (tabs::overview::handle_command(g_state, hwnd, id)) return 0;
       if (tabs::collections::handle_command(g_state, hwnd, id)) return 0;
+      if (tabs::vectors::handle_command(g_state, hwnd, id, code)) return 0;
       if (tabs::search::handle_command(g_state, hwnd, id)) return 0;
       if (tabs::config::handle_command(g_state, hwnd, id)) return 0;
       break;
@@ -233,16 +241,17 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   g_state.btn_open_web = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_OPEN_WEB, "Open Web UI",
                                          474, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
-  const char *tab_labels[4] = {"Overview", "Collections", "Search", "Configuration"};
-  for (int i = 0; i < 4; i++) {
+  const char *tab_labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};
+  for (int i = 0; i < 5; i++) {
     g_state.tab_btns[i] = ui::make_button(g_state.hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i],
-                                          22 + i * 124, 76, 118, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
+                                          22 + i * 116, 76, 110, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
   }
   g_state.lbl_status_bar = ui::make_label(g_state.hwnd_main, hInst, "Ready.",
                                           22, H - 62, W - 56, 20, g_state.theme.font_ui, WS_VISIBLE | SS_LEFT);
 
   tabs::overview::build(g_state, hInst);
   tabs::collections::build(g_state, hInst);
+  tabs::vectors::build(g_state, hInst);
   tabs::search::build(g_state, hInst);
   tabs::config::build(g_state, hInst);
 

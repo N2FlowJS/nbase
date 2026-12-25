@@ -233,8 +233,18 @@ export default function App() {
 
   useEffect(() => {
     const onHash = () => setPage(pageFromHash());
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setInspectVec(null);
+        setImportOpen(false);
+      }
+    };
     window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("hashchange", onHash);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   useEffect(() => {

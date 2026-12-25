@@ -202,10 +202,12 @@ inline HWND make_combo(HWND parent, HINSTANCE hInst, int x, int y, int w, int h,
   return ctrl;
 }
 
-inline HWND make_listbox(HWND parent, HINSTANCE hInst, int x, int y, int w, int h, HFONT font) {
+inline HWND make_listbox(HWND parent, HINSTANCE hInst, int x, int y, int w, int h, HFONT font,
+                         DWORD extra_style = 0, int id = 0) {
   HWND ctrl = CreateWindowExA(WS_EX_CLIENTEDGE, "LISTBOX", "",
-                              WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT, x, y, w, h, parent,
-                              nullptr, hInst, nullptr);
+                              WS_CHILD | WS_VSCROLL | LBS_NOINTEGRALHEIGHT | extra_style, x, y, w, h,
+                              parent, id ? reinterpret_cast<HMENU>(static_cast<intptr_t>(id)) : nullptr,
+                              hInst, nullptr);
   if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   return ctrl;
 }
