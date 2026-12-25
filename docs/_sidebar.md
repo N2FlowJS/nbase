@@ -8,6 +8,7 @@
   * [nbase Studio, Docker & Backups](studio.md)
   * [Node.js & Python SDKs](sdks.md)
   * [HTTP/1.1 Server & CLI](server.md)
+  * [MCP Server for AI Agents](mcp.md)
 
 * Core Concepts
   * [Database Lifecycle & Durability](database.md)

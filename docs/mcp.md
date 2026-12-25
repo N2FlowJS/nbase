@@ -1,0 +1,93 @@
+# MCP Server (`nbase-mcp`)
+
+`nbase-mcp` is a standalone, zero-dependency pure-C11 stdio JSON-RPC `2024-11-05` MCP server that lets AI agents (Cursor, Claude Code, Antigravity, etc.) store, search, fuse, and administer persistent memory on **`nbased`**.
+
+## Build & Install
+
+`nbase-mcp` is included in Linux (`TGZ`/`DEB`/`RPM`) and Windows (`ZIP`/NSIS) release installers, or you can build it directly:
+
+```bash
+cmake -S . -B /tmp/nbase-release -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/nbase-release --target nbase_mcp -j
+install -m 0755 /tmp/nbase-release/nbase-mcp "$HOME/.local/bin/nbase-mcp"
+```
+
+Verify the binary:
+
+```bash
+nbase-mcp --version
+```
+
+## Client Configuration
+
+Add `nbase` to your MCP client config (Cursor, Claude Code, or Antigravity):
+
+```json
+{
+  "mcpServers": {
+    "nbase": {
+      "command": "nbase-mcp",
+      "args": ["--url", "http://127.0.0.1:1307"]
+    }
+  }
+}
+```
+
+### Environment Variables & Flags
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `NBASE_URL` / `--url` | `http://127.0.0.1:1307` | Target `nbased` HTTP/1.1 endpoint |
+| `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
+| `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
+
+## Available Tools (14)
+
+### Health & Telemetry
+
+| Tool | Required Args | Purpose |
+| --- | --- | --- |
+| `nbase_health` | — | Probe `GET /health` to verify `nbased` liveness. |
+| `nbase_stats` | — | Retrieve vector count, HNSW stats, memory usage, and LRU cache telemetry. |
+| `nbase_count` | — | Return total stored vector count (`GET /api/vectors/count`). |
+
+### Memory Read / Write
+
+| Tool | Required Args | Optional Args | Purpose |
+| --- | --- | --- | --- |
+| `nbase_remember` | `id`, `vector` | `text`, `meta` | Upsert a vector with optional UTF-8 text and JSON metadata in one call. |
+| `nbase_get_vector` | `id` | — | Fetch a single stored vector, text, and metadata by ID. |
+| `nbase_delete_vector` | `id` | — | Delete a vector by ID (`DELETE /api/vectors/:id`). |
+
+### Retrieval & Graph
+
+| Tool | Required Args | Optional Args | Purpose |
+| --- | --- | --- | --- |
+| `nbase_search_text` | `query` | `k` | BM25 full-text search across stored UTF-8 texts. |
+| `nbase_search_vector` | `vector` | `k`, `filter` | Dense HNSW k-NN vector search with optional metadata filter. |
+| `nbase_search_hybrid` | `query`, `vector` | `k`, `alpha` | Reciprocal Rank Fusion (RRF) combining BM25 and dense HNSW search. |
+| `nbase_get_related` | `id` | `k` | Find semantically similar / related memories by vector ID. |
+
+### Durability & Index Administration
+
+| Tool | Required Args | Purpose |
+| --- | --- | --- |
+| `nbase_save` | — | Persist snapshot to disk (`POST /api/admin/save`). |
+| `nbase_checkpoint` | — | Checkpoint WAL into durable snapshot (`POST /api/admin/checkpoint`). |
+| `nbase_compact` | — | Compact tombstones and reclaim storage (`POST /api/admin/compact`). |
+| `nbase_rebuild_hnsw` | — | Rebuild the HNSW index graph (`POST /api/admin/rebuild`). |
+
+## Pairing with `nflow-mcp`
+
+Run `nbase-mcp` alongside **`nflow-mcp`** (the pure-C11 AI Gateway MCP server) for end-to-end agent memory + LLM trace observability:
+
+- `nbase-mcp` manages long-term knowledge, hybrid search, and WAL/HNSW health.
+- `nflow-mcp` manages LLM providers, circuit breakers, eval gates, and BM25 trace search backed by `nbase`.
+
+## Smoke Test
+
+Run the cross-platform JSON-RPC `2024-11-05` protocol test via CTest:
+
+```bash
+ctest --test-dir /tmp/nbase-release -R nbase_mcp_smoke --output-on-failure
+```
