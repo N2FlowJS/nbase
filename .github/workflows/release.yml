@@ -47,6 +47,7 @@ jobs:
           tar -xzf dist-release/*.tar.gz -C /tmp/verify-pkg --strip-components=1
           /tmp/verify-pkg/bin/nbase-cli version
           /tmp/verify-pkg/bin/nbased --version
+          /tmp/verify-pkg/bin/nbase-mcp --version
 
       - uses: actions/upload-artifact@v4
         with:

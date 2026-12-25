@@ -286,6 +286,12 @@ if(NBASE_BUILD_APPS)
     configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbase_backup.rc @ONLY)
     target_sources(nbase_backup PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_backup.rc)
 
+    set(NBASE_WIN_FILEDESC "nbase MCP Stdio Server for AI Agents")
+    set(NBASE_WIN_INTERNALNAME "nbase-mcp")
+    set(NBASE_WIN_ORIGNAME "nbase-mcp.exe")
+    configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbase_mcp.rc @ONLY)
+    target_sources(nbase_mcp PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_mcp.rc)
+
     set(NBASE_WIN_FILETYPE VFT_DLL)
     set(NBASE_WIN_FILEDESC "nbase Vector, Graph & Full-Text Engine Library")
     set(NBASE_WIN_INTERNALNAME "libnbase")
@@ -296,7 +302,7 @@ if(NBASE_BUILD_APPS)
 
 option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application" ON)
 
-  install(TARGETS nbased nbase_cli nbase_backup
+  install(TARGETS nbased nbase_cli nbase_backup nbase_mcp
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
 
