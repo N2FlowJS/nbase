@@ -242,6 +242,7 @@ static void handle_tools_list(const char *id_raw) {
       "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":["
       "{\"name\":\"nbase_health\",\"description\":\"Check nbased server health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_stats\",\"description\":\"Get vector DB stats (count, dim, memory, cache hit rate)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_count\",\"description\":\"Fast total active vector count\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (text + optional vector/category/agent_id)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
       "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_search_vector\",\"description\":\"Dense HNSW vector similarity search\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\"]}},"
@@ -269,6 +270,8 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "GET", "/health", NULL);
   } else if (strcmp(name, "nbase_stats") == 0) {
     dispatch_http(id_raw, "GET", "/stats", NULL);
+  } else if (strcmp(name, "nbase_count") == 0) {
+    dispatch_http(id_raw, "GET", "/api/vectors/count", NULL);
   } else if (strcmp(name, "nbase_remember") == 0) {
     uint64_t id = 0;
     char text[4096] = {0}, etext[8192], cat[128] = {0}, ecat[256], aid[128] = {0}, eaid[256];
