@@ -31,10 +31,9 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     return true;
   }
   if (id == ID_BTN_SRCH_COPY) {
-    char out_buf[4096] = {0};
-    GetWindowTextA(s.srch_out, out_buf, static_cast<int>(sizeof(out_buf)));
-    ui::copy_to_clipboard(hwnd, out_buf);
-    s.set_status("Copied search results to clipboard.");
+    std::wstring wout = ui::get_window_text_wide(s.srch_out);
+    ui::copy_wide_to_clipboard(hwnd, wout.c_str());
+    s.set_status("Copied search results (UTF-8/Unicode) to clipboard.");
     return true;
   }
   if (id == ID_BTN_SRCH_RUN) {

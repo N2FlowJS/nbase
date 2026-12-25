@@ -1,37 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
-  Check,
   Code2,
-  Copy,
   Database,
-  Download,
-  Edit3,
-  Eye,
-  EyeOff,
-  KeyRound,
   Layers,
-  Save,
   Search,
   Settings,
-  Shuffle,
-  Trash2,
-  Upload,
-  X,
 } from "lucide-react";
+import { ApiExplorerPage } from "./components/ApiExplorerPage";
 import { CollectionsPage } from "./components/CollectionsPage";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OverviewPage } from "./components/OverviewPage";
 import { PageHeading } from "./components/PageHeading";
+import { SearchMode, SearchPage } from "./components/SearchPage";
+import { SettingsPage } from "./components/SettingsPage";
 import { TabBar } from "./components/TabBar";
 import { Toast } from "./components/Toast";
-import {
-  Button,
-  MetadataView,
-  Modal,
-  tryParseNestedJson,
-} from "./components/ui";
+import { VectorInspectModal } from "./components/VectorInspectModal";
+import { VectorsPage } from "./components/VectorsPage";
 import {
   apiRequest,
   CollectionInfo,
@@ -42,44 +29,7 @@ import {
   UpdateInfo,
   VectorRecord,
 } from "./lib/api";
-
-type Page = "overview" | "collections" | "vectors" | "search" | "api" | "settings";
-
-const VALID_PAGES: Page[] = ["overview", "collections", "vectors", "search", "api", "settings"];
-
-function pageFromHash(): Page {
-  const h = window.location.hash.replace(/^#\/?/, "").toLowerCase();
-  return (VALID_PAGES.includes(h as Page) ? h : "overview") as Page;
-}
-
-const API_PRESETS: Array<{ label: string; method: string; path: string; body?: string }> = [
-  { label: "Health", method: "GET", path: "/health" },
-  { label: "Stats", method: "GET", path: "/stats" },
-  { label: "Metrics", method: "GET", path: "/metrics" },
-  { label: "Collections", method: "GET", path: "/api/collections" },
-  { label: "List Vectors", method: "GET", path: "/api/vectors?limit=10&includeMetadata=true&includeText=true" },
-  {
-    label: "Search",
-    method: "POST",
-    path: "/api/search",
-    body: '{\n  "query": [0.1, 0.2, 0.3],\n  "k": 5,\n  "includeMetadata": true,\n  "includeText": true\n}',
-  },
-  { label: "Save", method: "POST", path: "/api/admin/save" },
-  { label: "Check Update", method: "GET", path: "/api/admin/update?tag=latest" },
-];
-
-function generateRandomVector(dim: number): string {
-  const safeDim = dim > 0 && dim <= 65536 ? dim : 3;
-  const arr = Array.from({ length: safeDim }, () => Number((Math.random() * 2 - 1).toFixed(4)));
-  const norm = Math.sqrt(arr.reduce((s, v) => s + v * v, 0)) || 1;
-  return JSON.stringify(arr.map((v) => Number((v / norm).toFixed(4))));
-}
-
-function generateToken(): string {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
+import { Page, pageFromHash } from "./lib/helpers";
 
 export default function App() {
   const [page, setPage] = useState<Page>(pageFromHash);
@@ -123,7 +73,7 @@ export default function App() {
   const [newColMetric, setNewColMetric] = useState("cosine");
 
   // Search state
-  const [searchMode, setSearchMode] = useState<"vector" | "text" | "hybrid" | "similar">("vector");
+  const [searchMode, setSearchMode] = useState<SearchMode>("vector");
   const [searchVec, setSearchVec] = useState("[0.1, 0.2, 0.3]");
   const [searchText, setSearchText] = useState("");
   const [searchSimilarId, setSearchSimilarId] = useState("");
@@ -665,514 +615,133 @@ export default function App() {
         )}
 
         {page === "vectors" && (
-          <div className="space-y-4">
-            <form onSubmit={handleAddVector} className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">Upsert Vector Record</h3>
-                <div className="flex flex-wrap gap-1.5">
-                  <button type="submit" className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]">
-                    <Save className="h-3.5 w-3.5" /> Save Vector
-                  </button>
-                  <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    <Upload className="h-3.5 w-3.5" /> Import NDJSON
-                    <input type="file" accept=".ndjson,.jsonl,.txt" onChange={handleImportFile} className="hidden" />
-                  </label>
-                  <button type="button" onClick={handleExport} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    <Download className="h-3.5 w-3.5" /> Export
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">ID (uint64)</label>
-                  <input value={vecIdInput} onChange={(e) => setVecIdInput(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" required />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Text (optional, BM25)</label>
-                  <input value={vecTextInput} onChange={(e) => setVecTextInput(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs" />
-                </div>
-                <div>
-                  <div className="mb-1 flex items-center justify-between">
-                    <label className="text-[11px] font-bold uppercase text-slate-500">Vector JSON ({stats?.dim ?? "?"}d)</label>
-                    <button
-                      type="button"
-                      onClick={() => setVecJsonInput(generateRandomVector(stats?.dim || 3))}
-                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0b3c78] hover:underline"
-                    >
-                      <Shuffle className="h-3 w-3" /> Generate {stats?.dim || 3}d
-                    </button>
-                  </div>
-                  <input value={vecJsonInput} onChange={(e) => setVecJsonInput(e.target.value)} className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" required />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Metadata JSON (optional)</label>
-                  <input value={vecMetaInput} onChange={(e) => setVecMetaInput(e.target.value)} placeholder='{"category":"docs"}' className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" />
-                </div>
-              </div>
-            </form>
-
-            {importOpen && (
-              <div className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-4 shadow-xs space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">Import NDJSON into "{collection}"</h3>
-                  <button onClick={() => setImportOpen(false)} className="text-slate-400 hover:text-slate-600">
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-                <textarea
-                  rows={5}
-                  value={importText}
-                  onChange={(e) => setImportText(e.target.value)}
-                  placeholder='{"id":1,"vector":[0.1,0.2,0.3],"text":"hello","metadata":{"tag":"a"}}'
-                  className="w-full rounded border border-slate-300 p-3 font-mono text-xs"
-                />
-                <button
-                  disabled={importing}
-                  onClick={handleImportSubmit}
-                  className="rounded bg-[#0b3c78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#093060] disabled:opacity-50"
-                >
-                  {importing ? "Importing…" : "Run Import"}
-                </button>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <form onSubmit={handleLookupVector} className="flex items-center gap-1.5">
-                <input
-                  value={vecLookupId}
-                  onChange={(e) => setVecLookupId(e.target.value)}
-                  placeholder="Lookup by ID…"
-                  className="w-40 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
-                />
-                <button type="submit" className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-slate-50">
-                  Find
-                </button>
-                {vecLookupId && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setVecLookupId("");
-                      loadVectors(0);
-                    }}
-                    className="text-xs text-slate-500 hover:underline"
-                  >
-                    Clear
-                  </button>
-                )}
-              </form>
-              {selectedIds.length > 0 && (
-                <button
-                  onClick={handleBulkDelete}
-                  className="ml-auto inline-flex items-center gap-1 rounded border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" /> Delete {selectedIds.length} selected
-                </button>
-              )}
-            </div>
-
-            <div className="overflow-x-auto rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] uppercase text-slate-500">
-                  <tr>
-                    <th className="w-10 px-3 py-2.5">
-                      <input type="checkbox" checked={allSelected} onChange={toggleSelectAll} />
-                    </th>
-                    <th className="px-3 py-2.5">ID</th>
-                    <th className="px-3 py-2.5">Vector preview</th>
-                    <th className="px-3 py-2.5">Metadata</th>
-                    <th className="px-3 py-2.5">Text</th>
-                    <th className="px-3 py-2.5 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {vectors.length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="px-4 py-6 text-center text-slate-400">
-                        No vectors stored in "{collection}" yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    vectors.map((v) => {
-                      const idStr = String(v.id);
-                      return (
-                        <tr key={idStr} className="hover:bg-slate-50">
-                          <td className="px-3 py-2">
-                            <input
-                              type="checkbox"
-                              checked={selectedIds.includes(idStr)}
-                              onChange={() => toggleSelectId(idStr)}
-                            />
-                          </td>
-                          <td className="px-3 py-2 font-mono font-semibold">
-                            <button
-                              type="button"
-                              onClick={() => setInspectVec(v)}
-                              className="text-[#0b3c78] hover:underline"
-                              title="Inspect full JSON"
-                            >
-                              {idStr}
-                            </button>
-                          </td>
-                          <td className="max-w-xs truncate px-3 py-2 font-mono text-slate-500">
-                            {v.vector ? `[${v.vector.slice(0, 5).map((x) => x.toFixed(3)).join(", ")}${v.vector.length > 5 ? ", …" : ""}]` : "—"}
-                          </td>
-                          <td className="max-w-md px-3 py-2">
-                            {v.metadata ? <MetadataView metadata={v.metadata} compact /> : "—"}
-                          </td>
-                          <td className="max-w-xs truncate px-3 py-2 text-slate-600">{v.text || "—"}</td>
-                          <td className="px-3 py-2 text-right whitespace-nowrap">
-                            <button onClick={() => handleEditVector(v)} className="mr-1 rounded border border-slate-300 bg-white p-1 text-slate-600 hover:bg-slate-100" title="Edit">
-                              <Edit3 className="h-3.5 w-3.5" />
-                            </button>
-                            <button onClick={() => handleDeleteVector(v.id)} className="rounded border border-rose-200 p-1 text-rose-600 hover:bg-rose-50" title="Delete">
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-              <div className="flex items-center justify-between border-t border-slate-100 px-4 py-2 text-[11px] text-slate-500">
-                <span>
-                  Showing {vectors.length} of {vecTotal}
-                </span>
-                <div className="flex gap-1.5">
-                  <button disabled={vecOffset === 0} onClick={() => setVecOffset((o) => Math.max(0, o - 20))} className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold disabled:opacity-40">
-                    Prev
-                  </button>
-                  <button disabled={vecOffset + 20 >= vecTotal} onClick={() => setVecOffset((o) => o + 20)} className="rounded border border-slate-300 bg-white px-2.5 py-1 font-semibold disabled:opacity-40">
-                    Next
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <VectorsPage
+            collection={collection}
+            stats={stats}
+            vectors={vectors}
+            vecTotal={vecTotal}
+            vecOffset={vecOffset}
+            selectedIds={selectedIds}
+            allSelected={allSelected}
+            vecLookupId={vecLookupId}
+            vecIdInput={vecIdInput}
+            vecJsonInput={vecJsonInput}
+            vecMetaInput={vecMetaInput}
+            vecTextInput={vecTextInput}
+            importOpen={importOpen}
+            importText={importText}
+            importing={importing}
+            onVecIdInputChange={setVecIdInput}
+            onVecJsonInputChange={setVecJsonInput}
+            onVecMetaInputChange={setVecMetaInput}
+            onVecTextInputChange={setVecTextInput}
+            onVecLookupIdChange={setVecLookupId}
+            onImportOpenChange={setImportOpen}
+            onImportTextChange={setImportText}
+            onAddVector={handleAddVector}
+            onImportFile={handleImportFile}
+            onImportSubmit={handleImportSubmit}
+            onExport={handleExport}
+            onLookupVector={handleLookupVector}
+            onClearLookup={() => {
+              setVecLookupId("");
+              loadVectors(0);
+            }}
+            onBulkDelete={handleBulkDelete}
+            onToggleSelectAll={toggleSelectAll}
+            onToggleSelectId={toggleSelectId}
+            onInspectVector={setInspectVec}
+            onEditVector={handleEditVector}
+            onDeleteVector={handleDeleteVector}
+            onOffsetChange={setVecOffset}
+          />
         )}
 
         {page === "search" && (
-          <div className="space-y-4">
-            <form onSubmit={handleSearch} className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <div className="flex flex-wrap gap-1.5">
-                  {(["vector", "text", "hybrid", "similar"] as const).map((m) => (
-                    <button
-                      type="button"
-                      key={m}
-                      onClick={() => setSearchMode(m)}
-                      className={`rounded border px-3 py-1 text-xs font-semibold capitalize ${
-                        searchMode === m
-                          ? "border-[#0b3c78] bg-[#0b3c78] text-white"
-                          : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      }`}
-                    >
-                      {m === "similar" ? "Similar by ID" : m}
-                    </button>
-                  ))}
-                </div>
-                <button type="submit" className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]">
-                  <Search className="h-3.5 w-3.5" /> Run Search
-                </button>
-              </div>
-              <div className="space-y-3 p-4">
-                {(searchMode === "vector" || searchMode === "hybrid") && (
-                  <div className="flex gap-2">
-                    <input value={searchVec} onChange={(e) => setSearchVec(e.target.value)} placeholder={`Query vector (${stats?.dim ?? "?"}d JSON)`} className="flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" required />
-                    <button
-                      type="button"
-                      onClick={() => setSearchVec(generateRandomVector(stats?.dim || 3))}
-                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Shuffle className="h-3.5 w-3.5" /> Random
-                    </button>
-                  </div>
-                )}
-                {(searchMode === "text" || searchMode === "hybrid") && (
-                  <input value={searchText} onChange={(e) => setSearchText(e.target.value)} placeholder="BM25 text query…" className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs" required />
-                )}
-                {searchMode === "similar" && (
-                  <input value={searchSimilarId} onChange={(e) => setSearchSimilarId(e.target.value)} placeholder="Reference vector ID (uint64)" className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" required />
-                )}
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
-                  <input
-                    value={searchFilter}
-                    onChange={(e) => setSearchFilter(e.target.value)}
-                    placeholder='Filter JSON, e.g. {"tag":"docs"}'
-                    className="md:col-span-2 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                  <input
-                    type="number"
-                    step="any"
-                    value={searchMaxDist}
-                    onChange={(e) => setSearchMaxDist(e.target.value)}
-                    placeholder="maxDistance"
-                    className="rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                  />
-                  <div className="flex gap-2">
-                    <input type="number" min={1} max={1000} value={searchK} onChange={(e) => setSearchK(Number(e.target.value))} title="Top K" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
-                    {searchMode === "hybrid" && (
-                      <input type="number" step="0.1" min={0} max={1} value={searchAlpha} onChange={(e) => setSearchAlpha(Number(e.target.value))} title="Alpha" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs" />
-                    )}
-                  </div>
-                </div>
-              </div>
-            </form>
-
-            <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-4 shadow-xs">
-              <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
-                <span className="font-bold uppercase">{searchResults.length} results</span>
-                <div className="flex items-center gap-3">
-                  {searchMs !== null && <span className="font-mono">{searchMs.toFixed(1)} ms</span>}
-                  {searchResults.length > 0 && (
-                    <button onClick={() => copyText("search-json", JSON.stringify(searchResults, null, 2))} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
-                      {copiedKey === "search-json" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />} Copy JSON
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="space-y-3">
-                {searchResults.map((r, i) => (
-                  <div key={`${r.id}-${i}`} className="rounded border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setInspectVec(r)}
-                        className="font-mono text-sm font-bold text-[#0b3c78] hover:underline"
-                        title="Inspect full record JSON"
-                      >
-                        #{String(r.id)}
-                      </button>
-                      <div className="flex items-center gap-2">
-                        <span className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#0b3c78]">
-                          {r.distance !== undefined ? `dist: ${r.distance.toFixed(5)}` : r.score !== undefined ? `score: ${r.score.toFixed(5)}` : ""}
-                        </span>
-                        <Button size="xs" onClick={() => setInspectVec(r)}>
-                          Inspect
-                        </Button>
-                      </div>
-                    </div>
-                    {r.text && <p className="text-[12.5px] leading-relaxed text-slate-800">{r.text}</p>}
-                    {r.metadata && <MetadataView metadata={r.metadata} />}
-                  </div>
-                ))}
-              </div>
-            </section>
-          </div>
+          <SearchPage
+            stats={stats}
+            searchMode={searchMode}
+            searchVec={searchVec}
+            searchText={searchText}
+            searchSimilarId={searchSimilarId}
+            searchFilter={searchFilter}
+            searchMaxDist={searchMaxDist}
+            searchK={searchK}
+            searchAlpha={searchAlpha}
+            searchResults={searchResults}
+            searchMs={searchMs}
+            copiedKey={copiedKey}
+            onModeChange={setSearchMode}
+            onVecChange={setSearchVec}
+            onTextChange={setSearchText}
+            onSimilarIdChange={setSearchSimilarId}
+            onFilterChange={setSearchFilter}
+            onMaxDistChange={setSearchMaxDist}
+            onKChange={setSearchK}
+            onAlphaChange={setSearchAlpha}
+            onSubmit={handleSearch}
+            onCopy={copyText}
+            onInspect={setInspectVec}
+          />
         )}
 
         {page === "api" && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-1.5">
-              {API_PRESETS.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  onClick={() => {
-                    setReqMethod(p.method);
-                    setReqPath(p.path);
-                    setReqBody(p.body || "");
-                  }}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-[#0b3c78] hover:text-[#0b3c78]"
-                >
-                  <span className="mr-1 font-mono text-[10px] text-slate-400">{p.method}</span>
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <form onSubmit={handleExplorerSend} className="space-y-3 rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-4 shadow-xs">
-              <div className="flex flex-wrap gap-2">
-                <select value={reqMethod} onChange={(e) => setReqMethod(e.target.value)} className="rounded border border-slate-300 px-3 py-1.5 text-xs font-bold">
-                  {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
-                    <option key={m}>{m}</option>
-                  ))}
-                </select>
-                <input value={reqPath} onChange={(e) => setReqPath(e.target.value)} className="min-w-[200px] flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs" />
-                <button type="submit" className="rounded bg-[#0b3c78] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]">
-                  Send Request
-                </button>
-              </div>
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600">
-                <input type="checkbox" checked={reqScopeCol} onChange={(e) => setReqScopeCol(e.target.checked)} />
-                Scope `/api/*` and `/stats` to active collection (`{collection}`)
-              </label>
-              <textarea value={reqBody} onChange={(e) => setReqBody(e.target.value)} rows={4} placeholder='{"query":[0.1,0.2,0.3],"k":5}' className="w-full rounded border border-slate-300 p-3 font-mono text-xs" />
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase text-slate-500">
-                <span>Response</span>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono normal-case">{reqStatus}</span>
-                  {reqOutput && (
-                    <button type="button" onClick={() => copyText("api-resp", reqOutput)} className="inline-flex items-center gap-1 hover:text-slate-800">
-                      {copiedKey === "api-resp" ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />} Copy
-                    </button>
-                  )}
-                </div>
-              </div>
-              <pre className="max-h-96 overflow-auto rounded bg-slate-900 p-4 font-mono text-xs text-slate-100">
-                {reqOutput || "Send a request to inspect live output."}
-              </pre>
-            </form>
-          </div>
+          <ApiExplorerPage
+            collection={collection}
+            reqMethod={reqMethod}
+            reqPath={reqPath}
+            reqScopeCol={reqScopeCol}
+            reqBody={reqBody}
+            reqOutput={reqOutput}
+            reqStatus={reqStatus}
+            copiedKey={copiedKey}
+            onMethodChange={setReqMethod}
+            onPathChange={setReqPath}
+            onScopeColChange={setReqScopeCol}
+            onBodyChange={setReqBody}
+            onSubmit={handleExplorerSend}
+            onCopy={copyText}
+          />
         )}
 
         {page === "settings" && (
-          <div className="space-y-4">
-            {/* Reference-inspired Token & Secret Card */}
-            <form onSubmit={saveSettings} className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-                <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
-                  <KeyRound className="mr-1.5 inline h-3.5 w-3.5 text-[#0b3c78]" />
-                  Token & Connection
-                </h3>
-                <button type="submit" className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]">
-                  <Check className="h-3.5 w-3.5" /> Save & Reconnect
-                </button>
-              </div>
-              <div className="space-y-4 p-4">
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
-                    NBASE_API_KEY (Bearer Token, session only)
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    <input
-                      type={showKey ? "text" : "password"}
-                      value={apiKey}
-                      onChange={(e) => setApiKey(e.target.value)}
-                      placeholder="Leave empty if server authentication is disabled"
-                      className="min-w-[220px] flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowKey((s) => !s)}
-                      className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      {showKey ? "Hide" : "Show"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setApiKey(generateToken())}
-                      className="rounded border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0b3c78] hover:bg-sky-100"
-                    >
-                      Generate
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => copyText("api-key", apiKey)}
-                      disabled={!apiKey}
-                      className="rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      {copiedKey === "api-key" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                  <div className="md:col-span-2">
-                    <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">NBASE_SERVER_URL</label>
-                    <input
-                      type="url"
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] font-bold uppercase text-slate-500">Polling (ms / sec)</label>
-                    <select
-                      value={refreshSec}
-                      onChange={(e) => setRefreshSec(Number(e.target.value))}
-                      className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                    >
-                      <option value={0}>Manual only (Off)</option>
-                      <option value={5}>5000 ms (5s)</option>
-                      <option value={15}>15000 ms (15s)</option>
-                      <option value={30}>30000 ms (30s)</option>
-                      <option value={60}>60000 ms (60s)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-            </form>
-
-            {/* Instance Info Card */}
-            <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-4 shadow-xs">
-              <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-800">Connected Instance Summary</h3>
-              <dl className="grid grid-cols-2 gap-y-2 text-xs sm:grid-cols-3">
-                <div>
-                  <dt className="text-[11px] uppercase text-slate-400">Engine Version</dt>
-                  <dd className="font-mono font-bold">{health?.version ? `v${health.version}` : "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase text-slate-400">SIMD Backend</dt>
-                  <dd className="font-mono font-bold">{health?.simd || "—"}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] uppercase text-slate-400">Collections</dt>
-                  <dd className="font-mono font-bold">{collections.length}</dd>
-                </div>
-              </dl>
-            </section>
-          </div>
+          <SettingsPage
+            apiKey={apiKey}
+            showKey={showKey}
+            baseUrl={baseUrl}
+            refreshSec={refreshSec}
+            copiedKey={copiedKey}
+            health={health}
+            collections={collections}
+            onApiKeyChange={setApiKey}
+            onToggleShowKey={() => setShowKey((s) => !s)}
+            onBaseUrlChange={setBaseUrl}
+            onRefreshSecChange={setRefreshSec}
+            onCopy={copyText}
+            onSave={saveSettings}
+          />
         )}
       </main>
 
       <Footer statusMsg={statusMsg} version={health?.version} />
 
       {inspectVec && (
-        <Modal
-          title={`Vector #${String(inspectVec.id)}`}
+        <VectorInspectModal
+          vector={inspectVec}
+          copiedKey={copiedKey}
           onClose={() => setInspectVec(null)}
-          actions={
-            <>
-              <Button size="xs" onClick={() => copyText("modal-vec", JSON.stringify(inspectVec, null, 2))}>
-                {copiedKey === "modal-vec" ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                Copy JSON
-              </Button>
-              <Button
-                variant="subtle"
-                size="xs"
-                onClick={() => {
-                  setSearchMode("similar");
-                  setSearchSimilarId(String(inspectVec.id));
-                  setInspectVec(null);
-                  navigate("search");
-                }}
-              >
-                Find Similar
-              </Button>
-              <Button
-                variant="primary"
-                size="xs"
-                onClick={() => {
-                  handleEditVector(inspectVec);
-                  setInspectVec(null);
-                }}
-              >
-                Edit
-              </Button>
-            </>
-          }
-        >
-          <pre className="max-h-[65vh] overflow-auto bg-slate-900 p-4 font-mono text-xs text-slate-100">
-            {JSON.stringify(
-              inspectVec.metadata
-                ? {
-                    ...inspectVec,
-                    metadata: Object.fromEntries(
-                      Object.entries(inspectVec.metadata).map(([k, v]) => [
-                        k,
-                        tryParseNestedJson(v) ?? v,
-                      ])
-                    ),
-                  }
-                : inspectVec,
-              null,
-              2
-            )}
-          </pre>
-        </Modal>
+          onCopy={copyText}
+          onFindSimilar={(id) => {
+            setSearchMode("similar");
+            setSearchSimilarId(id);
+            setInspectVec(null);
+            navigate("search");
+          }}
+          onEdit={(v) => {
+            handleEditVector(v);
+            setInspectVec(null);
+          }}
+        />
       )}
 
       <Toast toast={toast} />

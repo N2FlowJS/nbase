@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Web Studio (`studio-web/`)**: Extracted `lib/helpers.ts`, `VectorsPage.tsx`, `SearchPage.tsx`, `ApiExplorerPage.tsx`, `SettingsPage.tsx`, and `VectorInspectModal.tsx` (reducing `App.tsx` from 1,181 lines to 750 lines), rebuilt and re-embedded into `src/studio_assets.gen.h`.
+- **Tests (`tests/test_server.c`)**: Added authenticated `GET /api/vectors/count`, `GET /metrics`, and `POST /api/search/text` empty-query checks inside `test_http_server_embedded_studio`.
+
+### Fixed
+- **Win32 Native Studio (`apps/win-studio/`)**: Switched clipboard helpers to Unicode (`CF_UNICODETEXT`) via `copy_wide_to_clipboard` + `get_window_text_wide` so copying Vietnamese/UTF-8 BM25 search results and vector details no longer truncates or garbles non-ASCII characters; removed dead `id == 0` selection branch in `vectors_tab.hpp`.
+
+### Changed
+- **Docs**: Synced `docs/benchmarks.md`, `docs/contributing.md`, `docs/getting-started.md`, `docs/installation.md`, and `docs/migration.md` from `v1.26.0` to `v1.29.0`.
+
 ### Added & Changed
 - **Web Studio (`studio-web/`)**: extracted `PageHeading`, `Toast`, `OverviewPage`, and `CollectionsPage` (with per-collection **Copy cURL** button), trimming `App.tsx` by ~230 lines.
 - **Win32 Native Studio (`apps/win-studio/`)**: added HNSW max level & storage mode (`mmap`/`memory`) to Overview, **Open Web** button in Collections, and **Copy cURL** button in Configuration.

@@ -4153,6 +4153,20 @@ static void test_http_server_embedded_studio(void) {
   ASSERT_EQ_I64(r.status, 401);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "GET", "/api/vectors/count", "emb-secret", NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"count\"") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/metrics", "emb-secret", NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "nbase_") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/search/text", "emb-secret", "{\"query\":\"\"}", &r));
+  ASSERT_TRUE(r.status == 200 || r.status == 400);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
 }

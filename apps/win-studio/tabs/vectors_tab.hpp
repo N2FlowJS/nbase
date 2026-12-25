@@ -113,9 +113,6 @@ inline void build(State &s, HINSTANCE hInst) {
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
-  if (s.vec_list && id == 0 && notify_code == LBN_SELCHANGE) {
-    /* Handled via ID_VEC_LIST below */
-  }
   if (id == ID_VEC_LIST && notify_code == LBN_SELCHANGE) {
     int sel = static_cast<int>(SendMessageA(s.vec_list, LB_GETCURSEL, 0, 0));
     if (sel >= 0) {
@@ -151,11 +148,9 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       return true;
     }
     case ID_BTN_VEC_COPY: {
-      wchar_t wbuf[4096] = {0};
-      GetWindowTextW(s.vec_detail, wbuf, static_cast<int>(sizeof(wbuf) / sizeof(wbuf[0])));
-      std::string utf8 = engine::wide_to_utf8(wbuf);
-      ui::copy_to_clipboard(hwnd, utf8.c_str());
-      s.set_status("Copied vector details to clipboard.");
+      std::wstring wout = ui::get_window_text_wide(s.vec_detail);
+      ui::copy_wide_to_clipboard(hwnd, wout.c_str());
+      s.set_status("Copied vector details (UTF-8/Unicode) to clipboard.");
       return true;
     }
     case ID_BTN_VEC_DELETE: {

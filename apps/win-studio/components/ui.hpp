@@ -10,6 +10,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
+#include <string>
 #include <vector>
 
 namespace win_studio::ui {
@@ -212,20 +214,43 @@ inline HWND make_listbox(HWND parent, HINSTANCE hInst, int x, int y, int w, int 
   return ctrl;
 }
 
-inline void copy_to_clipboard(HWND hwnd, const char *text) {
-  if (!text || !OpenClipboard(hwnd)) return;
+inline void copy_wide_to_clipboard(HWND hwnd, const wchar_t *wtext) {
+  if (!wtext || !OpenClipboard(hwnd)) return;
   EmptyClipboard();
-  const size_t len = std::strlen(text) + 1U;
-  HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, len);
+  const size_t bytes = (std::wcslen(wtext) + 1U) * sizeof(wchar_t);
+  HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, bytes);
   if (hmem) {
     void *ptr = GlobalLock(hmem);
     if (ptr) {
-      std::memcpy(ptr, text, len);
+      std::memcpy(ptr, wtext, bytes);
       GlobalUnlock(hmem);
-      SetClipboardData(CF_TEXT, hmem);
+      if (!SetClipboardData(CF_UNICODETEXT, hmem)) {
+        GlobalFree(hmem);
+      }
+    } else {
+      GlobalFree(hmem);
     }
   }
   CloseClipboard();
+}
+
+inline void copy_to_clipboard(HWND hwnd, const char *text) {
+  if (!text) return;
+  int needed = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+  if (needed <= 0) return;
+  std::vector<wchar_t> wbuf(static_cast<size_t>(needed));
+  MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf.data(), needed);
+  copy_wide_to_clipboard(hwnd, wbuf.data());
+}
+
+inline std::wstring get_window_text_wide(HWND ctrl) {
+  if (!ctrl) return L"";
+  int len = GetWindowTextLengthW(ctrl);
+  if (len <= 0) return L"";
+  std::wstring buf(static_cast<size_t>(len) + 1U, L'\0');
+  int copied = GetWindowTextW(ctrl, buf.data(), len + 1);
+  buf.resize(copied > 0 ? static_cast<size_t>(copied) : 0U);
+  return buf;
 }
 
 }  // namespace win_studio::ui

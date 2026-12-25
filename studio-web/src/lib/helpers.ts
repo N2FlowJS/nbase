@@ -1,0 +1,48 @@
+export type Page = "overview" | "collections" | "vectors" | "search" | "api" | "settings";
+
+export const VALID_PAGES: Page[] = [
+  "overview",
+  "collections",
+  "vectors",
+  "search",
+  "api",
+  "settings",
+];
+
+export function pageFromHash(): Page {
+  const h = window.location.hash.replace(/^#\/?/, "").toLowerCase();
+  return (VALID_PAGES.includes(h as Page) ? h : "overview") as Page;
+}
+
+export const API_PRESETS: Array<{ label: string; method: string; path: string; body?: string }> = [
+  { label: "Health", method: "GET", path: "/health" },
+  { label: "Stats", method: "GET", path: "/stats" },
+  { label: "Metrics", method: "GET", path: "/metrics" },
+  { label: "Collections", method: "GET", path: "/api/collections" },
+  {
+    label: "List Vectors",
+    method: "GET",
+    path: "/api/vectors?limit=10&includeMetadata=true&includeText=true",
+  },
+  {
+    label: "Search",
+    method: "POST",
+    path: "/api/search",
+    body: '{\n  "query": [0.1, 0.2, 0.3],\n  "k": 5,\n  "includeMetadata": true,\n  "includeText": true\n}',
+  },
+  { label: "Save", method: "POST", path: "/api/admin/save" },
+  { label: "Check Update", method: "GET", path: "/api/admin/update?tag=latest" },
+];
+
+export function generateRandomVector(dim: number): string {
+  const safeDim = dim > 0 && dim <= 65536 ? dim : 3;
+  const arr = Array.from({ length: safeDim }, () => Number((Math.random() * 2 - 1).toFixed(4)));
+  const norm = Math.sqrt(arr.reduce((s, v) => s + v * v, 0)) || 1;
+  return JSON.stringify(arr.map((v) => Number((v / norm).toFixed(4))));
+}
+
+export function generateToken(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}

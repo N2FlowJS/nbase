@@ -1,0 +1,227 @@
+import React from "react";
+import { Check, Copy, Search, Shuffle } from "lucide-react";
+import { StatsInfo, VectorRecord } from "../lib/api";
+import { generateRandomVector } from "../lib/helpers";
+import { Button, MetadataView } from "./ui";
+
+export type SearchMode = "vector" | "text" | "hybrid" | "similar";
+
+interface SearchPageProps {
+  stats: StatsInfo | null;
+  searchMode: SearchMode;
+  searchVec: string;
+  searchText: string;
+  searchSimilarId: string;
+  searchFilter: string;
+  searchMaxDist: string;
+  searchK: number;
+  searchAlpha: number;
+  searchResults: VectorRecord[];
+  searchMs: number | null;
+  copiedKey: string;
+  onModeChange: (m: SearchMode) => void;
+  onVecChange: (v: string) => void;
+  onTextChange: (v: string) => void;
+  onSimilarIdChange: (v: string) => void;
+  onFilterChange: (v: string) => void;
+  onMaxDistChange: (v: string) => void;
+  onKChange: (k: number) => void;
+  onAlphaChange: (a: number) => void;
+  onSubmit: (e: React.FormEvent) => void;
+  onCopy: (key: string, text: string) => void;
+  onInspect: (v: VectorRecord) => void;
+}
+
+export function SearchPage(props: SearchPageProps) {
+  const {
+    stats,
+    searchMode,
+    searchVec,
+    searchText,
+    searchSimilarId,
+    searchFilter,
+    searchMaxDist,
+    searchK,
+    searchAlpha,
+    searchResults,
+    searchMs,
+    copiedKey,
+    onModeChange,
+    onVecChange,
+    onTextChange,
+    onSimilarIdChange,
+    onFilterChange,
+    onMaxDistChange,
+    onKChange,
+    onAlphaChange,
+    onSubmit,
+    onCopy,
+    onInspect,
+  } = props;
+
+  return (
+    <div className="space-y-4">
+      <form
+        onSubmit={onSubmit}
+        className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+          <div className="flex flex-wrap gap-1.5">
+            {(["vector", "text", "hybrid", "similar"] as const).map((m) => (
+              <button
+                type="button"
+                key={m}
+                onClick={() => onModeChange(m)}
+                className={`rounded border px-3 py-1 text-xs font-semibold capitalize ${
+                  searchMode === m
+                    ? "border-[#0b3c78] bg-[#0b3c78] text-white"
+                    : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                }`}
+              >
+                {m === "similar" ? "Similar by ID" : m}
+              </button>
+            ))}
+          </div>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1 rounded bg-[#0b3c78] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#093060]"
+          >
+            <Search className="h-3.5 w-3.5" /> Run Search
+          </button>
+        </div>
+        <div className="space-y-3 p-4">
+          {(searchMode === "vector" || searchMode === "hybrid") && (
+            <div className="flex gap-2">
+              <input
+                value={searchVec}
+                onChange={(e) => onVecChange(e.target.value)}
+                placeholder={`Query vector (${stats?.dim ?? "?"}d JSON)`}
+                className="flex-1 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => onVecChange(generateRandomVector(stats?.dim || 3))}
+                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Shuffle className="h-3.5 w-3.5" /> Random
+              </button>
+            </div>
+          )}
+          {(searchMode === "text" || searchMode === "hybrid") && (
+            <input
+              value={searchText}
+              onChange={(e) => onTextChange(e.target.value)}
+              placeholder="BM25 text query…"
+              className="w-full rounded border border-slate-300 px-3 py-1.5 text-xs"
+              required
+            />
+          )}
+          {searchMode === "similar" && (
+            <input
+              value={searchSimilarId}
+              onChange={(e) => onSimilarIdChange(e.target.value)}
+              placeholder="Reference vector ID (uint64)"
+              className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+              required
+            />
+          )}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
+            <input
+              value={searchFilter}
+              onChange={(e) => onFilterChange(e.target.value)}
+              placeholder='Filter JSON, e.g. {"tag":"docs"}'
+              className="md:col-span-2 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+            />
+            <input
+              type="number"
+              step="any"
+              value={searchMaxDist}
+              onChange={(e) => onMaxDistChange(e.target.value)}
+              placeholder="maxDistance"
+              className="rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+            />
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min={1}
+                max={1000}
+                value={searchK}
+                onChange={(e) => onKChange(Number(e.target.value))}
+                title="Top K"
+                className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+              />
+              {searchMode === "hybrid" && (
+                <input
+                  type="number"
+                  step="0.1"
+                  min={0}
+                  max={1}
+                  value={searchAlpha}
+                  onChange={(e) => onAlphaChange(Number(e.target.value))}
+                  title="Alpha"
+                  className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </form>
+
+      <section className="rounded border border-slate-200 border-l-4 border-l-[#0b3c78] bg-white p-4 shadow-xs">
+        <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
+          <span className="font-bold uppercase">{searchResults.length} results</span>
+          <div className="flex items-center gap-3">
+            {searchMs !== null && <span className="font-mono">{searchMs.toFixed(1)} ms</span>}
+            {searchResults.length > 0 && (
+              <button
+                onClick={() => onCopy("search-json", JSON.stringify(searchResults, null, 2))}
+                className="inline-flex items-center gap-1 font-semibold hover:text-slate-800"
+              >
+                {copiedKey === "search-json" ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}{" "}
+                Copy JSON
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="space-y-3">
+          {searchResults.map((r, i) => (
+            <div
+              key={`${r.id}-${i}`}
+              className="rounded border border-slate-200 bg-slate-50/80 p-3.5 text-xs space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => onInspect(r)}
+                  className="font-mono text-sm font-bold text-[#0b3c78] hover:underline"
+                  title="Inspect full record JSON"
+                >
+                  #{String(r.id)}
+                </button>
+                <div className="flex items-center gap-2">
+                  <span className="rounded border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[11px] font-bold text-[#0b3c78]">
+                    {r.distance !== undefined
+                      ? `dist: ${r.distance.toFixed(5)}`
+                      : r.score !== undefined
+                      ? `score: ${r.score.toFixed(5)}`
+                      : ""}
+                  </span>
+                  <Button size="xs" onClick={() => onInspect(r)}>
+                    Inspect
+                  </Button>
+                </div>
+              </div>
+              {r.text && <p className="text-[12.5px] leading-relaxed text-slate-800">{r.text}</p>}
+              {r.metadata && <MetadataView metadata={r.metadata} />}
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
