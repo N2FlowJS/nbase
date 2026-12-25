@@ -129,9 +129,19 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT:
       paint_main(hwnd);
       return 0;
-    case WM_CTLCOLORSTATIC:
-      SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
+    case WM_CTLCOLORSTATIC: {
+      HDC hdc = reinterpret_cast<HDC>(wParam);
+      HWND ctrl = reinterpret_cast<HWND>(lParam);
+      char cls[32] = {0};
+      GetClassNameA(ctrl, cls, static_cast<int>(sizeof(cls)));
+      if (std::strcmp(cls, "Edit") == 0) {
+        SetBkMode(hdc, OPAQUE);
+        SetBkColor(hdc, g_state.theme.white);
+      } else {
+        SetBkMode(hdc, TRANSPARENT);
+      }
       return reinterpret_cast<LRESULT>(g_state.theme.br_white);
+    }
     case WM_MEASUREITEM: {
       MEASUREITEMSTRUCT *mis = reinterpret_cast<MEASUREITEMSTRUCT *>(lParam);
       if (mis->CtlID == ID_SRCH_LIST) {

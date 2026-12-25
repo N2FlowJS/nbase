@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Linux Native Studio (`apps/linux-studio/`)**: Registered bundled `Prompt-Regular.ttf` / `Prompt-Bold.ttf` at startup via Fontconfig (`FcConfigAppFontAddFile`) and installed them under `${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`.
   - **Tests (`tests/test_server.c`)**: Added `GET /fonts/Prompt-Regular.ttf` and `GET /fonts/Prompt-Bold.ttf` checks inside `test_http_server_embedded_studio`.
 
+### Fixed
+- **Win32 Native Studio (`apps/win-studio/`)**: Fixed text smearing/overlapping in all read-only `EDIT` controls (`ov_stats`, `vec_detail`, `cfg_url_edit`, `cfg_data_edit`) by setting `OPAQUE` background mode in `WM_CTLCOLORSTATIC` when the child class is `"Edit"`; switched `Theme::init()` to `CreateFontW` for crisp Unicode `Prompt` / `Consolas` rendering.
+
 ## [1.31.0] - 2026-12-25
 
 ### Added
