@@ -9,7 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #define NBASE_TWO_PI 6.28318530717958647692
 #define NBASE_LSH_MAX_TABLES 64U

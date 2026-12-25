@@ -4119,7 +4119,7 @@ static void test_http_server_embedded_studio(void) {
   http_resp_t r;
   ASSERT_TRUE(http_req(port, "GET", "/", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 200);
-  ASSERT_TRUE(strstr(r.body, "nbase studio") != NULL);
+  ASSERT_TRUE(strstr(r.body, "nbase Studio") != NULL);
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "GET", "/app.js", NULL, NULL, &r));

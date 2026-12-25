@@ -4,7 +4,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_MSC_VER)
 #undef isfinite
 #define isfinite(x) __builtin_isfinite(x)
 #endif

@@ -37,6 +37,10 @@ logs
 .env.*
 !.env.example
 
+# Web Studio build artifacts
+studio-web/node_modules/
+studio-web/dist/
+
 # Editor / OS cruft
 .DS_Store
 .idea

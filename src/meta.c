@@ -5,7 +5,9 @@
 #include <math.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #define META_EMPTY 0U
 #define META_OCCUPIED 1U

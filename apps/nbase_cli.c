@@ -11,9 +11,17 @@
 #include <string.h>
 
 #ifdef _WIN32
+#if !defined(_MSC_VER)
 #undef isfinite
 #define isfinite(x) __builtin_isfinite(x)
-static ssize_t nbase_cli_getline(char **lineptr, size_t *n, FILE *fp) {
+#endif
+#ifdef _MSC_VER
+#include <stddef.h>
+typedef ptrdiff_t nbase_cli_ssize_t;
+#else
+typedef ssize_t nbase_cli_ssize_t;
+#endif
+static nbase_cli_ssize_t nbase_cli_getline(char **lineptr, size_t *n, FILE *fp) {
   if (!lineptr || !n || !fp) {
     return -1;
   }

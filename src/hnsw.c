@@ -6,7 +6,9 @@
 #include <pthread.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #define NBASE_HNSW_MAX_LEVEL 32
 

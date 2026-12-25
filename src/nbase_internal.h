@@ -18,8 +18,10 @@
 #define O_BINARY _O_BINARY
 #endif
 #define NBASE_O_BINARY O_BINARY
+#if !defined(_MSC_VER)
 #undef isfinite
 #define isfinite(x) __builtin_isfinite(x)
+#endif
 static inline int nbase_fsync_fd(int fd) { return _commit(fd); }
 static inline int nbase_ftruncate_fd(int fd, off_t len) { return _chsize_s(fd, (__int64)len) == 0 ? 0 : -1; }
 static inline int nbase_mkdir(const char *path, unsigned mode) { (void)mode; return _mkdir(path); }

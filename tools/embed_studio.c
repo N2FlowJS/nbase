@@ -15,8 +15,6 @@ static const asset_spec_t g_assets[] = {
     {"/", "index.html", "g_studio_index_html", "text/html; charset=utf-8"},
     {"/index.html", "index.html", "g_studio_index_html", "text/html; charset=utf-8"},
     {"/app.js", "app.js", "g_studio_app_js", "application/javascript; charset=utf-8"},
-    {"/auth.js", "auth.js", "g_studio_auth_js", "application/javascript; charset=utf-8"},
-    {"/router.js", "router.js", "g_studio_router_js", "application/javascript; charset=utf-8"},
     {"/style.css", "style.css", "g_studio_style_css", "text/css; charset=utf-8"},
     {"/favicon.png", "favicon.png", "g_studio_favicon_png", "image/png"},
     {"/logo.svg", "logo.svg", "g_studio_logo_svg", "image/svg+xml"},

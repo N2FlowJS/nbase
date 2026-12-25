@@ -9,7 +9,9 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 #define PDB_MAP_EMPTY 0U
 #define PDB_MAP_OCCUPIED 1U
