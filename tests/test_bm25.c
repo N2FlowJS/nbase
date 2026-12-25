@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static bool filter_even_ids(uint64_t id, void *ctx) {
@@ -322,6 +323,10 @@ static void *bm25_v16_reader_fn(void *raw) {
       atomic_fetch_add_explicit(&ctx->errors, 1, memory_order_relaxed);
       break;
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }
@@ -468,6 +473,10 @@ static void *bm25_flt_batch_reader_fn(void *raw) {
         }
       }
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }

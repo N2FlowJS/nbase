@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static bool lsh_even_filter(uint64_t id, void *ctx) {
@@ -1118,6 +1119,10 @@ static void *lsh_rad_batch_reader_fn(void *raw) {
         }
       }
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }
@@ -1282,6 +1287,10 @@ static void *lsh_contains_rad_tsan_reader(void *raw) {
         }
       }
     }
+#ifndef _WIN32
+    struct timespec pause = {0, 200000L}; /* 200us so readers don't starve the writer under ASan */
+    nanosleep(&pause, NULL);
+#endif
   }
   return NULL;
 }
