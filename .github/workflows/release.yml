@@ -57,46 +57,68 @@ jobs:
             dist-release/*.rpm
 
   package-windows-x86_64:
-    name: Build & Package (Windows x86_64)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Build & Package (Windows x86_64 MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 25
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install MinGW-w64 cross-compiler and NSIS
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 zip unzip nsis
-
-      - name: Configure Windows x64 Release
+      - name: Install NSIS and vcpkg pthreads
+        shell: pwsh
         run: |
-          cmake -S . -B build-win64 \
-            -DCMAKE_SYSTEM_NAME=Windows \
-            -DCMAKE_SYSTEM_PROCESSOR=x86_64 \
-            -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DNBASE_BUILD_TESTS=OFF \
-            -DNBASE_BUILD_BENCH=OFF \
-            -DCMAKE_C_FLAGS="-static-libgcc" \
-            -DCMAKE_EXE_LINKER_FLAGS="-static-libgcc -static" \
-            -DCMAKE_SHARED_LINKER_FLAGS="-static-libgcc"
+          choco install nsis -y --no-progress
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install pthreads:x64-windows-static
 
-      - name: Build Windows x64
-        run: cmake --build build-win64 -j
+      - name: Configure Windows x64 Release (MSVC)
+        shell: pwsh
+        run: |
+          cmake -S . -B build-win64 `
+            -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows-static `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DNBASE_BUILD_TESTS=OFF `
+            -DNBASE_BUILD_BENCH=OFF
+
+      - name: Build Windows x64 (MSVC)
+        shell: pwsh
+        run: cmake --build build-win64 --config Release -j
+
+      - name: Stage Windows binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path win64-stage, dist-win64 | Out-Null
+          cmake --install build-win64 --config Release --prefix "$(pwd)\win64-stage"
+
+      - name: Optional Authenticode Code Signing
+        shell: pwsh
+        env:
+          CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_PFX_B64) {
+            Write-Host "No WINDOWS_CERT_PFX_BASE64 secret configured; skipping Authenticode signing."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "nbase-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_PFX_B64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -like "*\x64\*" } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          Get-ChildItem win64-stage\bin -Include *.exe,*.dll -Recurse | ForEach-Object {
+            & $signtool sign /fd SHA256 /f $pfx /p $env:CERT_PASS /tr http://timestamp.digicert.com /td SHA256 $_.FullName
+          }
+          Remove-Item $pfx -Force
 
       - name: Package Windows ZIP and Setup EXE Installer
+        shell: pwsh
         run: |
-          mkdir -p dist-win64
-          cpack --config build-win64/CPackConfig.cmake -B dist-win64
-          VER="${GITHUB_REF_NAME#v}"
-          if [ "$GITHUB_REF_NAME" = "main" ]; then VER="1.26.0"; fi
-          rm -rf win64-stage win64-stage-raw
-          mkdir -p win64-stage
-          unzip -q dist-win64/*.zip -d win64-stage-raw
-          mv win64-stage-raw/*/* win64-stage/
-          makensis -DVERSION="$VER" -DSTAGEDIR="$(pwd)/win64-stage" \
-            -DOUTFILE="$(pwd)/dist-win64/nbase-${VER}-Windows-x86_64-setup.exe" \
-            packaging/windows/nbase.nsi
-          ls -lh dist-win64
+          $ver = "$env:GITHUB_REF_NAME" -replace '^v',''
+          if ($ver -eq "main" -or -not $ver) { $ver = "1.26.0" }
+          Compress-Archive -Path win64-stage\* -DestinationPath "dist-win64\nbase-$ver-Windows-x86_64.zip" -Force
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          & $makensis "/DVERSION=$ver" "/DSTAGEDIR=$(pwd)\win64-stage" "/DOUTFILE=$(pwd)\dist-win64\nbase-$ver-Windows-x86_64-setup.exe" packaging\windows\nbase.nsi
+          Get-ChildItem dist-win64
 
       - uses: actions/upload-artifact@v4
         with:
