@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=nbase Studio
+Comment=Vector, Graph & Full-Text Database Studio
+Exec=nbase-studio
+Icon=nbase
+Terminal=false
+Categories=Development;Database;
