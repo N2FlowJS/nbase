@@ -259,9 +259,21 @@ function preserveIdPrecision(json) {
   return output;
 }
 
+function scopeCollectionPath(path, collection) {
+  if (!collection || collection === "default") return path;
+  const enc = encodeURIComponent(collection);
+  if (path === "/stats" || path.startsWith("/stats?")) {
+    return `/api/collections/${enc}/${path.slice(1)}`;
+  }
+  if (path.startsWith("/api/") && !path.startsWith("/api/collections") && !path.startsWith("/api/admin/update")) {
+    return `/api/collections/${enc}/${path.slice(5)}`;
+  }
+  return path;
+}
+
 /** Client for an nbase `nbased` HTTP server. Requires Node.js 18 or newer. */
 export class NBaseClient {
-  constructor({ url = "http://127.0.0.1:3000", apiKey, timeout = 30_000, fetchImpl = globalThis.fetch } = {}) {
+  constructor({ url = "http://127.0.0.1:3000", apiKey, timeout = 30_000, fetchImpl = globalThis.fetch, collection = null } = {}) {
     if (typeof fetchImpl !== "function") {
       throw new TypeError("A fetch implementation is required (Node.js 18+)");
     }
@@ -269,6 +281,21 @@ export class NBaseClient {
     this.apiKey = apiKey;
     this.timeout = timeout;
     this.fetch = fetchImpl;
+    this.collectionName = collection && collection !== "default" ? String(collection) : null;
+  }
+
+  /** Return a client scoped to the given collection name. */
+  collection(name) {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+      throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
+    }
+    return new NBaseClient({
+      url: this.url,
+      apiKey: this.apiKey,
+      timeout: this.timeout,
+      fetchImpl: this.fetch,
+      collection: name,
+    });
   }
 
   async request(method, path, body, { responseType = "json", bodyType = "json" } = {}) {
@@ -278,9 +305,10 @@ export class NBaseClient {
     if (bodyType !== "json" && bodyType !== "ndjson") throw new TypeError("bodyType must be json or ndjson.");
     if (body !== undefined) headers["Content-Type"] = bodyType === "ndjson" ? "application/x-ndjson" : "application/json";
     const requestBody = body === undefined ? undefined : bodyType === "ndjson" ? body : stringifyBody(body);
+    const scopedPath = scopeCollectionPath(path, this.collectionName);
     let response;
     try {
-      response = await this.fetch(`${this.url}${path}`, {
+      response = await this.fetch(`${this.url}${scopedPath}`, {
         method,
         headers,
         body: requestBody,
@@ -305,6 +333,39 @@ export class NBaseClient {
       throw new NBaseError(message, { status: response.status, payload });
     }
     return responseType === "text" ? raw : payload;
+  }
+
+  listCollections() {
+    return this.request("GET", "/api/collections");
+  }
+
+  getCollection(name) {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+      throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
+    }
+    return this.request("GET", `/api/collections/${encodeURIComponent(name)}`);
+  }
+
+  createCollection({ name, dim, metric = "cosine", cacheSize } = {}) {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+      throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
+    }
+    if (!Number.isInteger(dim) || dim < 1 || dim > 65536) {
+      throw new RangeError("dim must be an integer in 1..65536.");
+    }
+    if (!VALID_METRICS.has(metric)) {
+      throw new TypeError(`Invalid metric: ${metric}`);
+    }
+    const body = { name, dim, metric };
+    if (cacheSize !== undefined) body.cacheSize = cacheSize;
+    return this.request("POST", "/api/collections", body);
+  }
+
+  deleteCollection(name) {
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
+      throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
+    }
+    return this.request("DELETE", `/api/collections/${encodeURIComponent(name)}`);
   }
 
   health() { return this.request("GET", "/health"); }

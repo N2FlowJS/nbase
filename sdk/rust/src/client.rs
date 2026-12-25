@@ -21,6 +21,7 @@ pub struct NBaseClient {
     base_url: String,
     api_key: Option<String>,
     timeout: Duration,
+    collection: Option<String>,
     agent: Agent,
 }
 
@@ -33,8 +34,48 @@ impl NBaseClient {
             base_url,
             api_key: None,
             timeout,
+            collection: None,
             agent: Self::build_agent(timeout),
         }
+    }
+
+    /// Scope requests to a specific collection (rewrites `/api/*` and `/stats`).
+    pub fn with_collection(mut self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if name.is_empty() || name == "default" {
+            self.collection = None;
+        } else {
+            self.collection = Some(name);
+        }
+        self
+    }
+
+    /// Return a cloned client scoped to `name`.
+    pub fn collection(&self, name: impl Into<String>) -> Self {
+        Self {
+            base_url: self.base_url.clone(),
+            api_key: self.api_key.clone(),
+            timeout: self.timeout,
+            collection: None,
+            agent: Self::build_agent(self.timeout),
+        }
+        .with_collection(name)
+    }
+
+    fn scope_path(&self, path: &str) -> String {
+        let Some(col) = &self.collection else {
+            return path.to_string();
+        };
+        if path == "/stats" || path.starts_with("/stats?") {
+            return format!("/api/collections/{col}/{}", &path[1..]);
+        }
+        if path.starts_with("/api/")
+            && !path.starts_with("/api/collections")
+            && !path.starts_with("/api/admin/update")
+        {
+            return format!("/api/collections/{col}/{}", &path[5..]);
+        }
+        path.to_string()
     }
 
     fn build_agent(timeout: Duration) -> Agent {
@@ -55,6 +96,45 @@ impl NBaseClient {
         self.timeout = timeout;
         self.agent = Self::build_agent(timeout);
         self
+    }
+
+    /// List all collections on the server (`GET /api/collections`).
+    pub fn list_collections(&self) -> Result<Value, NBaseError> {
+        self.request_json("GET", "/api/collections", None)
+    }
+
+    /// Inspect one collection (`GET /api/collections/:name`).
+    pub fn get_collection(&self, name: &str) -> Result<Value, NBaseError> {
+        validate_collection_name(name)?;
+        self.request_json("GET", &format!("/api/collections/{name}"), None)
+    }
+
+    /// Create a collection (`POST /api/collections`).
+    pub fn create_collection(
+        &self,
+        name: &str,
+        dim: u32,
+        metric: &str,
+        cache_size: Option<u64>,
+    ) -> Result<Value, NBaseError> {
+        validate_collection_name(name)?;
+        if dim == 0 || dim > 65536 {
+            return Err(NBaseError::validation("dim must be in 1..=65536"));
+        }
+        let mut body = Map::new();
+        body.insert("name".to_string(), Value::from(name));
+        body.insert("dim".to_string(), Value::from(dim));
+        body.insert("metric".to_string(), Value::from(metric));
+        if let Some(cache_size) = cache_size {
+            body.insert("cacheSize".to_string(), Value::from(cache_size));
+        }
+        self.request_json("POST", "/api/collections", Some(&Value::Object(body)))
+    }
+
+    /// Delete a non-default collection (`DELETE /api/collections/:name`).
+    pub fn delete_collection(&self, name: &str) -> Result<Value, NBaseError> {
+        validate_collection_name(name)?;
+        self.request_json("DELETE", &format!("/api/collections/{name}"), None)
     }
 
     /// Base URL without a trailing slash.
@@ -84,7 +164,8 @@ impl NBaseClient {
         content_type: Option<&str>,
         accept: &str,
     ) -> Result<Vec<u8>, NBaseError> {
-        let url = format!("{}{}", self.base_url, path);
+        let scoped = self.scope_path(path);
+        let url = format!("{}{}", self.base_url, scoped);
         let mut request = self.agent.request(method, &url).set("Accept", accept);
         if let Some(api_key) = &self.api_key {
             request = request.set("Authorization", &format!("Bearer {api_key}"));
@@ -1109,6 +1190,20 @@ fn patch_value(patch: &Patch) -> Result<Value, NBaseError> {
         );
     }
     Ok(Value::Object(item))
+}
+
+fn validate_collection_name(name: &str) -> Result<(), NBaseError> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(NBaseError::validation(
+            "Collection name must match [A-Za-z0-9_-]{1,64}",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_search_options(options: &SearchOptions) -> Result<(), NBaseError> {

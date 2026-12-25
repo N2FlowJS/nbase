@@ -102,6 +102,11 @@ export class NBaseError extends Error {
 export class NBaseClient {
   constructor(options?: NBaseClientOptions);
   request(method: string, path: string, body?: unknown, options?: { responseType?: "json" | "text"; bodyType?: "json" | "ndjson" }): Promise<unknown>;
+  collection(name: string): NBaseClient;
+  listCollections(): Promise<{ collections: Array<{ name: string; dim: number; metric: string; count: number; active_vectors: number; memory_bytes: number; loaded?: boolean; is_default: boolean }> }>;
+  getCollection(name: string): Promise<unknown>;
+  createCollection(options: { name: string; dim: number; metric?: RequestOptions["metric"]; cacheSize?: number }): Promise<unknown>;
+  deleteCollection(name: string): Promise<unknown>;
   health(): Promise<Record<string, unknown>>;
   stats(): Promise<Record<string, unknown>>;
   add(id: VectorId, vector: number[], options?: { metadata?: Metadata | null; text?: string | null }): Promise<unknown>;

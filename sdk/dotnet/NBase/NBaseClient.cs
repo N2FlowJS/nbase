@@ -20,18 +20,59 @@ public sealed class NBaseClient : IDisposable
     private readonly HttpClient _http;
     private readonly string _baseUrl;
     private readonly string? _apiKey;
+    private readonly string? _collection;
 
     public NBaseClient(
         string url = "http://127.0.0.1:3000",
         string? apiKey = null,
         TimeSpan? timeout = null,
-        HttpMessageHandler? handler = null)
+        HttpMessageHandler? handler = null,
+        string? collection = null)
     {
         _baseUrl = url.TrimEnd('/');
         _apiKey = apiKey;
+        _collection = string.IsNullOrEmpty(collection) || collection == "default" ? null : collection;
         handler ??= new HttpClientHandler { AllowAutoRedirect = false };
         _http = new HttpClient(handler);
         _http.Timeout = timeout ?? TimeSpan.FromSeconds(30);
+    }
+
+    private NBaseClient(HttpClient http, string baseUrl, string? apiKey, string? collection)
+    {
+        _http = http;
+        _baseUrl = baseUrl;
+        _apiKey = apiKey;
+        _collection = string.IsNullOrEmpty(collection) || collection == "default" ? null : collection;
+    }
+
+    /// <summary>Return a client view scoped to the given collection name.</summary>
+    public NBaseClient WithCollection(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
+        {
+            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
+        }
+        return new NBaseClient(_http, _baseUrl, _apiKey, name);
+    }
+
+    private string ScopePath(string path)
+    {
+        if (_collection is null)
+        {
+            return path;
+        }
+        var enc = Uri.EscapeDataString(_collection);
+        if (path == "/stats" || path.StartsWith("/stats?", StringComparison.Ordinal))
+        {
+            return $"/api/collections/{enc}/{path[1..]}";
+        }
+        if (path.StartsWith("/api/", StringComparison.Ordinal) &&
+            !path.StartsWith("/api/collections", StringComparison.Ordinal) &&
+            !path.StartsWith("/api/admin/update", StringComparison.Ordinal))
+        {
+            return $"/api/collections/{enc}/{path[5..]}";
+        }
+        return path;
     }
 
     /// <summary>Base URL without a trailing slash.</summary>
@@ -49,7 +90,7 @@ public sealed class NBaseClient : IDisposable
         string accept,
         CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(method, _baseUrl + path);
+        using var request = new HttpRequestMessage(method, _baseUrl + ScopePath(path));
         request.Headers.Accept.ParseAdd(accept);
         if (_apiKey is not null)
         {
@@ -1115,6 +1156,55 @@ public sealed class NBaseClient : IDisposable
             lines.Add(line.ToJsonString());
         }
         return ImportNdjsonAsync(string.Join("\n", lines), upsert, threads, cancellationToken);
+    }
+
+    public Task<JsonNode?> ListCollectionsAsync(CancellationToken cancellationToken = default) =>
+        SendJsonAsync(HttpMethod.Get, "/api/collections", null, cancellationToken);
+
+    public Task<JsonNode?> GetCollectionAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
+        {
+            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
+        }
+        return SendJsonAsync(HttpMethod.Get, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
+    }
+
+    public Task<JsonNode?> CreateCollectionAsync(
+        string name,
+        int dim,
+        string metric = "cosine",
+        long? cacheSize = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
+        {
+            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
+        }
+        if (dim < 1 || dim > 65536)
+        {
+            throw new ArgumentOutOfRangeException(nameof(dim), "Dimension must be in 1..65536.");
+        }
+        var body = new JsonObject
+        {
+            ["name"] = name,
+            ["dim"] = dim,
+            ["metric"] = metric,
+        };
+        if (cacheSize is not null)
+        {
+            body["cacheSize"] = cacheSize.Value;
+        }
+        return SendJsonAsync(HttpMethod.Post, "/api/collections", body, cancellationToken);
+    }
+
+    public Task<JsonNode?> DeleteCollectionAsync(string name, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
+        {
+            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
+        }
+        return SendJsonAsync(HttpMethod.Delete, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
     }
 
     private static string Lower(bool value) => value ? "true" : "false";

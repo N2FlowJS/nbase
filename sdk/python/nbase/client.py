@@ -27,15 +27,38 @@ class NBaseError(Exception):
         self.payload = payload
 
 
-class NBaseClient:
-    """Connect to ``nbased`` and access vectors, metadata, and search."""
+def _scope_collection_path(path, collection):
+    if not collection or collection == "default":
+        return path
+    encoded = quote(collection, safe="")
+    if path == "/stats" or path.startswith("/stats?"):
+        return f"/api/collections/{encoded}/{path[1:]}"
+    if (
+        path.startswith("/api/")
+        and not path.startswith("/api/collections")
+        and not path.startswith("/api/admin/update")
+    ):
+        return f"/api/collections/{encoded}/{path[5:]}"
+    return path
 
-    def __init__(self, url="http://127.0.0.1:3000", api_key=None, timeout=30):
+
+class NBaseClient:
+    """Connect to ``nbased`` and access vectors, metadata, collections, and search."""
+
+    def __init__(self, url="http://127.0.0.1:3000", api_key=None, timeout=30, collection=None):
         self.url = url.rstrip("/")
         self.api_key = api_key
         self.timeout = timeout
+        self.collection_name = collection if collection and collection != "default" else None
+
+    def collection(self, name):
+        """Return a new client scoped to the specified collection name."""
+        if not isinstance(name, str) or not name or len(name) > 64:
+            raise ValueError("Collection name must be a non-empty string (max 64 chars).")
+        return NBaseClient(self.url, api_key=self.api_key, timeout=self.timeout, collection=name)
 
     def _request(self, method, path, body=None, raw_response=False, raw_body=False):
+        path = _scope_collection_path(path, self.collection_name)
         if raw_body:
             if not isinstance(body, str):
                 raise TypeError("raw request body must be a string.")
@@ -671,6 +694,31 @@ class NBaseClient:
                 item["text"] = text
             lines.append(json.dumps(item, separators=(",", ":"), ensure_ascii=False, allow_nan=False))
         return self.import_ndjson("\n".join(lines), upsert=upsert, threads=threads)
+
+    def list_collections(self):
+        return self._request("GET", "/api/collections")
+
+    def get_collection(self, name):
+        if not isinstance(name, str) or not name:
+            raise ValueError("Collection name must be a non-empty string.")
+        return self._request("GET", f"/api/collections/{quote(name, safe='')}")
+
+    def create_collection(self, name, dim, metric="cosine", cache_size=None):
+        if not isinstance(name, str) or not name or len(name) > 64:
+            raise ValueError("Collection name must be a non-empty string (max 64 chars).")
+        if isinstance(dim, bool) or not isinstance(dim, int) or not 1 <= dim <= 65536:
+            raise ValueError("dim must be an integer in 1..65536.")
+        if metric not in _VALID_METRICS:
+            raise ValueError(f"Unsupported metric: {metric!r}")
+        body = {"name": name, "dim": dim, "metric": metric}
+        if cache_size is not None:
+            body["cacheSize"] = cache_size
+        return self._request("POST", "/api/collections", body)
+
+    def delete_collection(self, name):
+        if not isinstance(name, str) or not name:
+            raise ValueError("Collection name must be a non-empty string.")
+        return self._request("DELETE", f"/api/collections/{quote(name, safe='')}")
 
     def close(self):
         """Provided for parity with clients that own persistent connections."""
