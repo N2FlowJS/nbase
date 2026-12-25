@@ -1,0 +1,89 @@
+#ifndef NBASE_LINUX_STUDIO_STATE_HPP
+#define NBASE_LINUX_STUDIO_STATE_HPP
+
+#ifndef _WIN32
+
+#include <gtk/gtk.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+extern "C" {
+#include "nbase.h"
+#include "nbase_updater.h"
+}
+
+namespace linux_studio {
+
+struct SearchResultItem {
+  uint64_t id = 0ULL;
+  double score = 0.0;
+  std::string text;
+  std::string meta;
+};
+
+struct State {
+  nbase_db_t *db = nullptr;
+  nbase_http_server_t *srv = nullptr;
+  uint16_t port = 1307U;
+  std::string url = "http://127.0.0.1:1307";
+  std::string data_dir;
+  std::string api_token;
+  nbase_update_info_t pending_update = {};
+  bool has_update_info = false;
+  bool show_token = false;
+  int active_tab = 0;
+
+  GtkWidget *window = nullptr;
+  GtkWidget *stack = nullptr;
+  GtkWidget *tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+  GtkWidget *lbl_page_title = nullptr;
+  GtkWidget *lbl_page_sub = nullptr;
+  GtkWidget *lbl_status = nullptr;
+
+  /* Overview */
+  GtkWidget *ov_stats_view = nullptr;
+  GtkWidget *ov_tag_entry = nullptr;
+  GtkWidget *ov_upd_lbl = nullptr;
+  GtkWidget *ov_install_btn = nullptr;
+
+  /* Collections */
+  GtkWidget *col_list = nullptr;
+  GtkWidget *col_name_entry = nullptr;
+  GtkWidget *col_dim_entry = nullptr;
+  GtkWidget *col_metric_combo = nullptr;
+  std::vector<std::string> col_names;
+
+  /* Vectors */
+  GtkWidget *vec_id_entry = nullptr;
+  GtkWidget *vec_list = nullptr;
+  GtkWidget *vec_detail_view = nullptr;
+  uint64_t vec_offset = 0ULL;
+  uint64_t vec_total = 0ULL;
+  std::vector<uint64_t> vec_ids;
+
+  /* Search */
+  GtkWidget *srch_query_entry = nullptr;
+  GtkWidget *srch_k_entry = nullptr;
+  GtkWidget *srch_list = nullptr;
+  GtkWidget *srch_count_lbl = nullptr;
+  std::vector<SearchResultItem> srch_items;
+
+  /* Configuration */
+  GtkWidget *cfg_token_entry = nullptr;
+  GtkWidget *cfg_show_btn = nullptr;
+  GtkWidget *cfg_url_entry = nullptr;
+  GtkWidget *cfg_data_entry = nullptr;
+
+  void set_status(const char *msg) const {
+    if (lbl_status && msg) {
+      gtk_label_set_text(GTK_LABEL(lbl_status), msg);
+    }
+  }
+};
+
+}  // namespace linux_studio
+
+#endif  // !_WIN32
+#endif  // NBASE_LINUX_STUDIO_STATE_HPP

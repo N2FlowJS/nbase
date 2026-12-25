@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Linux Native Studio (`apps/linux-studio/`)**: Upgraded the GTK3 desktop app to full modular parity with Win32 Native Studio (`main.hpp`, `state.hpp`, `components/ui.hpp`, `lib/engine.hpp`, `tabs/{overview,collections,vectors,search,config}_tab.hpp`), featuring the Service Admin theme, 5 tabs, Unicode card list for BM25 search results (double-click to inspect), collection validation, and GitHub Release updater.
+
 ### Fixed
 - **Web Studio (`studio-web/`)**: Fixed CSS horizontal overflow on long unbroken/comma-separated text in `SearchPage.tsx` (`min-w-0 overflow-hidden`, `break-words [overflow-wrap:anywhere]`) and metadata chips in `ui.tsx` (`MetadataView`), rebuilt and re-embedded into `src/studio_assets.gen.h`.
 - **Win32 Native Studio (`apps/win-studio/`)**: Replaced the overlapping multiline `EDIT` search output with an owner-drawn Unicode card `LISTBOX` (`ID_SRCH_LIST`, `WM_MEASUREITEM`/`WM_DRAWITEM`) matching the Web Studio card list layout (`#ID`, sky-blue `score` badge, ellipsized UTF-8 text preview, metadata summary, double-click for full Unicode record dialog).

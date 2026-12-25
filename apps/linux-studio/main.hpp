@@ -1,0 +1,249 @@
+#ifndef NBASE_LINUX_STUDIO_MAIN_HPP
+#define NBASE_LINUX_STUDIO_MAIN_HPP
+
+#ifndef _WIN32
+
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "components/ui.hpp"
+#include "lib/engine.hpp"
+#include "state.hpp"
+#include "tabs/collections_tab.hpp"
+#include "tabs/config_tab.hpp"
+#include "tabs/overview_tab.hpp"
+#include "tabs/search_tab.hpp"
+#include "tabs/vectors_tab.hpp"
+
+namespace linux_studio {
+
+static State g_state;
+
+inline void switch_tab(int tab) {
+  static const char *NAMES[5] = {"overview", "collections", "vectors", "search", "config"};
+  static const char *TITLES[5] = {
+      "Engine Overview & Administration",
+      "Multi-Collection Management",
+      "Vector Records Browser",
+      "BM25 Full-Text Search",
+      "Configuration & Token"
+  };
+  static const char *SUBS[5] = {
+      "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates.",
+      "Inspect existing collections or create a new directory under your local data path.",
+      "Paginate IDs, inspect vector values, UTF-8 text, and metadata, or delete records.",
+      "Run instant BM25 full-text queries directly against the embedded nbase engine.",
+      "Manage Bearer API token, local HTTP endpoint, and storage directory."
+  };
+  if (tab < 0 || tab >= 5) return;
+  g_state.active_tab = tab;
+  gtk_stack_set_visible_child_name(GTK_STACK(g_state.stack), NAMES[tab]);
+  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_title), TITLES[tab]);
+  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_sub), SUBS[tab]);
+
+  for (int i = 0; i < 5; i++) {
+    GtkStyleContext *ctx = gtk_widget_get_style_context(g_state.tab_btns[i]);
+    gtk_style_context_remove_class(ctx, "nb-tab");
+    gtk_style_context_remove_class(ctx, "nb-tab-active");
+    gtk_style_context_add_class(ctx, i == tab ? "nb-tab-active" : "nb-tab");
+  }
+
+  if (tab == 0) {
+    tabs::overview::refresh(g_state);
+    g_state.set_status("Viewing Engine Overview & GitHub Release Updates.");
+  } else if (tab == 1) {
+    tabs::collections::refresh(g_state);
+    g_state.set_status("Viewing Collections stored under data directory.");
+  } else if (tab == 2) {
+    tabs::vectors::refresh_list(g_state);
+  } else if (tab == 3) {
+    g_state.set_status("Run live BM25 full-text search against the default collection.");
+  } else {
+    g_state.set_status("Editing Token, Endpoint & local Storage configuration.");
+  }
+}
+
+inline void on_tab_clicked(GtkWidget *, gpointer data) {
+  switch_tab(GPOINTER_TO_INT(data));
+}
+
+inline void on_open_web(GtkWidget *, gpointer) {
+  ui::open_url(g_state.url);
+  g_state.set_status("Opened Web Studio in default browser.");
+}
+
+inline gboolean on_stats_timer(gpointer) {
+  if (g_state.active_tab == 0) {
+    tabs::overview::refresh(g_state);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+inline int run(int argc, char **argv) {
+  uint16_t port = 1307U;
+  uint32_t dim = 128U;
+  const char *home = std::getenv("HOME");
+  g_state.data_dir = home ? (std::string(home) + "/.local/share/nbase") : "./nbase-data";
+  for (int i = 1; i + 1 < argc; i++) {
+    if (std::strcmp(argv[i], "--port") == 0) port = static_cast<uint16_t>(std::strtoul(argv[++i], nullptr, 10));
+    else if (std::strcmp(argv[i], "--dim") == 0) dim = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+    else if (std::strcmp(argv[i], "--data-dir") == 0) g_state.data_dir = argv[++i];
+  }
+  if (home) {
+    mkdir((std::string(home) + "/.local").c_str(), 0755);
+    mkdir((std::string(home) + "/.local/share").c_str(), 0755);
+  }
+  mkdir(g_state.data_dir.c_str(), 0755);
+
+  std::string vec_path = g_state.data_dir + "/vectors.nbv";
+  FILE *fp = std::fopen(vec_path.c_str(), "rb");
+  if (fp) {
+    std::fclose(fp);
+    if (nbase_open_wal(g_state.data_dir.c_str(), &g_state.db) != NBASE_OK) {
+      std::fprintf(stderr, "nbase-studio: failed to open WAL database at %s\n", g_state.data_dir.c_str());
+      return 1;
+    }
+  } else {
+    nbase_config_t cfg = nbase_config_default(dim);
+    if (nbase_create(&cfg, &g_state.db) != NBASE_OK || nbase_wal_enable(g_state.db, g_state.data_dir.c_str()) != NBASE_OK) {
+      std::fprintf(stderr, "nbase-studio: failed to initialize database\n");
+      return 1;
+    }
+  }
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = port;
+  hcfg.save_dir = g_state.data_dir.c_str();
+  if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+    hcfg.port = 0U;
+    if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+      nbase_close(g_state.db);
+      std::fprintf(stderr, "nbase-studio: failed to start embedded HTTP server\n");
+      return 1;
+    }
+  }
+  g_state.port = nbase_http_server_port(g_state.srv);
+  char ubuf[64];
+  std::snprintf(ubuf, sizeof(ubuf), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
+  g_state.url = ubuf;
+
+  gtk_init(&argc, &argv);
+  ui::apply_theme_css();
+
+  char title[128];
+  std::snprintf(title, sizeof(title), "nbase Studio - Service Admin (v%s)", nbase_version());
+  g_state.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_title(GTK_WINDOW(g_state.window), title);
+  gtk_window_set_default_size(GTK_WINDOW(g_state.window), 860, 600);
+  g_signal_connect(g_state.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
+
+  GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_container_add(GTK_CONTAINER(g_state.window), root);
+
+  /* Top corporate stripe (75% navy / 25% red) */
+  GtkWidget *stripe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *s1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *s2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  ui::add_class(s1, "nb-stripe-navy");
+  ui::add_class(s2, "nb-stripe-red");
+  gtk_box_pack_start(GTK_BOX(stripe), s1, TRUE, TRUE, 0);
+  gtk_widget_set_size_request(s2, 200, 4);
+  gtk_box_pack_end(GTK_BOX(stripe), s2, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(root), stripe, FALSE, FALSE, 0);
+
+  /* Header */
+  GtkWidget *hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  ui::add_class(hdr, "nb-header");
+  GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+  GtkWidget *lbl_t = gtk_label_new("nbase Studio");
+  gtk_widget_set_halign(lbl_t, GTK_ALIGN_START);
+  ui::add_class(lbl_t, "nb-title");
+  char sub[128];
+  std::snprintf(sub, sizeof(sub), "v%s  |  %s  |  127.0.0.1:%u",
+                nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_state.port));
+  GtkWidget *lbl_sub = gtk_label_new(sub);
+  gtk_widget_set_halign(lbl_sub, GTK_ALIGN_START);
+  ui::add_class(lbl_sub, "nb-sub");
+  gtk_box_pack_start(GTK_BOX(brand), lbl_t, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(brand), lbl_sub, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(hdr), brand, TRUE, TRUE, 0);
+
+  GtkWidget *btn_web = ui::make_button("Open Web UI", true);
+  g_signal_connect(btn_web, "clicked", G_CALLBACK(on_open_web), nullptr);
+  GtkWidget *badge = gtk_label_new("SERVICE RUNNING");
+  ui::add_class(badge, "nb-badge");
+  gtk_box_pack_end(GTK_BOX(hdr), badge, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(hdr), btn_web, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(root), hdr, FALSE, FALSE, 0);
+
+  /* Tab bar */
+  GtkWidget *tabbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  ui::add_class(tabbar, "nb-tabbar");
+  const char *labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};
+  for (int i = 0; i < 5; i++) {
+    g_state.tab_btns[i] = gtk_button_new_with_label(labels[i]);
+    ui::add_class(g_state.tab_btns[i], "nb-tab");
+    g_signal_connect(g_state.tab_btns[i], "clicked", G_CALLBACK(on_tab_clicked), GINT_TO_POINTER(i));
+    gtk_box_pack_start(GTK_BOX(tabbar), g_state.tab_btns[i], FALSE, FALSE, 0);
+  }
+  gtk_box_pack_start(GTK_BOX(root), tabbar, FALSE, FALSE, 0);
+
+  /* Main content area */
+  GtkWidget *main_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+  gtk_widget_set_margin_start(main_box, 20);
+  gtk_widget_set_margin_end(main_box, 20);
+  gtk_widget_set_margin_top(main_box, 14);
+  gtk_widget_set_margin_bottom(main_box, 14);
+  gtk_box_pack_start(GTK_BOX(root), main_box, TRUE, TRUE, 0);
+
+  g_state.lbl_page_title = gtk_label_new("");
+  gtk_widget_set_halign(g_state.lbl_page_title, GTK_ALIGN_START);
+  ui::add_class(g_state.lbl_page_title, "nb-page-title");
+  g_state.lbl_page_sub = gtk_label_new("");
+  gtk_widget_set_halign(g_state.lbl_page_sub, GTK_ALIGN_START);
+  ui::add_class(g_state.lbl_page_sub, "nb-page-sub");
+  gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_title, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_sub, FALSE, FALSE, 0);
+
+  g_state.stack = gtk_stack_new();
+  gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::overview::build(g_state), "overview");
+  gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::collections::build(g_state), "collections");
+  gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::vectors::build(g_state), "vectors");
+  gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::search::build(g_state), "search");
+  gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::config::build(g_state), "config");
+  gtk_box_pack_start(GTK_BOX(main_box), g_state.stack, TRUE, TRUE, 0);
+
+  /* Footer status bar */
+  GtkWidget *ftr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  ui::add_class(ftr, "nb-footer");
+  g_state.lbl_status = gtk_label_new("Ready.");
+  gtk_widget_set_halign(g_state.lbl_status, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(ftr), g_state.lbl_status, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(root), ftr, FALSE, FALSE, 0);
+
+  engine::load_env_file(g_state);
+  if (!g_state.api_token.empty() && g_state.cfg_token_entry) {
+    gtk_entry_set_text(GTK_ENTRY(g_state.cfg_token_entry), g_state.api_token.c_str());
+  }
+
+  switch_tab(0);
+  guint timer_id = g_timeout_add(3000, on_stats_timer, nullptr);
+  gtk_widget_show_all(g_state.window);
+  gtk_main();
+
+  g_source_remove(timer_id);
+  nbase_http_server_stop(g_state.srv);
+  (void)nbase_wal_checkpoint(g_state.db);
+  nbase_close(g_state.db);
+  return 0;
+}
+
+}  // namespace linux_studio
+
+#endif  // !_WIN32
+#endif  // NBASE_LINUX_STUDIO_MAIN_HPP

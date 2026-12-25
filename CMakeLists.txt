@@ -307,7 +307,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
         add_executable(nbase_studio apps/nbase_studio.cpp)
         set_target_properties(nbase_studio PROPERTIES OUTPUT_NAME nbase-studio)
         target_compile_features(nbase_studio PRIVATE cxx_std_17)
-        target_include_directories(nbase_studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${GTK3_INCLUDE_DIRS})
+        target_include_directories(nbase_studio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/linux-studio ${GTK3_INCLUDE_DIRS})
         target_link_libraries(nbase_studio PRIVATE nbase_static m Threads::Threads ${GTK3_LIBRARIES})
         target_compile_options(nbase_studio PRIVATE ${GTK3_CFLAGS_OTHER})
         install(TARGETS nbase_studio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

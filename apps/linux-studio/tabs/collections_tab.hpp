@@ -1,0 +1,188 @@
+#ifndef NBASE_LINUX_STUDIO_COLLECTIONS_TAB_HPP
+#define NBASE_LINUX_STUDIO_COLLECTIONS_TAB_HPP
+
+#ifndef _WIN32
+
+#include <dirent.h>
+#include <sys/stat.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#include "components/ui.hpp"
+#include "lib/engine.hpp"
+#include "state.hpp"
+
+namespace linux_studio::tabs::collections {
+
+inline void clear_listbox(GtkWidget *list) {
+  if (!list) return;
+  GList *children = gtk_container_get_children(GTK_CONTAINER(list));
+  for (GList *it = children; it != nullptr; it = it->next) {
+    gtk_widget_destroy(GTK_WIDGET(it->data));
+  }
+  g_list_free(children);
+}
+
+inline void refresh(State &s) {
+  if (!s.col_list) return;
+  clear_listbox(s.col_list);
+  s.col_names.clear();
+
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
+    char row[256];
+    std::snprintf(row, sizeof(row), "default   |  %u dim  |  %-10s  |  %llu vectors  |  loaded",
+                  st.dim, engine::metric_str(st.metric), static_cast<unsigned long long>(st.active_vectors));
+    GtkWidget *lbl = gtk_label_new(row);
+    gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+    gtk_widget_set_margin_start(lbl, 8);
+    gtk_widget_set_margin_top(lbl, 5);
+    gtk_widget_set_margin_bottom(lbl, 5);
+    ui::add_class(lbl, "nb-mono");
+    gtk_list_box_insert(GTK_LIST_BOX(s.col_list), lbl, -1);
+    s.col_names.emplace_back("default");
+  }
+
+  std::string col_dir = s.data_dir + "/collections";
+  DIR *dir = opendir(col_dir.c_str());
+  if (dir) {
+    struct dirent *ent;
+    while ((ent = readdir(dir)) != nullptr) {
+      if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+      std::string full = col_dir + "/" + ent->d_name;
+      struct stat sb;
+      if (stat(full.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) {
+        char row[256];
+        std::snprintf(row, sizeof(row), "%-9s |  on-disk collection (manage via Web UI or REST API)", ent->d_name);
+        GtkWidget *lbl = gtk_label_new(row);
+        gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+        gtk_widget_set_margin_start(lbl, 8);
+        gtk_widget_set_margin_top(lbl, 5);
+        gtk_widget_set_margin_bottom(lbl, 5);
+        ui::add_class(lbl, "nb-mono");
+        gtk_list_box_insert(GTK_LIST_BOX(s.col_list), lbl, -1);
+        s.col_names.emplace_back(ent->d_name);
+      }
+    }
+    closedir(dir);
+  }
+  gtk_widget_show_all(s.col_list);
+}
+
+inline void on_open_web(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  ui::open_url(s->url + "/#collections");
+  s->set_status("Opened Collections page in Web Studio.");
+}
+
+inline void on_refresh(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  refresh(*s);
+  s->set_status("Refreshed collections list.");
+}
+
+inline void on_create(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  const char *name = gtk_entry_get_text(GTK_ENTRY(s->col_name_entry));
+  const char *dim_s = gtk_entry_get_text(GTK_ENTRY(s->col_dim_entry));
+  uint32_t dim = static_cast<uint32_t>(std::strtoul(dim_s ? dim_s : "0", nullptr, 10));
+  int midx = gtk_combo_box_get_active(GTK_COMBO_BOX(s->col_metric_combo));
+  if (!engine::is_valid_collection_name(name) || dim == 0U) {
+    s->set_status("Collection name must match [A-Za-z0-9_-] (not 'default') and dim > 0.");
+    return;
+  }
+  std::string cols_root = s->data_dir + "/collections";
+  mkdir(cols_root.c_str(), 0755);
+  std::string cdir = cols_root + "/" + name;
+  mkdir(cdir.c_str(), 0755);
+
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.metric = engine::metric_from_idx(midx);
+  nbase_db_t *tmp = nullptr;
+  if (nbase_create(&cfg, &tmp) == NBASE_OK) {
+    (void)nbase_save(tmp, cdir.c_str());
+    nbase_close(tmp);
+    gtk_entry_set_text(GTK_ENTRY(s->col_name_entry), "");
+    refresh(*s);
+    s->set_status("Created new collection on disk.");
+  } else {
+    s->set_status("Failed to create collection.");
+  }
+}
+
+inline void on_delete(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->col_list));
+  int idx = row ? gtk_list_box_row_get_index(row) : -1;
+  if (idx <= 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
+    s->set_status("Select a non-default collection to delete.");
+    return;
+  }
+  const std::string &cname = s->col_names[static_cast<size_t>(idx)];
+  char prompt[160];
+  std::snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname.c_str());
+  GtkWidget *dlg = gtk_message_dialog_new(
+      GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO, "%s", prompt);
+  gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
+  gtk_widget_destroy(dlg);
+  if (resp == GTK_RESPONSE_YES) {
+    engine::rm_dir_recursive(s->data_dir + "/collections/" + cname);
+    refresh(*s);
+    s->set_status("Deleted collection directory.");
+  }
+}
+
+inline GtkWidget *build(State &s) {
+  GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *btn_open = ui::make_button("Open Web");
+  GtkWidget *btn_del = ui::make_button("Delete Selected");
+  GtkWidget *btn_ref = ui::make_button("Refresh");
+  g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_web), &s);
+  g_signal_connect(btn_del, "clicked", G_CALLBACK(on_delete), &s);
+  g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);
+  gtk_box_pack_start(GTK_BOX(actions), btn_open, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(actions), btn_del, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
+
+  GtkWidget *card = ui::make_card("COLLECTIONS", actions);
+  GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_widget_set_vexpand(scroll, TRUE);
+  gtk_widget_set_size_request(scroll, -1, 180);
+  s.col_list = gtk_list_box_new();
+  gtk_container_add(GTK_CONTAINER(scroll), s.col_list);
+  gtk_box_pack_start(GTK_BOX(card), scroll, TRUE, TRUE, 0);
+
+  GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  s.col_name_entry = gtk_entry_new();
+  gtk_entry_set_placeholder_text(GTK_ENTRY(s.col_name_entry), "collection-name");
+  ui::add_class(s.col_name_entry, "nb-mono");
+  s.col_dim_entry = gtk_entry_new();
+  gtk_entry_set_text(GTK_ENTRY(s.col_dim_entry), "1024");
+  gtk_widget_set_size_request(s.col_dim_entry, 80, -1);
+  ui::add_class(s.col_dim_entry, "nb-mono");
+  s.col_metric_combo = gtk_combo_box_text_new();
+  const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
+  for (const char *m : cmetrics) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.col_metric_combo), m);
+  gtk_combo_box_set_active(GTK_COMBO_BOX(s.col_metric_combo), 0);
+  GtkWidget *btn_create = ui::make_button("Create Collection", true);
+  g_signal_connect(btn_create, "clicked", G_CALLBACK(on_create), &s);
+
+  gtk_box_pack_start(GTK_BOX(form), gtk_label_new("Name:"), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(form), s.col_name_entry, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(form), gtk_label_new("Dim:"), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(form), s.col_dim_entry, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(form), s.col_metric_combo, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(form), btn_create, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), form, FALSE, FALSE, 0);
+
+  return card;
+}
+
+}  // namespace linux_studio::tabs::collections
+
+#endif  // !_WIN32
+#endif  // NBASE_LINUX_STUDIO_COLLECTIONS_TAB_HPP
