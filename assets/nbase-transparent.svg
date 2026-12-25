@@ -1,13 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="N2FlowJS Logo">
   <defs>
-    <linearGradient id="n2flow-wave-grad" x1="8%" y1="50%" x2="92%" y2="50%">
-      <stop offset="0%" stop-color="#ffc1d8" />
-      <stop offset="50%" stop-color="#ea9fe7" />
-      <stop offset="100%" stop-color="#7c75e8" />
+    <linearGradient id="nb-diag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b3c78" />
+      <stop offset="100%" stop-color="#2584eb" />
     </linearGradient>
-    <path id="n2flow-wave" d="M 60 158 C 102 90, 178 72, 266 96 C 338 116, 392 120, 444 80 C 458 70, 470 80, 462 96 C 434 148, 366 178, 278 158 C 198 140, 134 142, 78 176 C 60 186, 49 175, 60 158 Z" />
   </defs>
-  <use href="#n2flow-wave" y="14" fill="url(#n2flow-wave-grad)" />
-  <use href="#n2flow-wave" y="132" fill="url(#n2flow-wave-grad)" />
-  <use href="#n2flow-wave" y="250" fill="url(#n2flow-wave-grad)" />
+  <rect x="132" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
+  <rect x="322" y="136" width="58" height="240" rx="29" fill="#0b3c78" />
+  <line x1="161" y1="165" x2="351" y2="347" stroke="url(#nb-diag)" stroke-width="58" stroke-linecap="round" />
+  <circle cx="351" cy="165" r="29" fill="#dc2626" />
 </svg>
