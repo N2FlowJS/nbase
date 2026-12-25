@@ -235,6 +235,12 @@ if(NBASE_BUILD_APPS)
   target_include_directories(nbase_mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(nbase_mcp PRIVATE ${NBASE_PLATFORM_LIBS})
   target_link_options(nbase_mcp PRIVATE ${NBASE_LINK_OPTIONS})
+  if(NBASE_BUILD_TESTS)
+    add_test(
+      NAME nbase_mcp_smoke
+      COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:nbase_mcp> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbase_mcp.cmake
+    )
+  endif()
 
   add_executable(nbase_cli apps/nbase_cli.c)
   set_target_properties(nbase_cli PROPERTIES OUTPUT_NAME nbase-cli)
