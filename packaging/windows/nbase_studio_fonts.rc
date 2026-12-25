@@ -1,0 +1,3 @@
+/* Embedded SIL OFL Prompt fonts for zero-dependency offline Win32 Studio */
+201 RCDATA "../../assets/fonts/Prompt-Regular.ttf"
+202 RCDATA "../../assets/fonts/Prompt-Bold.ttf"

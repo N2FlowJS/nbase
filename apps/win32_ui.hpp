@@ -33,17 +33,35 @@ struct Theme {
   HBRUSH br_bg = nullptr;
   HBRUSH br_white = nullptr;
   HBRUSH br_navy = nullptr;
+  HANDLE hfont_reg = nullptr;
+  HANDLE hfont_bold = nullptr;
+
+  static HANDLE load_embedded_font(int res_id) {
+    HMODULE mod = GetModuleHandleA(nullptr);
+    HRSRC res = FindResourceA(mod, MAKEINTRESOURCEA(res_id), RT_RCDATA);
+    if (!res) return nullptr;
+    HGLOBAL mem = LoadResource(mod, res);
+    if (!mem) return nullptr;
+    DWORD sz = SizeofResource(mod, res);
+    void *data = LockResource(mem);
+    if (!data || sz == 0) return nullptr;
+    DWORD count = 0;
+    return AddFontMemResourceEx(data, sz, nullptr, &count);
+  }
 
   void init() {
+    hfont_reg = load_embedded_font(201);
+    hfont_bold = load_embedded_font(202);
+    const char *ui_face = (hfont_reg || hfont_bold) ? "Prompt" : "Segoe UI";
     font_ui = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                           OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                          DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+                          DEFAULT_PITCH | FF_SWISS, ui_face);
     font_bold = CreateFontA(-12, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                            DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+                            DEFAULT_PITCH | FF_SWISS, ui_face);
     font_title = CreateFontA(-18, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-                             DEFAULT_PITCH | FF_SWISS, "Segoe UI");
+                             DEFAULT_PITCH | FF_SWISS, ui_face);
     font_mono = CreateFontA(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
                             FIXED_PITCH | FF_MODERN, "Consolas");
@@ -60,8 +78,11 @@ struct Theme {
     if (br_bg) DeleteObject(br_bg);
     if (br_white) DeleteObject(br_white);
     if (br_navy) DeleteObject(br_navy);
+    if (hfont_reg) RemoveFontMemResourceEx(hfont_reg);
+    if (hfont_bold) RemoveFontMemResourceEx(hfont_bold);
     font_ui = font_bold = font_title = font_mono = nullptr;
     br_bg = br_white = br_navy = nullptr;
+    hfont_reg = hfont_bold = nullptr;
   }
 };
 

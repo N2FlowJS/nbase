@@ -296,7 +296,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
       set(NBASE_WIN_INTERNALNAME "nbase-studio")
       set(NBASE_WIN_ORIGNAME "nbase-studio.exe")
       configure_file(packaging/windows/nbase.rc.in ${CMAKE_CURRENT_BINARY_DIR}/nbase_studio.rc @ONLY)
-      target_sources(nbase_studio PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_studio.rc)
+      target_sources(nbase_studio PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/nbase_studio.rc packaging/windows/nbase_studio_fonts.rc)
       install(TARGETS nbase_studio RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     else()
       find_package(PkgConfig QUIET)
