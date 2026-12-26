@@ -322,7 +322,7 @@ static uint32_t default_worker_count(uint32_t requested) {
   if (ncpu <= 1L) {
     return 1U;
   }
-  return (ncpu > 8L) ? 8U : (uint32_t)ncpu;
+  return (ncpu > 32L) ? 32U : (uint32_t)ncpu;
 }
 
 static nbase_status_t db_rebuild_hnsw_for_store(const nbase_store_t *store, nbase_hnsw_t **out_hnsw) {
