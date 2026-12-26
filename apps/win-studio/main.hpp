@@ -83,9 +83,10 @@ inline void paint_main(HWND hwnd) {
   char sub[160];
   std::snprintf(sub, sizeof(sub), "v%s  |  " NBASE_COMPANY_NAME "  |  %s  |  127.0.0.1:%u",
                 nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_state.port));
-  TextOutA(hdc, 64, 40, sub, static_cast<int>(std::strlen(sub)));
+  RECT rsub = {64, 38, cli.right - 404, 58};
+  DrawTextA(hdc, sub, -1, &rsub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
-  RECT badge = {cli.right - 178, 21, cli.right - 20, 51};
+  RECT badge = {cli.right - 390, 21, cli.right - 232, 51};
   ui::draw_badge(hdc, badge, "SERVICE RUNNING", g_state.theme);
 
   SelectObject(hdc, g_state.theme.font_title);
@@ -497,7 +498,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   wc.lpszClassName = "NBaseStudioNativeWnd";
   RegisterClassExA(&wc);
 
-  const int W = 796, H = 626;
+  const int W = 920, H = 626;
   int sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
   int sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
   char title[128];
@@ -506,10 +507,13 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
                                       WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                       sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
 
-  g_state.btn_theme = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_THEME, "Dark",
-                                      394, 21, 72, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
+  RECT mcli;
+  GetClientRect(g_state.hwnd_main, &mcli);
+  const int cw_init = mcli.right;
   g_state.btn_open_web = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_OPEN_WEB, "Open Web UI",
-                                         474, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
+                                         cw_init - 222, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
+  g_state.btn_theme = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_THEME, "Dark",
+                                      cw_init - 94, 21, 74, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
   const char *tab_labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};
   for (int i = 0; i < 5; i++) {
     g_state.tab_btns[i] = ui::make_button(g_state.hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i],

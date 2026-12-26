@@ -47,8 +47,12 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     std::snprintf(subs[2], sizeof(subs[2]), st.mmap_backed ? "mmap-backed" : "in-memory");
     std::snprintf(vals[3], sizeof(vals[3]), "%llu", static_cast<unsigned long long>(st.text_docs));
     if (st.hnsw_enabled) {
-      std::snprintf(subs[3], sizeof(subs[3]), "HNSW: L%u (%llu nodes)",
-                    st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+      if (st.hnsw_active_nodes == 0U || st.hnsw_max_level == static_cast<uint32_t>(-1)) {
+        std::snprintf(subs[3], sizeof(subs[3]), "HNSW: empty (0 nodes)");
+      } else {
+        std::snprintf(subs[3], sizeof(subs[3]), "HNSW: L%u (%llu nodes)",
+                      st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+      }
     } else {
       std::snprintf(subs[3], sizeof(subs[3]), "HNSW: off");
     }
@@ -139,7 +143,7 @@ inline void refresh(State &s) {
     g_cached_stats_ok = false;
   }
   if (s.hwnd_main && s.active_tab == 0) {
-    RECT rc = {0, 174, 800, 380};
+    RECT rc = {0, 174, 960, 380};
     InvalidateRect(s.hwnd_main, &rc, FALSE);
   }
 }
