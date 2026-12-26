@@ -63,6 +63,8 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
 
   ; Stop any running nbased.exe / nbase-studio.exe before overwriting binaries
   nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /F'
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
 
   SetOutPath "$INSTDIR"
@@ -131,6 +133,8 @@ SectionEnd
 Section "Uninstall"
   ; Stop running services and remove auto-start entry
   nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /F'
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
   DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "nbase"
 
