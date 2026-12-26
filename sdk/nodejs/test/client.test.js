@@ -285,3 +285,40 @@ test("Node.js SDK supports multi-collection CRUD and path scoping", async () => 
     assert.throws(() => client.createCollection({ name: "valid", dim: 0 }), RangeError);
   });
 });
+
+test("Node.js SDK supports Agent Memory helpers and mcpConfig", async () => {
+  await withMockServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ ok: true, method: req.method, url: req.url }));
+  }, async ({ baseUrl, requests }) => {
+    const client = new NBaseClient({ url: baseUrl, apiKey: "secret" });
+    await client.remember(101, "Prefers C11", { vector: [1, 0], category: "pref", agentId: "codex" });
+    await client.remember(101, "Updated text");
+    await client.recall("C11", { k: 3, category: "pref" });
+    await client.recall("C11", { vector: [1, 0], k: 3, agentId: "codex" });
+    await client.listMemories({ limit: 10, offset: 0, category: "pref", agentId: "codex" });
+    await client.forget(101);
+
+    const cfg = client.mcpConfig();
+    assert.deepEqual(cfg.mcpServers.nbase, {
+      command: "nbase-mcp",
+      args: ["--url", baseUrl, "--api-key", "secret"],
+    });
+    assert.deepEqual(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        "POST /api/vectors/upsert",
+        "POST /api/vectors/text",
+        "POST /api/search/text",
+        "POST /api/search/hybrid",
+        "POST /api/search/metadata",
+        "DELETE /api/vectors/101",
+      ],
+    );
+    assert.equal(requests[0].json.metadata.kind, "agent_memory");
+    assert.deepEqual(requests[2].json.filters, { kind: "agent_memory", category: "pref" });
+    assert.deepEqual(requests[3].json.filters, { kind: "agent_memory", agent_id: "codex" });
+    assert.equal(requests[3].json.alpha, 0.5);
+    assert.deepEqual(requests[4].json.filters, { kind: "agent_memory", category: "pref", agent_id: "codex" });
+  });
+});

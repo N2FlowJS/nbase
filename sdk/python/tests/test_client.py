@@ -307,6 +307,45 @@ class NBaseClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.create_collection("valid", 8, metric="invalid")
 
+    def test_agent_memory_and_mcp_config(self):
+        def responder(method, path, _body):
+            return 200, {"Content-Type": "application/json"}, json.dumps({"ok": True, "method": method, "path": path})
+
+        with _MockServer(responder) as srv:
+            client = NBaseClient(srv.base_url, api_key="secret")
+            client.remember(101, "Prefers C11", vector=[1.0, 0.0], category="pref", agent_id="codex")
+            client.remember(101, "Updated text")
+            client.recall("C11", k=3, category="pref")
+            client.recall("C11", vector=[1.0, 0.0], k=3, agent_id="codex")
+            client.list_memories(limit=10, offset=0, category="pref", agent_id="codex")
+            client.forget(101)
+
+            cfg = client.mcp_config()
+            self.assertEqual(
+                cfg["mcpServers"]["nbase"],
+                {"command": "nbase-mcp", "args": ["--url", srv.base_url, "--api-key", "secret"]},
+            )
+            self.assertEqual(
+                [f"{r['method']} {r['path']}" for r in srv.requests],
+                [
+                    "POST /api/vectors/upsert",
+                    "POST /api/vectors/text",
+                    "POST /api/search/text",
+                    "POST /api/search/hybrid",
+                    "POST /api/search/metadata",
+                    "DELETE /api/vectors/101",
+                ],
+            )
+            self.assertEqual(srv.requests[0]["json"]["metadata"]["kind"], "agent_memory")
+            self.assertEqual(srv.requests[0]["json"]["metadata"]["category"], "pref")
+            self.assertEqual(srv.requests[2]["json"]["filters"], {"kind": "agent_memory", "category": "pref"})
+            self.assertEqual(srv.requests[3]["json"]["filters"], {"kind": "agent_memory", "agent_id": "codex"})
+            self.assertEqual(srv.requests[3]["json"]["alpha"], 0.5)
+            self.assertEqual(
+                srv.requests[4]["json"]["filters"],
+                {"kind": "agent_memory", "category": "pref", "agent_id": "codex"},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
