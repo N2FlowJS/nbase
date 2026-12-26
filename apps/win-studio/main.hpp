@@ -3,10 +3,12 @@
 
 #ifdef _WIN32
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "state.hpp"
 #include "tabs/collections_tab.hpp"
@@ -226,21 +228,81 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   if (appdata) CreateDirectoryA((std::string(appdata) + "\\nbase").c_str(), nullptr);
   CreateDirectoryA(g_state.data_dir.c_str(), nullptr);
 
-  std::string vec_path = g_state.data_dir + "\\vectors.nbv";
-  FILE *fp = std::fopen(vec_path.c_str(), "rb");
-  if (fp) {
-    std::fclose(fp);
-    if (nbase_open_wal(g_state.data_dir.c_str(), &g_state.db) != NBASE_OK) {
-      MessageBoxA(nullptr, "Failed to open existing nbase WAL database.", "nbase Studio", MB_OK | MB_ICONERROR);
-      return 1;
-    }
-  } else {
-    nbase_config_t cfg = nbase_config_default(dim);
-    if (nbase_create(&cfg, &g_state.db) != NBASE_OK || nbase_wal_enable(g_state.db, g_state.data_dir.c_str()) != NBASE_OK) {
-      MessageBoxA(nullptr, "Failed to initialize nbase database.", "nbase Studio", MB_OK | MB_ICONERROR);
-      return 1;
+  g_state.theme.init();
+
+  /* Show instant Splash / Loading screen while opening WAL database asynchronously */
+  HWND splash = nullptr;
+  {
+    WNDCLASSEXA swc;
+    std::memset(&swc, 0, sizeof(swc));
+    swc.cbSize = sizeof(swc);
+    swc.lpfnWndProc = DefWindowProcA;
+    swc.hInstance = hInst;
+    swc.hIcon = LoadIconA(hInst, MAKEINTRESOURCEA(1));
+    swc.hCursor = LoadCursorA(nullptr, IDC_WAIT);
+    swc.hbrBackground = g_state.theme.br_white;
+    swc.lpszClassName = "NBaseStudioSplashWnd";
+    RegisterClassExA(&swc);
+    const int SW = 420, SH = 152;
+    int ssx = (GetSystemMetrics(SM_CXSCREEN) - SW) / 2;
+    int ssy = (GetSystemMetrics(SM_CYSCREEN) - SH) / 2;
+    splash = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NBaseStudioSplashWnd", "nbase Studio",
+                             WS_POPUP | WS_BORDER, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
+    if (splash) {
+      ui::make_label(splash, hInst, "nbase Studio", 24, 24, 372, 28, g_state.theme.font_title, WS_VISIBLE | SS_CENTER);
+      char ver_sub[96];
+      std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Pure C11 Vector & BM25 Engine", nbase_version());
+      ui::make_label(splash, hInst, ver_sub, 24, 56, 372, 20, g_state.theme.font_mono, WS_VISIBLE | SS_CENTER);
+      ui::make_label(splash, hInst, "Loading WAL database & HNSW index...", 24, 92, 372, 22, g_state.theme.font_ui, WS_VISIBLE | SS_CENTER);
+      HWND bar = CreateWindowExA(0, "msctls_progress32", "", WS_CHILD | WS_VISIBLE | 0x08 /* PBS_MARQUEE */,
+                                 44, 120, 332, 10, splash, nullptr, hInst, nullptr);
+      if (bar) SendMessageA(bar, WM_USER + 10 /* PBM_SETMARQUEE */, TRUE, 30);
+      ShowWindow(splash, SW_SHOW);
+      UpdateWindow(splash);
     }
   }
+
+  std::atomic<bool> load_done{false};
+  std::atomic<int> load_err{0};
+  std::string data_dir_copy = g_state.data_dir;
+  nbase_db_t *loaded_db = nullptr;
+  std::thread loader([&, data_dir_copy, dim]() {
+    std::string vec_path = data_dir_copy + "\\vectors.nbv";
+    FILE *fp = std::fopen(vec_path.c_str(), "rb");
+    if (fp) {
+      std::fclose(fp);
+      if (nbase_open_wal(data_dir_copy.c_str(), &loaded_db) != NBASE_OK) {
+        load_err.store(1);
+      }
+    } else {
+      nbase_config_t cfg = nbase_config_default(dim);
+      if (nbase_create(&cfg, &loaded_db) != NBASE_OK ||
+          nbase_wal_enable(loaded_db, data_dir_copy.c_str()) != NBASE_OK) {
+        load_err.store(2);
+      }
+    }
+    load_done.store(true);
+  });
+
+  while (!load_done.load()) {
+    MSG smsg;
+    while (PeekMessageA(&smsg, nullptr, 0, 0, PM_REMOVE)) {
+      TranslateMessage(&smsg);
+      DispatchMessageA(&smsg);
+    }
+    Sleep(16);
+  }
+  loader.join();
+
+  if (load_err.load() != 0 || !loaded_db) {
+    if (splash) DestroyWindow(splash);
+    MessageBoxA(nullptr,
+                load_err.load() == 1 ? "Failed to open existing nbase WAL database."
+                                     : "Failed to initialize nbase database.",
+                "nbase Studio", MB_OK | MB_ICONERROR);
+    return 1;
+  }
+  g_state.db = loaded_db;
 
   nbase_http_config_t hcfg = nbase_http_config_default();
   hcfg.bind_host = "127.0.0.1";
@@ -250,6 +312,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
     hcfg.port = 0U;
     if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+      if (splash) DestroyWindow(splash);
       nbase_close(g_state.db);
       MessageBoxA(nullptr, "Failed to start embedded nbase HTTP server.", "nbase Studio", MB_OK | MB_ICONERROR);
       return 1;
@@ -257,8 +320,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   }
   g_state.port = nbase_http_server_port(g_state.srv);
   std::snprintf(g_state.url, sizeof(g_state.url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
-
-  g_state.theme.init();
+  if (splash) DestroyWindow(splash);
 
   WNDCLASSEXA wc;
   std::memset(&wc, 0, sizeof(wc));

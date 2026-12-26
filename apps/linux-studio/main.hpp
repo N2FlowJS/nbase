@@ -5,10 +5,12 @@
 
 #include <sys/stat.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
@@ -113,21 +115,74 @@ inline int run(int argc, char **argv) {
   }
   mkdir(g_state.data_dir.c_str(), 0755);
 
-  std::string vec_path = g_state.data_dir + "/vectors.nbv";
-  FILE *fp = std::fopen(vec_path.c_str(), "rb");
-  if (fp) {
-    std::fclose(fp);
-    if (nbase_open_wal(g_state.data_dir.c_str(), &g_state.db) != NBASE_OK) {
-      std::fprintf(stderr, "nbase-studio: failed to open WAL database at %s\n", g_state.data_dir.c_str());
-      return 1;
+  gtk_init(&argc, &argv);
+  ui::apply_theme_css();
+
+  /* Show instant GTK3 Splash / Loading screen while opening WAL database asynchronously */
+  GtkWidget *splash = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_title(GTK_WINDOW(splash), "nbase Studio");
+  gtk_window_set_decorated(GTK_WINDOW(splash), FALSE);
+  gtk_window_set_position(GTK_WINDOW(splash), GTK_WIN_POS_CENTER);
+  gtk_window_set_default_size(GTK_WINDOW(splash), 420, 150);
+  GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_widget_set_margin_start(sbox, 28);
+  gtk_widget_set_margin_end(sbox, 28);
+  gtk_widget_set_margin_top(sbox, 24);
+  gtk_widget_set_margin_bottom(sbox, 24);
+  GtkWidget *stitle = gtk_label_new("nbase Studio");
+  ui::add_class(stitle, "nb-title");
+  char ssub_buf[96];
+  std::snprintf(ssub_buf, sizeof(ssub_buf), "v%s  |  Pure C11 Vector & BM25 Engine", nbase_version());
+  GtkWidget *ssub = gtk_label_new(ssub_buf);
+  ui::add_class(ssub, "nb-muted");
+  GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_halign(srow, GTK_ALIGN_CENTER);
+  GtkWidget *spinner = gtk_spinner_new();
+  gtk_spinner_start(GTK_SPINNER(spinner));
+  GtkWidget *smsg = gtk_label_new("Loading WAL database & HNSW index...");
+  gtk_box_pack_start(GTK_BOX(srow), spinner, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(srow), smsg, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sbox), stitle, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sbox), ssub, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sbox), srow, FALSE, FALSE, 4);
+  gtk_container_add(GTK_CONTAINER(splash), sbox);
+  gtk_widget_show_all(splash);
+  while (gtk_events_pending()) gtk_main_iteration();
+
+  std::atomic<bool> load_done{false};
+  std::atomic<int> load_err{0};
+  std::string data_dir_copy = g_state.data_dir;
+  nbase_db_t *loaded_db = nullptr;
+  std::thread loader([&, data_dir_copy, dim]() {
+    std::string vec_path = data_dir_copy + "/vectors.nbv";
+    FILE *fp = std::fopen(vec_path.c_str(), "rb");
+    if (fp) {
+      std::fclose(fp);
+      if (nbase_open_wal(data_dir_copy.c_str(), &loaded_db) != NBASE_OK) {
+        load_err.store(1);
+      }
+    } else {
+      nbase_config_t cfg = nbase_config_default(dim);
+      if (nbase_create(&cfg, &loaded_db) != NBASE_OK ||
+          nbase_wal_enable(loaded_db, data_dir_copy.c_str()) != NBASE_OK) {
+        load_err.store(2);
+      }
     }
-  } else {
-    nbase_config_t cfg = nbase_config_default(dim);
-    if (nbase_create(&cfg, &g_state.db) != NBASE_OK || nbase_wal_enable(g_state.db, g_state.data_dir.c_str()) != NBASE_OK) {
-      std::fprintf(stderr, "nbase-studio: failed to initialize database\n");
-      return 1;
-    }
+    load_done.store(true);
+  });
+
+  while (!load_done.load()) {
+    while (gtk_events_pending()) gtk_main_iteration();
+    usleep(16000);
   }
+  loader.join();
+
+  if (load_err.load() != 0 || !loaded_db) {
+    gtk_widget_destroy(splash);
+    std::fprintf(stderr, "nbase-studio: failed to open/init database at %s\n", g_state.data_dir.c_str());
+    return 1;
+  }
+  g_state.db = loaded_db;
 
   nbase_http_config_t hcfg = nbase_http_config_default();
   hcfg.bind_host = "127.0.0.1";
@@ -136,6 +191,7 @@ inline int run(int argc, char **argv) {
   if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
     hcfg.port = 0U;
     if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
+      gtk_widget_destroy(splash);
       nbase_close(g_state.db);
       std::fprintf(stderr, "nbase-studio: failed to start embedded HTTP server\n");
       return 1;
@@ -145,9 +201,7 @@ inline int run(int argc, char **argv) {
   char ubuf[64];
   std::snprintf(ubuf, sizeof(ubuf), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
   g_state.url = ubuf;
-
-  gtk_init(&argc, &argv);
-  ui::apply_theme_css();
+  gtk_widget_destroy(splash);
 
   char title[128];
   std::snprintf(title, sizeof(title), "nbase Studio - Service Admin (v%s)", nbase_version());
