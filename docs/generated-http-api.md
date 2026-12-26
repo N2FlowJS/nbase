@@ -1,14 +1,15 @@
-# HTTP/1.1 REST API Reference (`v1.35.6`)
+# HTTP/1.1 REST API Reference (`v1.35.8`)
 
 > **Auto-generated** from [`src/http_server.c`](../src/http_server.c) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
-## Exact Routes (39)
+## Exact Routes (40)
 
 | Path |
 |---|
 | `/api/admin/cache` |
 | `/api/admin/checkpoint` |
 | `/api/admin/compact` |
+| `/api/admin/mcp/install` |
 | `/api/admin/rebuild` |
 | `/api/admin/save` |
 | `/api/admin/update` |
