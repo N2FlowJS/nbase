@@ -806,6 +806,25 @@ class Database {
     remove(id);
   }
 
+  std::vector<uint64_t> find_duplicate_memories(
+      const std::vector<float> &vec,
+      float max_distance = 0.08f,
+      uint32_t k = 5U) const {
+    std::vector<nbase_result_t> hits = search(vec, k);
+    std::vector<uint64_t> dups;
+    for (const nbase_result_t &h : hits) {
+      if (h.distance <= max_distance) {
+        try {
+          if (get_meta(h.id, "kind").str == "agent_memory") {
+            dups.push_back(h.id);
+          }
+        } catch (const Error &) {
+        }
+      }
+    }
+    return dups;
+  }
+
   void set_text_batch(
       const std::vector<uint64_t> &ids,
       const std::vector<std::string> &texts) {

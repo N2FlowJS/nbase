@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Download, RefreshCw, Trash2, Upload } from "lucide-react";
 
 interface MemoryItem {
   id: number;
@@ -20,6 +20,7 @@ export function AgentMemoryBrowserCard({
   const [category, setCategory] = useState("");
   const [agentId, setAgentId] = useState("");
   const [loading, setLoading] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
 
   const url = (baseUrl || "http://127.0.0.1:1307").replace(/\/+$/, "");
 
@@ -49,6 +50,41 @@ export function AgentMemoryBrowserCard({
   useEffect(() => {
     void load();
   }, [load]);
+
+  function exportJsonl() {
+    const lines = items.map((m) => JSON.stringify({ id: m.id, text: m.text || "", metadata: m.metadata || {} }));
+    const blob = new Blob([lines.join("\n") + (lines.length ? "\n" : "")], { type: "application/x-ndjson" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "nbase-agent-memories.jsonl";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    onNotify(`Exported ${items.length} memories to nbase-agent-memories.jsonl`);
+  }
+
+  async function importJsonl(file: File) {
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiKey && apiKey.trim()) headers["Authorization"] = `Bearer ${apiKey.trim()}`;
+      let ok = 0;
+      for (const line of lines) {
+        const rec = JSON.parse(line) as { id?: number; text?: string };
+        if (typeof rec.id !== "number" || typeof rec.text !== "string") continue;
+        const r = await fetch(`${url}/api/vectors/text`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ items: [{ id: rec.id, text: rec.text }] }),
+        });
+        if (r.ok) ok++;
+      }
+      onNotify(`Imported ${ok}/${lines.length} memory text records.`);
+      await load();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Import failed", "err");
+    }
+  }
 
   async function forget(id: number) {
     try {
@@ -86,6 +122,34 @@ export function AgentMemoryBrowserCard({
             onChange={(e) => setAgentId(e.target.value)}
             placeholder="agent_id..."
             className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
+          />
+          <button
+            type="button"
+            onClick={exportJsonl}
+            disabled={items.length === 0}
+            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <Download className="h-3 w-3" />
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Upload className="h-3 w-3" />
+            Import
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".jsonl,.ndjson,.txt"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void importJsonl(f);
+              e.target.value = "";
+            }}
           />
           <button
             type="button"

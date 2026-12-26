@@ -1705,6 +1705,9 @@ bool test_agent_memory_cpp_helpers() {
   CPP_CHECK(db.get_meta(9001ULL, "ttl_sec").i64 == 3600);
   db.patch_memory(9001ULL, "Prefers pure C11 zero-dep");
   CPP_CHECK(db.get_text(9001ULL) == "Prefers pure C11 zero-dep");
+  std::vector<uint64_t> dups =
+      db.find_duplicate_memories({0.99f, 0.01f, 0.0f, 0.0f}, 0.08f, 3U);
+  CPP_CHECK(dups.size() == 1U && dups[0] == 9001ULL);
   db.forget(9001ULL);
   CPP_CHECK(db.count() == 0U);
   return true;
