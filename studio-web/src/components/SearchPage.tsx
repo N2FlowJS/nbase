@@ -6,6 +6,7 @@ import { generateRandomVector } from "../lib/helpers";
 import { Button, MetadataView } from "./ui";
 
 export type SearchMode = "vector" | "text" | "hybrid" | "similar";
+export type SearchEngineMode = "auto" | "exact" | "hnsw";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -49,6 +50,10 @@ interface SearchPageProps {
   searchMaxDist: string;
   searchK: number;
   searchAlpha: number;
+  searchEngineMode: SearchEngineMode;
+  searchEfSearch: string;
+  searchSkipCache: boolean;
+  searchRrfK: string;
   searchResults: VectorRecord[];
   searchMs: number | null;
   copiedKey: string;
@@ -60,6 +65,10 @@ interface SearchPageProps {
   onMaxDistChange: (v: string) => void;
   onKChange: (k: number) => void;
   onAlphaChange: (a: number) => void;
+  onEngineModeChange: (m: SearchEngineMode) => void;
+  onEfSearchChange: (v: string) => void;
+  onSkipCacheChange: (v: boolean) => void;
+  onRrfKChange: (v: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCopy: (key: string, text: string) => void;
   onInspect: (v: VectorRecord) => void;
@@ -84,6 +93,10 @@ export function SearchPage(props: SearchPageProps) {
     searchMaxDist,
     searchK,
     searchAlpha,
+    searchEngineMode,
+    searchEfSearch,
+    searchSkipCache,
+    searchRrfK,
     searchResults,
     searchMs,
     copiedKey,
@@ -95,6 +108,10 @@ export function SearchPage(props: SearchPageProps) {
     onMaxDistChange,
     onKChange,
     onAlphaChange,
+    onEngineModeChange,
+    onEfSearchChange,
+    onSkipCacheChange,
+    onRrfKChange,
     onSubmit,
     onCopy,
     onInspect,
@@ -258,6 +275,76 @@ export function SearchPage(props: SearchPageProps) {
               )}
             </div>
           </div>
+          {searchMode !== "text" && (
+            <div className="rounded border border-slate-200 bg-slate-50/70 p-3">
+              <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Advanced search options
+              </div>
+              <div
+                className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
+                  searchMode === "hybrid" ? "lg:grid-cols-4" : "lg:grid-cols-3"
+                }`}
+              >
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                    Engine mode
+                  </span>
+                  <select
+                    value={searchEngineMode}
+                    onChange={(e) => onEngineModeChange(e.target.value as SearchEngineMode)}
+                    title="Search engine mode"
+                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                  >
+                    <option value="auto">auto</option>
+                    <option value="exact">exact</option>
+                    <option value="hnsw">hnsw</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                    efSearch
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100000}
+                    step={1}
+                    value={searchEfSearch}
+                    onChange={(e) => onEfSearchChange(e.target.value)}
+                    placeholder="1–100000"
+                    title="efSearch (1–100000)"
+                    className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                  />
+                </label>
+                {searchMode === "hybrid" && (
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                      RRF K
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={searchRrfK}
+                      onChange={(e) => onRrfKChange(e.target.value)}
+                      placeholder="default 60"
+                      title="RRF K (> 0)"
+                      className="w-full rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                    />
+                  </label>
+                )}
+                <label className="flex items-center gap-2 self-end rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={searchSkipCache}
+                    onChange={(e) => onSkipCacheChange(e.target.checked)}
+                    className="h-3.5 w-3.5"
+                  />
+                  Skip cache
+                </label>
+              </div>
+            </div>
+          )}
         </div>
       </form>
 

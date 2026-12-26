@@ -78,3 +78,28 @@ export function parseMaxDistance(text: string): number | undefined {
   }
   return value;
 }
+
+export function parseOptionalIntegerInRange(
+  text: string,
+  name: string,
+  min: number,
+  max: number
+): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer in ${min}..${max}.`);
+  }
+  return value;
+}
+
+export function parseOptionalPositiveNumber(text: string, name: string): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a finite number greater than 0.`);
+  }
+  return value;
+}

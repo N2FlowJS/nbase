@@ -13,7 +13,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OverviewPage } from "./components/OverviewPage";
 import { PageHeading } from "./components/PageHeading";
-import { SearchMode, SearchPage } from "./components/SearchPage";
+import { SearchEngineMode, SearchMode, SearchPage } from "./components/SearchPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { TabBar } from "./components/TabBar";
 import { Toast } from "./components/Toast";
@@ -41,6 +41,8 @@ import {
   Page,
   pageFromHash,
   parseMaxDistance,
+  parseOptionalIntegerInRange,
+  parseOptionalPositiveNumber,
   parseSearchFilters,
   validateSearchK,
 } from "./lib/helpers";
@@ -94,6 +96,10 @@ export default function App() {
   const [searchMaxDist, setSearchMaxDist] = useState("");
   const [searchK, setSearchK] = useState(10);
   const [searchAlpha, setSearchAlpha] = useState(0.5);
+  const [searchEngineMode, setSearchEngineMode] = useState<SearchEngineMode>("auto");
+  const [searchEfSearch, setSearchEfSearch] = useState("");
+  const [searchSkipCache, setSearchSkipCache] = useState(false);
+  const [searchRrfK, setSearchRrfK] = useState("");
   const [searchResults, setSearchResults] = useState<VectorRecord[]>([]);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModelConfig[]>(loadEmbeddingModels);
@@ -407,6 +413,16 @@ export default function App() {
       };
       if (filters !== undefined) extra.filters = filters;
       if (maxDistance !== undefined) extra.maxDistance = maxDistance;
+      if (searchMode !== "text") {
+        extra.mode = searchEngineMode;
+        const efSearch = parseOptionalIntegerInRange(searchEfSearch, "efSearch", 1, 100000);
+        if (efSearch !== undefined) extra.efSearch = efSearch;
+        if (searchSkipCache) extra.skipCache = true;
+        if (searchMode === "hybrid") {
+          const rrfK = parseOptionalPositiveNumber(searchRrfK, "rrfK");
+          if (rrfK !== undefined) extra.rrfK = rrfK;
+        }
+      }
 
       let activeQueryVec = searchVec;
       if ((searchMode === "vector" || searchMode === "hybrid") && activeEmbeddingId && embedInput.trim()) {
@@ -728,6 +744,10 @@ export default function App() {
             searchMaxDist={searchMaxDist}
             searchK={searchK}
             searchAlpha={searchAlpha}
+            searchEngineMode={searchEngineMode}
+            searchEfSearch={searchEfSearch}
+            searchSkipCache={searchSkipCache}
+            searchRrfK={searchRrfK}
             searchResults={searchResults}
             searchMs={searchMs}
             copiedKey={copiedKey}
@@ -739,6 +759,10 @@ export default function App() {
             onMaxDistChange={setSearchMaxDist}
             onKChange={setSearchK}
             onAlphaChange={setSearchAlpha}
+            onEngineModeChange={setSearchEngineMode}
+            onEfSearchChange={setSearchEfSearch}
+            onSkipCacheChange={setSearchSkipCache}
+            onRrfKChange={setSearchRrfK}
             onSubmit={handleSearch}
             onCopy={copyText}
             onInspect={setInspectVec}
