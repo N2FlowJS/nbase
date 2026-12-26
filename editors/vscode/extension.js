@@ -210,6 +210,71 @@ function activate(context) {
   context.subscriptions.push(statusItem, { dispose: () => clearInterval(timer) });
   setTimeout(() => void checkAndPromptUpdate(context, true), 5000);
 
+  // 3b. Activity Bar Sidebar Webview Panel
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider("nbase.panel", {
+      resolveWebviewView(webviewView) {
+        webviewView.webview.options = { enableScripts: true };
+        const render = async () => {
+          const cfg = getConfig();
+          let online = false;
+          let stats = {};
+          try {
+            stats = await nbaseFetch("/stats");
+            online = true;
+          } catch {}
+          const vecs = online ? (stats.active_vectors ?? stats.count ?? 0) : "—";
+          const dim = online ? (stats.dim ?? "—") : "—";
+          const docs = online ? (stats.text_docs ?? 0) : "—";
+          const badge = online
+            ? `<span style="background:#065f46;color:#6ee7b7;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">RUNNING</span>`
+            : `<span style="background:#7f1d1d;color:#fca5a5;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">OFFLINE</span>`;
+          webviewView.webview.html = `<!DOCTYPE html><html><body style="font-family:var(--vscode-font-family);padding:12px;color:var(--vscode-foreground);margin:0;">
+            <div style="height:3px;background:linear-gradient(90deg,#0b3c78 75%,#dc2626 25%);margin:-12px -12px 12px -12px;"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <div><b style="font-size:14px;">nbase Studio</b><div style="font-size:10px;opacity:.7;">${cfg.url}</div></div>${badge}
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;">
+              <div style="border:1px solid var(--vscode-panel-border);border-left:3px solid #0b3c78;border-radius:4px;padding:6px 8px;"><div style="font-size:9px;opacity:.7;">VECTORS</div><b style="font-size:15px;">${vecs}</b></div>
+              <div style="border:1px solid var(--vscode-panel-border);border-left:3px solid #0b3c78;border-radius:4px;padding:6px 8px;"><div style="font-size:9px;opacity:.7;">DIM / DOCS</div><b style="font-size:15px;">${dim} / ${docs}</b></div>
+            </div>
+            <div style="display:flex;gap:4px;margin-bottom:8px;">
+              <input id="q" placeholder="Recall Agent Memory..." style="flex:1;padding:5px;border:1px solid var(--vscode-input-border);background:var(--vscode-input-background);color:var(--vscode-input-foreground);border-radius:3px;font-size:11px;"/>
+              <button onclick="vscode.postMessage({cmd:'recall',q:document.getElementById('q').value})" style="background:#0b3c78;color:#fff;border:none;border-radius:3px;padding:5px 8px;font-size:11px;cursor:pointer;">Go</button>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+              <button onclick="vscode.postMessage({cmd:'refresh'})" style="padding:6px;border:1px solid var(--vscode-button-border,var(--vscode-panel-border));background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-radius:3px;font-size:11px;cursor:pointer;">Refresh</button>
+              <button onclick="vscode.postMessage({cmd:'openStudio'})" style="padding:6px;border:none;background:#0b3c78;color:#fff;border-radius:3px;font-size:11px;cursor:pointer;">Open Studio</button>
+              <button onclick="vscode.postMessage({cmd:'copyMcp'})" style="padding:6px;border:1px solid var(--vscode-panel-border);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-radius:3px;font-size:11px;cursor:pointer;">Copy .mcp.json</button>
+              <button onclick="vscode.postMessage({cmd:'checkUpdate'})" style="padding:6px;border:1px solid var(--vscode-panel-border);background:var(--vscode-button-secondaryBackground);color:var(--vscode-button-secondaryForeground);border-radius:3px;font-size:11px;cursor:pointer;">Check Update</button>
+            </div>
+            <script>const vscode = acquireVsCodeApi();</script>
+          </body></html>`;
+        };
+        webviewView.webview.onDidReceiveMessage(async (msg) => {
+          if (msg.cmd === "refresh") await render();
+          else if (msg.cmd === "openStudio") vscode.commands.executeCommand("nbase.openStudio");
+          else if (msg.cmd === "copyMcp") vscode.commands.executeCommand("nbase.copyMcpConfig");
+          else if (msg.cmd === "checkUpdate") vscode.commands.executeCommand("nbase.checkUpdate");
+          else if (msg.cmd === "recall" && msg.q) {
+            try {
+              const data = await nbaseFetch("/api/search/text", {
+                query: msg.q, k: 5, filters: { kind: "agent_memory" }, includeMetadata: true, includeText: true,
+              });
+              const doc = await vscode.workspace.openTextDocument({
+                language: "markdown", content: `# nbase Recall: ${msg.q}\n\n${formatResults(data)}\n`,
+              });
+              await vscode.window.showTextDocument(doc, { preview: true });
+            } catch (err) {
+              vscode.window.showErrorMessage(`nbase recall failed: ${err.message}`);
+            }
+          }
+        });
+        void render();
+      },
+    })
+  );
+
   // 4. Utility commands
   context.subscriptions.push(
     vscode.commands.registerCommand("nbase.openStudio", () => {
