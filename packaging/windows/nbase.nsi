@@ -5,7 +5,9 @@
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "StrFunc.nsh"
 !include "WinMessages.nsh"
+${StrStr}
 
 !ifndef VERSION
   !define VERSION "1.35.3"
@@ -98,13 +100,13 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   CreateShortcut "$SMPROGRAMS\nbase\Uninstall nbase.lnk" "$INSTDIR\uninstall.exe"
   CreateShortcut "$DESKTOP\nbase Studio.lnk" "$INSTDIR\bin\nbase-studio.exe" "" "$INSTDIR\share\nbase\nbase.ico" 0
 
-  ; Add $INSTDIR\bin to User PATH directly via registry (no PowerShell ExecutionPolicy Bypass)
+  ; Add $INSTDIR\bin to User PATH directly via registry without duplicates
   ReadRegStr $0 HKCU "Environment" "Path"
+  ${StrStr} $2 "$0" "$INSTDIR\bin"
   ${If} $0 == ""
     WriteRegExpandStr HKCU "Environment" "Path" "$INSTDIR\bin"
-  ${Else}
-    StrCpy $1 "$0;$INSTDIR\bin"
-    WriteRegExpandStr HKCU "Environment" "Path" "$1"
+  ${ElseIf} $2 == ""
+    WriteRegExpandStr HKCU "Environment" "Path" "$0;$INSTDIR\bin"
   ${EndIf}
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 
