@@ -124,10 +124,19 @@ static void test_db_persistence_mmap_and_errors(void) {
   nbase_result_t res[4];
   uint32_t out_n = 0U;
 
+  /* Empty DB auto-infers dim from first vector; once populated, mismatches fail. */
+  nbase_db_t *auto_db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &auto_db), NBASE_OK);
+  ASSERT_STATUS(nbase_add(auto_db, 1ULL, v3, 3U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(auto_db, 2ULL, v4, 4U), NBASE_ERR_DIM_MISMATCH);
+  nbase_close(auto_db);
+
+  ASSERT_STATUS(nbase_add(db, 100ULL, v4, 4U), NBASE_OK);
   ASSERT_STATUS(nbase_add(db, 1ULL, v3, 3U), NBASE_ERR_DIM_MISMATCH);
   ASSERT_STATUS(nbase_get(db, 1ULL, v3, 3U), NBASE_ERR_DIM_MISMATCH);
   ASSERT_STATUS(nbase_get(db, 999ULL, v4, 4U), NBASE_ERR_NOT_FOUND);
   ASSERT_STATUS(nbase_search(db, v3, 3U, 1U, NULL, res, &out_n), NBASE_ERR_DIM_MISMATCH);
+  ASSERT_STATUS(nbase_delete(db, 100ULL), NBASE_OK);
 
   float qnan[4] = {1, NAN, 0, 0};
   ASSERT_STATUS(nbase_search(db, qnan, 4U, 1U, NULL, res, &out_n), NBASE_ERR_INVALID_VECTOR);

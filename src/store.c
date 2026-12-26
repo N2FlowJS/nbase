@@ -469,6 +469,31 @@ nbase_status_t nbase_store_add(nbase_store_t *store, uint64_t id, const float *v
   return NBASE_OK;
 }
 
+nbase_status_t nbase_store_reconfigure_dim(nbase_store_t *store, uint32_t new_dim) {
+  if (!store || new_dim == 0U || new_dim > NBASE_MAX_DIM) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (store->mmap_backed || store->slot_count != 0U || store->active_count != 0U) {
+    return NBASE_ERR_DIM_MISMATCH;
+  }
+  if (store->dim == new_dim) {
+    return NBASE_OK;
+  }
+  if (store->capacity > 0U) {
+    size_t vec_floats = (size_t)store->capacity * (size_t)new_dim;
+    if (vec_floats > SIZE_MAX / sizeof(float)) {
+      return NBASE_ERR_NOMEM;
+    }
+    float *new_vecs = realloc(store->vectors, vec_floats * sizeof(float));
+    if (!new_vecs) {
+      return NBASE_ERR_NOMEM;
+    }
+    store->vectors = new_vecs;
+  }
+  store->dim = new_dim;
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_store_update_inplace(nbase_store_t *store, uint32_t slot, const float *vec) {
   if (!store || !vec || slot >= store->slot_count) {
     return NBASE_ERR_INVALID_ARG;

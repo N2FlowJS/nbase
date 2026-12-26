@@ -1120,7 +1120,14 @@ void nbase_close(nbase_db_t *db) {
 
 static nbase_status_t db_add_unlocked(nbase_db_t *db, uint64_t id, const float *vec, uint32_t dim) {
   if (dim != db->store->dim) {
-    return NBASE_ERR_DIM_MISMATCH;
+    if (db->store->slot_count == 0U && db->store->active_count == 0U && !db->store->mmap_backed) {
+      nbase_status_t rst = nbase_store_reconfigure_dim(db->store, dim);
+      if (rst != NBASE_OK) {
+        return rst;
+      }
+    } else {
+      return NBASE_ERR_DIM_MISMATCH;
+    }
   }
   if (db->store->mmap_backed) {
     return NBASE_ERR_UNSUPPORTED;
@@ -1154,7 +1161,14 @@ static void db_disable_hnsw_unlocked(nbase_db_t *db) {
 
 static nbase_status_t db_upsert_unlocked(nbase_db_t *db, uint64_t id, const float *vec, uint32_t dim) {
   if (dim != db->store->dim) {
-    return NBASE_ERR_DIM_MISMATCH;
+    if (db->store->slot_count == 0U && db->store->active_count == 0U && !db->store->mmap_backed) {
+      nbase_status_t rst = nbase_store_reconfigure_dim(db->store, dim);
+      if (rst != NBASE_OK) {
+        return rst;
+      }
+    } else {
+      return NBASE_ERR_DIM_MISMATCH;
+    }
   }
   if (db->store->mmap_backed) {
     return NBASE_ERR_UNSUPPORTED;
@@ -2221,7 +2235,14 @@ static nbase_status_t db_search_unlocked(
     nbase_result_t *out_results,
     uint32_t *out_count) {
   if (dim != db->store->dim) {
-    return NBASE_ERR_DIM_MISMATCH;
+    if (db->store->slot_count == 0U && db->store->active_count == 0U && !db->store->mmap_backed) {
+      nbase_status_t rst = nbase_store_reconfigure_dim(db->store, dim);
+      if (rst != NBASE_OK) {
+        return rst;
+      }
+    } else {
+      return NBASE_ERR_DIM_MISMATCH;
+    }
   }
   if (!nbase_vec_is_finite(query, dim)) {
     return NBASE_ERR_INVALID_VECTOR;
@@ -2397,7 +2418,14 @@ static nbase_status_t db_search_radius_unlocked(
     uint32_t *out_count) {
   *out_count = 0U;
   if (dim != db->store->dim) {
-    return NBASE_ERR_DIM_MISMATCH;
+    if (db->store->slot_count == 0U && db->store->active_count == 0U && !db->store->mmap_backed) {
+      nbase_status_t rst = nbase_store_reconfigure_dim(db->store, dim);
+      if (rst != NBASE_OK) {
+        return rst;
+      }
+    } else {
+      return NBASE_ERR_DIM_MISMATCH;
+    }
   }
   if (!nbase_vec_is_finite(query, dim)) {
     return NBASE_ERR_INVALID_VECTOR;

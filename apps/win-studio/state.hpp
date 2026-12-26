@@ -36,6 +36,7 @@ enum ControlId {
   ID_BTN_COL_CREATE = 131,
   ID_BTN_COL_DELETE = 132,
   ID_BTN_COL_OPEN = 133,
+  ID_BTN_COL_SWITCH = 134,
   ID_BTN_SRCH_RUN = 140,
   ID_BTN_SRCH_COPY = 141,
   ID_BTN_SRCH_CLEAR = 142,
@@ -79,6 +80,7 @@ struct State {
   uint16_t port = 1307U;
   char url[64] = "http://127.0.0.1:1307";
   std::string data_dir;
+  std::string active_collection = "default";
   std::string api_token;
   nbase_update_info_t pending_update = {};
   bool has_update_info = false;
