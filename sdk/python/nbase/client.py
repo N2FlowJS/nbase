@@ -720,6 +720,69 @@ class NBaseClient:
             raise ValueError("Collection name must be a non-empty string.")
         return self._request("DELETE", f"/api/collections/{quote(name, safe='')}")
 
+    # -- agent memory & MCP ------------------------------------------------
+
+    def _memory_filter(self, category="", agent_id=""):
+        filters = {"kind": "agent_memory"}
+        if category:
+            filters["category"] = category
+        if agent_id:
+            filters["agent_id"] = agent_id
+        return filters
+
+    def remember(self, id, text, vector=None, category="", agent_id="", metadata=None):
+        """Store or update an agent memory record (`kind='agent_memory'`).
+
+        Pass `vector` to create/upsert a new memory ID; omit `vector` to update
+        the searchable text on an existing ID.
+        """
+        if not isinstance(text, str) or not text:
+            raise ValueError("text must be a non-empty string.")
+        if vector is not None:
+            meta = dict(metadata) if isinstance(metadata, dict) else {}
+            meta["kind"] = "agent_memory"
+            if category:
+                meta["category"] = category
+            if agent_id:
+                meta["agent_id"] = agent_id
+            return self.upsert(id, vector, metadata=meta, text=text)
+        return self.set_text(id, text)
+
+    def recall(self, query, vector=None, k=5, category="", agent_id="", **options):
+        """Recall agent memories via Hybrid RRF (with vector) or BM25 text search."""
+        if not isinstance(query, str) or not query:
+            raise ValueError("query must be a non-empty string.")
+        opts = dict(options)
+        opts["filters"] = self._memory_filter(category=category, agent_id=agent_id)
+        opts.setdefault("include_metadata", True)
+        opts.setdefault("include_text", True)
+        if vector is not None:
+            opts.setdefault("alpha", 0.5)
+            opts.setdefault("rrf_k", 60)
+            return self.search_hybrid(vector, query, k=k, **opts)
+        return self.search_text(query, k=k, **opts)
+
+    def list_memories(self, limit=20, offset=0, category="", agent_id=""):
+        """List stored agent memories (`kind='agent_memory'`) with pagination."""
+        return self.search_metadata(
+            filters=self._memory_filter(category=category, agent_id=agent_id),
+            limit=limit,
+            offset=offset,
+            include_metadata=True,
+            include_text=True,
+        )
+
+    def forget(self, id):
+        """Delete an agent memory record by ID."""
+        return self.delete(id)
+
+    def mcp_config(self, command="nbase-mcp", server_name="nbase"):
+        """Return a ready-to-paste `mcpServers` config dict for coding agents."""
+        args = ["--url", self.base_url]
+        if self.api_key:
+            args.extend(["--api-key", self.api_key])
+        return {"mcpServers": {server_name: {"command": command, "args": args}}}
+
     def close(self):
         """Provided for parity with clients that own persistent connections."""
         return None

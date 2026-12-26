@@ -137,6 +137,125 @@ impl NBaseClient {
         self.request_json("DELETE", &format!("/api/collections/{name}"), None)
     }
 
+    // -- agent memory & MCP ------------------------------------------------
+
+    fn memory_filter(category: Option<&str>, agent_id: Option<&str>) -> Value {
+        let mut filters = Map::new();
+        filters.insert("kind".to_string(), Value::from("agent_memory"));
+        if let Some(cat) = category.filter(|s| !s.is_empty()) {
+            filters.insert("category".to_string(), Value::from(cat));
+        }
+        if let Some(aid) = agent_id.filter(|s| !s.is_empty()) {
+            filters.insert("agent_id".to_string(), Value::from(aid));
+        }
+        Value::Object(filters)
+    }
+
+    /// Store or update an agent memory record (`kind = "agent_memory"`).
+    /// Pass `vector: Some(...)` to create/upsert; pass `None` to update text on an existing ID.
+    pub fn remember(
+        &self,
+        id: u64,
+        text: &str,
+        vector: Option<&[f32]>,
+        category: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<Value, NBaseError> {
+        if text.is_empty() {
+            return Err(NBaseError::validation("text must be a non-empty string"));
+        }
+        if let Some(vec) = vector {
+            let mut meta = crate::Metadata::new();
+            meta.insert("kind".to_string(), Value::from("agent_memory"));
+            if let Some(cat) = category.filter(|s| !s.is_empty()) {
+                meta.insert("category".to_string(), Value::from(cat));
+            }
+            if let Some(aid) = agent_id.filter(|s| !s.is_empty()) {
+                meta.insert("agent_id".to_string(), Value::from(aid));
+            }
+            self.upsert(
+                id,
+                vec,
+                AddOptions {
+                    metadata: Some(meta),
+                    text: Some(text.to_string()),
+                },
+            )
+        } else {
+            self.set_text(id, text)
+        }
+    }
+
+    /// Recall agent memories via Hybrid RRF (when `vector` is `Some`) or BM25 text search.
+    pub fn recall(
+        &self,
+        query: &str,
+        vector: Option<&[f32]>,
+        k: u32,
+        category: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<Value, NBaseError> {
+        if query.is_empty() {
+            return Err(NBaseError::validation("query must be a non-empty string"));
+        }
+        let mut opts = SearchOptions {
+            filters: Some(Self::memory_filter(category, agent_id)),
+            include_metadata: Some(true),
+            include_text: Some(true),
+            ..SearchOptions::default()
+        };
+        if let Some(vec) = vector {
+            opts.alpha = Some(0.5);
+            opts.rrf_k = Some(60);
+            self.search_hybrid(Some(vec), Some(query), k, opts)
+        } else {
+            self.search_text(query, k, opts)
+        }
+    }
+
+    /// List stored agent memories (`kind = "agent_memory"`) with pagination.
+    pub fn list_memories(
+        &self,
+        limit: u32,
+        offset: u64,
+        category: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<Value, NBaseError> {
+        let filters = Self::memory_filter(category, agent_id);
+        self.search_metadata(
+            Some(&filters),
+            MetadataSearchOptions {
+                offset,
+                limit,
+                include_vectors: false,
+                include_metadata: true,
+                include_text: true,
+            },
+        )
+    }
+
+    /// Delete an agent memory record by ID.
+    pub fn forget(&self, id: u64) -> Result<Value, NBaseError> {
+        self.delete(id)
+    }
+
+    /// Return a ready-to-paste `mcpServers` JSON config for coding agents.
+    pub fn mcp_config(&self, command: &str, server_name: &str) -> Value {
+        let mut args = vec!["--url".to_string(), self.base_url.clone()];
+        if let Some(key) = &self.api_key {
+            args.push("--api-key".to_string());
+            args.push(key.clone());
+        }
+        serde_json::json!({
+            "mcpServers": {
+                server_name: {
+                    "command": command,
+                    "args": args
+                }
+            }
+        })
+    }
+
     /// Base URL without a trailing slash.
     pub fn base_url(&self) -> &str {
         &self.base_url

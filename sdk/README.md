@@ -32,3 +32,14 @@ All four official SDKs support managing isolated collections (each with its own 
 | .NET (`sdk/dotnet`) | `ListCollectionsAsync()`, `CreateCollectionAsync(name, dim, metric, cacheSize)`, `GetCollectionAsync(name)`, `DeleteCollectionAsync(name)` | `client.WithCollection(name)` |
 
 Scoped clients rewrite `/api/*` and `/stats` to `/api/collections/<name>/*` while leaving `/health`, `/metrics`, `/api/collections*`, and `/api/admin/update*` unscoped.
+
+## Agent Memory & MCP Helpers
+
+All four official SDKs expose first-class helpers matching the `nbase-mcp` stdio server semantics (`kind = "agent_memory"` metadata convention, Hybrid RRF or BM25 recall, paginated listing, deletion, and ready-to-paste `mcpServers` config generation):
+
+| SDK | Store / Update | Recall (Hybrid / BM25) | List | Delete | MCP Config |
+| --- | --- | --- | --- | --- | --- |
+| Node.js (`sdk/nodejs`) | `remember(id, text, { vector, category, agentId, metadata })` | `recall(query, { vector, k, category, agentId })` | `listMemories({ limit, offset, category, agentId })` | `forget(id)` | `mcpConfig({ command, serverName })` |
+| Python (`sdk/python`) | `remember(id, text, vector=None, category="", agent_id="", metadata=None)` | `recall(query, vector=None, k=5, category="", agent_id="")` | `list_memories(limit=20, offset=0, category="", agent_id="")` | `forget(id)` | `mcp_config(command="nbase-mcp", server_name="nbase")` |
+| Rust (`sdk/rust`) | `remember(id, text, vector, category, agent_id)` | `recall(query, vector, k, category, agent_id)` | `list_memories(limit, offset, category, agent_id)` | `forget(id)` | `mcp_config(command, server_name)` |
+| .NET (`sdk/dotnet`) | `RememberAsync(id, text, vector, category, agentId)` | `RecallAsync(query, vector, k, category, agentId)` | `ListMemoriesAsync(limit, offset, category, agentId)` | `ForgetAsync(id)` | `GetMcpConfig(command, serverName)` |

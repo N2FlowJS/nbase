@@ -1207,5 +1207,109 @@ public sealed class NBaseClient : IDisposable
         return SendJsonAsync(HttpMethod.Delete, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
     }
 
+    // -- agent memory & MCP ------------------------------------------------
+
+    private static JsonObject BuildMemoryFilter(string? category, string? agentId)
+    {
+        var filters = new JsonObject { ["kind"] = "agent_memory" };
+        if (!string.IsNullOrEmpty(category)) filters["category"] = category;
+        if (!string.IsNullOrEmpty(agentId)) filters["agent_id"] = agentId;
+        return filters;
+    }
+
+    /// <summary>Store or update an agent memory record (<c>kind = "agent_memory"</c>).</summary>
+    public Task<JsonNode?> RememberAsync(
+        ulong id,
+        string text,
+        IReadOnlyList<float>? vector = null,
+        string? category = null,
+        string? agentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            throw new ArgumentException("text must be a non-empty string.", nameof(text));
+        }
+        if (vector is not null)
+        {
+            var metadata = BuildMemoryFilter(category, agentId);
+            return UpsertAsync(id, vector, metadata, text, cancellationToken);
+        }
+        return SetTextAsync(id, text, cancellationToken);
+    }
+
+    /// <summary>Recall agent memories via Hybrid RRF (when <paramref name="vector"/> is provided) or BM25 text search.</summary>
+    public Task<JsonNode?> RecallAsync(
+        string query,
+        IReadOnlyList<float>? vector = null,
+        int k = 5,
+        string? category = null,
+        string? agentId = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            throw new ArgumentException("query must be a non-empty string.", nameof(query));
+        }
+        var options = new SearchOptions
+        {
+            Filters = BuildMemoryFilter(category, agentId),
+            IncludeMetadata = true,
+            IncludeText = true,
+        };
+        if (vector is not null)
+        {
+            options.Alpha = 0.5f;
+            options.RrfK = 60;
+            return SearchHybridAsync(vector, query, k, options, cancellationToken);
+        }
+        return SearchTextAsync(query, k, options, cancellationToken);
+    }
+
+    /// <summary>List stored agent memories (<c>kind = "agent_memory"</c>) with pagination.</summary>
+    public Task<JsonNode?> ListMemoriesAsync(
+        int limit = 20,
+        ulong offset = 0,
+        string? category = null,
+        string? agentId = null,
+        CancellationToken cancellationToken = default) =>
+        SearchMetadataAsync(
+            BuildMemoryFilter(category, agentId),
+            new MetadataSearchOptions
+            {
+                Limit = limit,
+                Offset = offset,
+                IncludeVectors = false,
+                IncludeMetadata = true,
+                IncludeText = true,
+            },
+            cancellationToken);
+
+    /// <summary>Delete an agent memory record by ID.</summary>
+    public Task<JsonNode?> ForgetAsync(ulong id, CancellationToken cancellationToken = default) =>
+        DeleteAsync(id, cancellationToken);
+
+    /// <summary>Return a ready-to-paste <c>mcpServers</c> JSON configuration for coding agents.</summary>
+    public JsonObject GetMcpConfig(string command = "nbase-mcp", string serverName = "nbase")
+    {
+        var args = new JsonArray { "--url", _baseUrl };
+        if (!string.IsNullOrEmpty(_apiKey))
+        {
+            args.Add("--api-key");
+            args.Add(_apiKey);
+        }
+        return new JsonObject
+        {
+            ["mcpServers"] = new JsonObject
+            {
+                [serverName] = new JsonObject
+                {
+                    ["command"] = command,
+                    ["args"] = args,
+                },
+            },
+        };
+    }
+
     private static string Lower(bool value) => value ? "true" : "false";
 }

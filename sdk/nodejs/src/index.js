@@ -741,6 +741,60 @@ export class NBaseClient {
     });
     return this.importNdjson(lines.join("\n"), options);
   }
+
+  // -- agent memory & MCP --------------------------------------------------
+
+  _memoryFilter(category = "", agentId = "") {
+    const filters = { kind: "agent_memory" };
+    if (category) filters.category = category;
+    if (agentId) filters.agent_id = agentId;
+    return filters;
+  }
+
+  remember(id, text, { vector, category = "", agentId = "", metadata } = {}) {
+    if (typeof text !== "string" || text.length === 0) throw new TypeError("text must be a non-empty string.");
+    if (vector !== undefined && vector !== null) {
+      const meta = metadata && typeof metadata === "object" && !Array.isArray(metadata) ? { ...metadata } : {};
+      meta.kind = "agent_memory";
+      if (category) meta.category = category;
+      if (agentId) meta.agent_id = agentId;
+      return this.upsert(id, vector, { metadata: meta, text });
+    }
+    return this.setText(id, text);
+  }
+
+  recall(query, { vector, k = 5, category = "", agentId = "", ...options } = {}) {
+    if (typeof query !== "string" || query.length === 0) throw new TypeError("query must be a non-empty string.");
+    const opts = {
+      ...options,
+      filters: this._memoryFilter(category, agentId),
+      includeMetadata: options.includeMetadata ?? true,
+      includeText: options.includeText ?? true,
+    };
+    if (vector !== undefined && vector !== null) {
+      return this.searchHybrid(vector, query, k, { alpha: 0.5, rrfK: 60, ...opts });
+    }
+    return this.searchText(query, k, opts);
+  }
+
+  listMemories({ limit = 20, offset = 0, category = "", agentId = "" } = {}) {
+    return this.searchMetadata(this._memoryFilter(category, agentId), {
+      limit,
+      offset,
+      includeMetadata: true,
+      includeText: true,
+    });
+  }
+
+  forget(id) {
+    return this.delete(id);
+  }
+
+  mcpConfig({ command = "nbase-mcp", serverName = "nbase" } = {}) {
+    const args = ["--url", this.baseUrl];
+    if (this.apiKey) args.push("--api-key", this.apiKey);
+    return { mcpServers: { [serverName]: { command, args } } };
+  }
 }
 
 export default NBaseClient;

@@ -138,6 +138,11 @@ export class NBaseClient {
   distance(query: number[], vectors: number[][], options?: { metric?: RequestOptions["metric"] }): Promise<unknown>;
   rerank(candidates: Array<{ id: VectorId; distance: number }>, options?: RequestOptions & RerankOptions): Promise<unknown>;
   save(): Promise<unknown>;
+  remember(id: VectorId, text: string, options?: { vector?: number[] | null; category?: string; agentId?: string; metadata?: Metadata }): Promise<unknown>;
+  recall(query: string, options?: RequestOptions & { vector?: number[] | null; k?: number; category?: string; agentId?: string }): Promise<unknown>;
+  listMemories(options?: { limit?: number; offset?: number; category?: string; agentId?: string }): Promise<unknown>;
+  forget(id: VectorId): Promise<unknown>;
+  mcpConfig(options?: { command?: string; serverName?: string }): { mcpServers: Record<string, { command: string; args: string[] }> };
   checkpoint(): Promise<unknown>;
   compact(): Promise<unknown>;
   rebuild(): Promise<unknown>;
