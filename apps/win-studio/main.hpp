@@ -142,6 +142,23 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       return 0;
     case WM_ERASEBKGND:
       return 1;
+    case WM_GETMINMAXINFO: {
+      MINMAXINFO *mmi = reinterpret_cast<MINMAXINFO *>(lParam);
+      mmi->ptMinTrackSize.x = 860;
+      mmi->ptMinTrackSize.y = 620;
+      return 0;
+    }
+    case WM_SIZE: {
+      int w = LOWORD(lParam);
+      int h = HIWORD(lParam);
+      if (w > 200 && h > 200) {
+        if (g_state.btn_open_web) MoveWindow(g_state.btn_open_web, w - 222, 21, 120, 30, TRUE);
+        if (g_state.btn_theme) MoveWindow(g_state.btn_theme, w - 94, 21, 74, 30, TRUE);
+        if (g_state.lbl_status_bar) MoveWindow(g_state.lbl_status_bar, 22, h - 24, w - 44, 20, TRUE);
+        InvalidateRect(hwnd, nullptr, TRUE);
+      }
+      return 0;
+    }
     case WM_CTLCOLORSTATIC: {
       HDC hdc = reinterpret_cast<HDC>(wParam);
       HWND ctrl = reinterpret_cast<HWND>(lParam);
@@ -504,7 +521,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   char title[128];
   std::snprintf(title, sizeof(title), "nbase Studio v%s - " NBASE_COMPANY_NAME, nbase_version());
   g_state.hwnd_main = CreateWindowExA(0, "NBaseStudioNativeWnd", title,
-                                      WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
+                                      WS_OVERLAPPEDWINDOW,
                                       sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
 
   RECT mcli;

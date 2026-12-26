@@ -47,10 +47,10 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     std::snprintf(subs[2], sizeof(subs[2]), st.mmap_backed ? "mmap-backed" : "in-memory");
     std::snprintf(vals[3], sizeof(vals[3]), "%llu", static_cast<unsigned long long>(st.text_docs));
     if (st.hnsw_enabled) {
-      if (st.hnsw_active_nodes == 0U || st.hnsw_max_level == static_cast<uint32_t>(-1)) {
+      if (st.hnsw_active_nodes == 0U || st.hnsw_max_level < 0) {
         std::snprintf(subs[3], sizeof(subs[3]), "HNSW: empty (0 nodes)");
       } else {
-        std::snprintf(subs[3], sizeof(subs[3]), "HNSW: L%u (%llu nodes)",
+        std::snprintf(subs[3], sizeof(subs[3]), "HNSW: L%d (%llu nodes)",
                       st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
       }
     } else {
