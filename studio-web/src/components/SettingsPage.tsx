@@ -3,6 +3,7 @@ import { Check, Eye, EyeOff, KeyRound } from "lucide-react";
 import { CollectionInfo, HealthInfo } from "../lib/api";
 import { EmbeddingModelConfig } from "../lib/embeddings";
 import { generateToken } from "../lib/helpers";
+import { AgentMemoryBrowserCard } from "./AgentMemoryBrowserCard";
 import { AgentMemorySetupCard } from "./AgentMemorySetupCard";
 import { EmbeddingModelsCard } from "./EmbeddingModelsCard";
 
@@ -168,6 +169,8 @@ export function SettingsPage(props: SettingsPageProps) {
       />
 
       <AgentMemorySetupCard baseUrl={baseUrl} apiKey={apiKey} onNotify={onNotify} />
+
+      <AgentMemoryBrowserCard baseUrl={baseUrl} apiKey={apiKey} onNotify={onNotify} />
     </div>
   );
 }

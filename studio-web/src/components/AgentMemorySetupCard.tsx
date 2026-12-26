@@ -96,7 +96,8 @@ export function AgentMemorySetupCard({
             Agent Memory & MCP Setup (Coding Agents)
           </h3>
           <p className="text-[11px] text-slate-500">
-            19 MCP tools: <code className="font-mono">nbase_remember</code>,{" "}
+            20 MCP tools: <code className="font-mono">nbase_remember</code>,{" "}
+            <code className="font-mono">nbase_patch_memory</code>,{" "}
             <code className="font-mono">nbase_recall</code>,{" "}
             <code className="font-mono">nbase_list_memories</code>,{" "}
             <code className="font-mono">nbase_forget</code> &amp; Hybrid/BM25 search.

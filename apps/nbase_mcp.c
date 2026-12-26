@@ -254,16 +254,21 @@ static void build_memory_filter(const char *ecat, const char *eaid, char *out, s
 
 static void handle_tools_list(const char *id_raw) {
   printf(
-      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":["
+      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":[",
+      id_raw);
+  fputs(
       "{\"name\":\"nbase_health\",\"description\":\"Check nbased server health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_stats\",\"description\":\"Get vector DB stats (count, dim, memory, cache hit rate)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_count\",\"description\":\"Fast total active vector count\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_list_collections\",\"description\":\"List all collections and their dimensions/metrics\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_list_vectors\",\"description\":\"List stored vector IDs with pagination (limit, offset)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}}}},"
-      "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (pass vector to create/upsert a new memory ID; omitting vector updates text on an existing ID)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
-      "{\"name\":\"nbase_recall\",\"description\":\"Smart agent memory recall: uses Hybrid RRF when vector is provided, or BM25 text search when omitted, with optional category/agent_id metadata filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"query\"]}},"
+      "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (pass vector to create/upsert a new memory ID; omitting vector updates text on an existing ID). Supports ttl_sec and importance.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"},\"importance\":{\"type\":\"integer\"},\"ttl_sec\":{\"type\":\"integer\"}},\"required\":[\"id\",\"text\"]}},"
+      "{\"name\":\"nbase_patch_memory\",\"description\":\"Update text on an existing agent memory record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
+      "{\"name\":\"nbase_recall\",\"description\":\"Smart agent memory recall: uses Hybrid RRF when vector is provided, or BM25 text search when omitted, with optional category/agent_id filters, alpha and rrf_k tuning\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"},\"alpha\":{\"type\":\"number\"},\"rrf_k\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_list_memories\",\"description\":\"List stored agent memories (filtered to kind=agent_memory) with pagination and optional category/agent_id filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}}}},"
-      "{\"name\":\"nbase_forget\",\"description\":\"Forget (delete) an agent memory record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
+      "{\"name\":\"nbase_forget\",\"description\":\"Forget (delete) an agent memory record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},",
+      stdout);
+  fputs(
       "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_search_vector\",\"description\":\"Dense HNSW vector similarity search\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\"]}},"
       "{\"name\":\"nbase_search_hybrid\",\"description\":\"Hybrid vector + BM25 RRF search for high-recall agent memory retrieval\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\",\"query\"]}},"
@@ -275,7 +280,7 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_checkpoint\",\"description\":\"Checkpoint WAL log into durable snapshot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_rebuild_hnsw\",\"description\":\"Rebuild the HNSW vector index to restore optimal recall/latency\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
       "]}}\n",
-      id_raw);
+      stdout);
   fflush(stdout);
 }
 
@@ -306,12 +311,15 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     snprintf(path, sizeof(path), "/api/vectors?limit=%llu&offset=%llu", (unsigned long long)limit, (unsigned long long)offset);
     dispatch_http(id_raw, "GET", path, NULL);
   } else if (strcmp(name, "nbase_remember") == 0) {
-    uint64_t id = 0;
+    uint64_t id = 0, importance = 3, ttl_sec = 0;
     char text[4096] = {0}, etext[8192], cat[128] = {0}, ecat[256], aid[128] = {0}, eaid[256];
     (void)json_u64(args, "id", &id);
     (void)json_str(args, "text", text, sizeof(text));
     (void)json_str(args, "category", cat, sizeof(cat));
     (void)json_str(args, "agent_id", aid, sizeof(aid));
+    (void)json_u64(args, "importance", &importance);
+    (void)json_u64(args, "ttl_sec", &ttl_sec);
+    if (importance == 0 || importance > 5) importance = 3;
     json_esc(text, etext, sizeof(etext));
     json_esc(cat, ecat, sizeof(ecat));
     json_esc(aid, eaid, sizeof(eaid));
@@ -328,12 +336,14 @@ static void handle_tools_call(const char *id_raw, const char *line) {
       snprintf(
           body,
           49152,
-          "{\"id\":%llu,\"vector\":%s,\"text\":\"%s\",\"metadata\":{\"category\":\"%s\",\"agent_id\":\"%s\",\"kind\":\"agent_memory\"}}",
+          "{\"id\":%llu,\"vector\":%s,\"text\":\"%s\",\"metadata\":{\"category\":\"%s\",\"agent_id\":\"%s\",\"kind\":\"agent_memory\",\"importance\":%llu,\"ttl_sec\":%llu}}",
           (unsigned long long)id,
           vec_raw,
           etext,
           ecat,
-          eaid);
+          eaid,
+          (unsigned long long)importance,
+          (unsigned long long)ttl_sec);
       dispatch_http(id_raw, "POST", "/api/vectors/upsert", body);
     } else {
       snprintf(body, 49152, "{\"items\":[{\"id\":%llu,\"text\":\"%s\"}]}", (unsigned long long)id, etext);
@@ -341,14 +351,25 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     }
     free(vec_raw);
     free(body);
+  } else if (strcmp(name, "nbase_patch_memory") == 0) {
+    uint64_t id = 0;
+    char text[4096] = {0}, etext[8192];
+    (void)json_u64(args, "id", &id);
+    (void)json_str(args, "text", text, sizeof(text));
+    json_esc(text, etext, sizeof(etext));
+    char body[10240];
+    snprintf(body, sizeof(body), "{\"items\":[{\"id\":%llu,\"text\":\"%s\"}]}", (unsigned long long)id, etext);
+    dispatch_http(id_raw, "POST", "/api/vectors/text", body);
   } else if (strcmp(name, "nbase_recall") == 0) {
     char q[512] = {0}, eq[1024], cat[128] = {0}, ecat[256], aid[128] = {0}, eaid[256];
-    uint64_t k = 5;
+    uint64_t k = 5, rrf_k = 60;
     (void)json_str(args, "query", q, sizeof(q));
     (void)json_str(args, "category", cat, sizeof(cat));
     (void)json_str(args, "agent_id", aid, sizeof(aid));
     (void)json_u64(args, "k", &k);
+    (void)json_u64(args, "rrf_k", &rrf_k);
     if (k == 0 || k > 100) k = 5;
+    if (rrf_k == 0 || rrf_k > 1000) rrf_k = 60;
     json_esc(q, eq, sizeof(eq));
     json_esc(cat, ecat, sizeof(ecat));
     json_esc(aid, eaid, sizeof(eaid));
@@ -366,10 +387,11 @@ static void handle_tools_call(const char *id_raw, const char *line) {
       snprintf(
           body,
           49152,
-          "{\"query\":%s,\"text\":\"%s\",\"k\":%llu,\"alpha\":0.5,\"rrf_k\":60,\"filters\":%s,\"include_meta\":true,\"include_text\":true}",
+          "{\"query\":%s,\"text\":\"%s\",\"k\":%llu,\"alpha\":0.5,\"rrf_k\":%llu,\"filters\":%s,\"include_meta\":true,\"include_text\":true}",
           vec_raw,
           eq,
           (unsigned long long)k,
+          (unsigned long long)rrf_k,
           filter);
       dispatch_http(id_raw, "POST", "/api/search/hybrid", body);
     } else {
