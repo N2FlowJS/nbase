@@ -617,19 +617,7 @@ static inline bool nbase_updater_install(
 #ifdef _WIN32
   const char *tmp = getenv("TEMP");
   if (!tmp || tmp[0] == '\0') tmp = ".";
-  const char *userprofile = getenv("USERPROFILE");
-  char dl_dir[448] = {0};
-  if (userprofile && userprofile[0] != '\0') {
-    snprintf(dl_dir, sizeof(dl_dir), "%s\\Downloads", userprofile);
-    DWORD attr = GetFileAttributesA(dl_dir);
-    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
-      snprintf(asset_path, sizeof(asset_path), "%s\\%s", dl_dir, info->asset_name);
-    } else {
-      snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
-    }
-  } else {
-    snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
-  }
+  snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
   snprintf(sums_path, sizeof(sums_path), "%s\\nbase-SHA256SUMS.txt", tmp);
 #else
   snprintf(asset_path, sizeof(asset_path), "/tmp/%s", info->asset_name);
@@ -668,9 +656,37 @@ static inline bool nbase_updater_install(
   }
 
 #ifdef _WIN32
-  /* Do NOT silently execute downloaded .exe with "/S" from %TEMP% (AV dropper heuristic). */
+  /* Launch verified installer interactively (visible wizard, no silent "/S").
+   * Prefer CreateProcessA (works reliably from worker threads without COM). */
+  STARTUPINFOA si;
+  PROCESS_INFORMATION pi;
+  memset(&si, 0, sizeof(si));
+  memset(&pi, 0, sizeof(pi));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESHOWWINDOW;
+  si.wShowWindow = SW_SHOWNORMAL;
+  char cmd_line[540];
+  snprintf(cmd_line, sizeof(cmd_line), "\"%s\"", asset_path);
+  BOOL started = CreateProcessA(asset_path, cmd_line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
+  if (started) {
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (err_buf && err_cap > 0U) {
+      snprintf(err_buf, err_cap, "Verified & launched: %s", info->asset_name);
+    }
+    return true;
+  }
+  DWORD cp_err = GetLastError();
+  HINSTANCE hres = ShellExecuteA(NULL, "open", asset_path, NULL, NULL, SW_SHOWNORMAL);
+  if ((intptr_t)hres > 32) {
+    if (err_buf && err_cap > 0U) {
+      snprintf(err_buf, err_cap, "Verified & launched: %s", info->asset_name);
+    }
+    return true;
+  }
   if (err_buf && err_cap > 0U) {
-    snprintf(err_buf, err_cap, "verified %s saved to %s; run installer manually", info->asset_name, asset_path);
+    snprintf(err_buf, err_cap, "Saved: %s (launch err %lu/%ld)",
+             info->asset_name, (unsigned long)cp_err, (long)(intptr_t)hres);
   }
   return true;
 #else
