@@ -213,12 +213,28 @@ static size_t utf8_encode(uint32_t cp, char out[4]) {
   return 4U;
 }
 
+static bool bm25_is_cjk_cp(uint32_t cp) {
+  return (cp >= 0x3040U && cp <= 0x30FFU) || /* Hiragana & Katakana */
+         (cp >= 0x3400U && cp <= 0x4DBFU) || /* CJK Extension A */
+         (cp >= 0x4E00U && cp <= 0x9FFFU) || /* CJK Unified Ideographs */
+         (cp >= 0xAC00U && cp <= 0xD7AFU);   /* Hangul Syllables */
+}
+
+static bool bm25_is_thai_cp(uint32_t cp) {
+  return cp >= 0x0E00U && cp <= 0x0E7FU;
+}
+
 static bool bm25_is_word_cp(uint32_t cp) {
   if (cp < 0x80U) {
     return isalnum((int)cp) != 0;
   }
-  /* Skip common Unicode whitespace and punctuation (NBSP, general punctuation) */
-  if (cp == 0x00A0U || (cp >= 0x2000U && cp <= 0x206FU) || cp == 0xFEFFU) {
+  /* Skip Unicode whitespace and CJK/fullwidth/general punctuation */
+  if (cp == 0x00A0U || (cp >= 0x2000U && cp <= 0x206FU) || cp == 0xFEFFU ||
+      (cp >= 0x3000U && cp <= 0x303FU) ||
+      (cp >= 0xFF01U && cp <= 0xFF0FU) ||
+      (cp >= 0xFF1AU && cp <= 0xFF20U) ||
+      (cp >= 0xFF3BU && cp <= 0xFF40U) ||
+      (cp >= 0xFF5BU && cp <= 0xFF65U)) {
     return false;
   }
   return true;
@@ -242,11 +258,39 @@ static uint32_t bm25_fold_lower_cp(uint32_t cp) {
   if (cp == 0x01A0U || cp == 0x01AFU) {
     return cp + 1U;
   }
+  /* Greek uppercase (Α-Ρ, Σ-Ϋ) + final sigma ς->σ */
+  if ((cp >= 0x0391U && cp <= 0x03A1U) || (cp >= 0x03A3U && cp <= 0x03ABU)) {
+    return cp + 32U;
+  }
+  if (cp == 0x03C2U) {
+    return 0x03C3U;
+  }
+  /* Cyrillic uppercase (А-Я, Ё/Ѐ-Џ) */
+  if (cp >= 0x0410U && cp <= 0x042FU) {
+    return cp + 32U;
+  }
+  if (cp >= 0x0400U && cp <= 0x040FU) {
+    return cp + 0x50U;
+  }
   /* Latin Extended Additional (all Vietnamese tone-marked uppercase letters) */
   if (cp >= 0x1EA0U && cp <= 0x1EF9U) {
     return ((cp & 1U) == 0U) ? (cp + 1U) : cp;
   }
   return cp;
+}
+
+static nbase_status_t tok_push(tok_word_t **words, size_t *len, size_t *cap, const tok_word_t *w) {
+  if (*len == *cap) {
+    size_t new_cap = (*cap == 0U) ? 32U : (*cap) * 2U;
+    tok_word_t *next = realloc(*words, new_cap * sizeof(*next));
+    if (!next) {
+      return NBASE_ERR_NOMEM;
+    }
+    *words = next;
+    *cap = new_cap;
+  }
+  (*words)[(*len)++] = *w;
+  return NBASE_OK;
 }
 
 static nbase_status_t tokenize_counts(
@@ -278,9 +322,56 @@ static nbase_status_t tokenize_counts(
     if (*p == '\0') {
       break;
     }
+
+    if (bm25_is_cjk_cp(cp)) {
+      tok_word_t w;
+      char enc[4];
+      size_t elen = utf8_encode(cp, enc);
+      memcpy(w.s, enc, elen);
+      w.s[elen] = '\0';
+      if (tok_push(&words, &len, &cap, &w) != NBASE_OK) {
+        free(words);
+        return NBASE_ERR_NOMEM;
+      }
+      p += adv;
+      continue;
+    }
+
+    if (bm25_is_thai_cp(cp)) {
+      /* Collect Thai run and emit 3-codepoint overlapping n-grams */
+      uint32_t tbuf[128];
+      size_t tlen = 0U;
+      while (*p != '\0' && bm25_is_thai_cp(cp) && tlen < 128U) {
+        tbuf[tlen++] = cp;
+        p += adv;
+        if (*p != '\0') {
+          adv = utf8_decode(p, &cp);
+        }
+      }
+      size_t win = (tlen < 3U) ? tlen : 3U;
+      for (size_t i = 0U; i + win <= tlen; i++) {
+        tok_word_t w;
+        size_t wi = 0U;
+        for (size_t j = 0U; j < win; j++) {
+          char enc[4];
+          size_t elen = utf8_encode(tbuf[i + j], enc);
+          if (wi + elen < BM25_MAX_TOKEN) {
+            memcpy(w.s + wi, enc, elen);
+            wi += elen;
+          }
+        }
+        w.s[wi] = '\0';
+        if (tok_push(&words, &len, &cap, &w) != NBASE_OK) {
+          free(words);
+          return NBASE_ERR_NOMEM;
+        }
+      }
+      continue;
+    }
+
     tok_word_t w;
     size_t wi = 0U;
-    while (*p != '\0' && bm25_is_word_cp(cp)) {
+    while (*p != '\0' && bm25_is_word_cp(cp) && !bm25_is_cjk_cp(cp) && !bm25_is_thai_cp(cp)) {
       uint32_t lcp = bm25_fold_lower_cp(cp);
       char enc[4];
       size_t elen = utf8_encode(lcp, enc);
@@ -295,17 +386,10 @@ static nbase_status_t tokenize_counts(
     }
     w.s[wi] = '\0';
 
-    if (len == cap) {
-      size_t new_cap = (cap == 0U) ? 32U : cap * 2U;
-      tok_word_t *next = realloc(words, new_cap * sizeof(*next));
-      if (!next) {
-        free(words);
-        return NBASE_ERR_NOMEM;
-      }
-      words = next;
-      cap = new_cap;
+    if (tok_push(&words, &len, &cap, &w) != NBASE_OK) {
+      free(words);
+      return NBASE_ERR_NOMEM;
     }
-    words[len++] = w;
   }
 
   if (len == 0U) {
