@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+NBASED_BIN="${1:?nbased binary path required}"
+MCP_BIN="${2:?nbase-mcp binary path required}"
+
+PORT=13089
+DATA_DIR="$(mktemp -d /tmp/nbase-mcp-live.XXXXXX)"
+cleanup() {
+  if [[ -n "${PID:-}" ]]; then
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+  fi
+  rm -rf "$DATA_DIR"
+}
+trap cleanup EXIT
+
+"$NBASED_BIN" --host 127.0.0.1 --port "$PORT" --data-dir "$DATA_DIR" --dim 3 --metric cosine >/dev/null 2>&1 &
+PID=$!
+
+# Wait for /health (up to 5s)
+READY=0
+for _ in $(seq 1 50); do
+  if printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nbase_health","arguments":{}}}\n' \
+    | "$MCP_BIN" --url "http://127.0.0.1:$PORT" | grep -q '"isError":false'; then
+    READY=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$READY" -ne 1 ]]; then
+  echo "nbased did not become ready on port $PORT" >&2
+  exit 1
+fi
+
+OUT="$(printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nbase_remember","arguments":{"id":1001,"text":"User prefers pure C11 zero runtime dependencies","vector":[1.0,0.0,0.0],"category":"preference","agent_id":"ci"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"nbase_remember","arguments":{"id":1002,"text":"nflowd runs on port 8787 and pairs with nbased","vector":[0.9,0.1,0.0],"category":"arch","agent_id":"ci"}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"nbase_search_text","arguments":{"query":"pure C11","k":2}}}' \
+  '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nbase_search_vector","arguments":{"vector":[0.95,0.05,0.0],"k":2}}}' \
+  '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"nbase_search_hybrid","arguments":{"vector":[0.95,0.05,0.0],"query":"pure C11","k":2}}}' \
+  '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"nbase_get_related","arguments":{"id":1001,"k":2}}}' \
+  '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nbase_list_vectors","arguments":{"limit":10,"offset":0}}}' \
+  '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"nbase_count","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"nbase_get_vector","arguments":{"id":1001}}}' \
+  '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"nbase_checkpoint","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"nbase_compact","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"nbase_rebuild_hnsw","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"nbase_delete_vector","arguments":{"id":1002}}}' \
+  | "$MCP_BIN" --url "http://127.0.0.1:$PORT")"
+
+ERR_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":true' || true)"
+OK_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":false' || true)"
+if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 13 ]]; then
+  echo "Expected 13 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
+  echo "$OUT" >&2
+  exit 1
+fi
+echo "nbase-mcp live integration test passed (13/13 calls)"

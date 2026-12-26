@@ -240,6 +240,12 @@ if(NBASE_BUILD_APPS)
       NAME nbase_mcp_smoke
       COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:nbase_mcp> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbase_mcp.cmake
     )
+    if(NOT WIN32)
+      add_test(
+        NAME nbase_mcp_live
+        COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbase_mcp_live.sh $<TARGET_FILE:nbased> $<TARGET_FILE:nbase_mcp>
+      )
+    endif()
   endif()
 
   add_executable(nbase_cli apps/nbase_cli.c)
