@@ -427,16 +427,17 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     }
   }
   nbase_db_t *loaded_db = nullptr;
+  nbase_http_server_t *loaded_srv = nullptr;
+  std::atomic<int> srv_err{0};
   log_step("before loader thread");
-  std::thread loader([&, data_dir_copy, dim]() {
+  std::thread loader([&, data_dir_copy, dim, port]() {
     std::string vec_path = data_dir_copy + "\\vectors.nbv";
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
+    nbase_set_startup_stage_cb(on_startup_stage, nullptr);
     if (fp) {
       std::fclose(fp);
       bool hnsw_dirty = false;
-      nbase_set_startup_stage_cb(on_startup_stage, nullptr);
       nbase_status_t st = nbase_open_wal_fast(data_dir_copy.c_str(), &loaded_db, &hnsw_dirty);
-      nbase_set_startup_stage_cb(nullptr, nullptr);
       needs_hnsw_rebuild.store(hnsw_dirty);
       load_status.store(static_cast<int>(st));
       if (st != NBASE_OK) load_err.store(1);
@@ -447,6 +448,21 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       load_status.store(static_cast<int>(st));
       if (st != NBASE_OK) load_err.store(2);
     }
+    if (load_err.load() == 0 && loaded_db) {
+      on_startup_stage("Loading collections & starting HTTP server...", nullptr);
+      nbase_http_config_t hcfg = nbase_http_config_default();
+      hcfg.bind_host = "127.0.0.1";
+      hcfg.port = port;
+      hcfg.save_dir = data_dir_copy.c_str();
+      hcfg.studio_dir = nullptr;
+      if (nbase_http_server_start(loaded_db, &hcfg, &loaded_srv) != NBASE_OK) {
+        hcfg.port = 0U;
+        if (nbase_http_server_start(loaded_db, &hcfg, &loaded_srv) != NBASE_OK) {
+          srv_err.store(1);
+        }
+      }
+    }
+    nbase_set_startup_stage_cb(nullptr, nullptr);
     load_done.store(true);
   });
 
@@ -502,22 +518,13 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     return 1;
   }
   g_state.db = loaded_db;
-
-  nbase_http_config_t hcfg = nbase_http_config_default();
-  hcfg.bind_host = "127.0.0.1";
-  hcfg.port = port;
-  hcfg.save_dir = g_state.data_dir.c_str();
-  hcfg.studio_dir = nullptr;
-  log_step("before HTTP server start");
-  if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
-    hcfg.port = 0U;
-    if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
-      if (splash) DestroyWindow(splash);
-      nbase_close(g_state.db);
-      MessageBoxA(nullptr, "Failed to start embedded nbase HTTP server.", "nbase Studio", MB_OK | MB_ICONERROR);
-      return 1;
-    }
+  if (srv_err.load() != 0 || !loaded_srv) {
+    if (splash) DestroyWindow(splash);
+    nbase_close(g_state.db);
+    MessageBoxA(nullptr, "Failed to start embedded nbase HTTP server.", "nbase Studio", MB_OK | MB_ICONERROR);
+    return 1;
   }
+  g_state.srv = loaded_srv;
   g_state.port = nbase_http_server_port(g_state.srv);
   std::snprintf(g_state.url, sizeof(g_state.url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
   log_step("HTTP server started");

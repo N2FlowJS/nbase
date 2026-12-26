@@ -6356,7 +6356,9 @@ static void coll_load_existing(nbase_http_server_t *srv) {
     struct stat st;
     if (vec && stat(vec, &st) == 0) {
       nbase_db_t *cdb = NULL;
-      if (nbase_open_wal(dir, &cdb) == NBASE_OK && cdb != NULL) {
+      bool need_rb = false;
+      if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
+        (void)need_rb;
         pthread_mutex_lock(&srv->coll_lock);
         if (!coll_find_locked(srv, name, NULL)) {
           if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
