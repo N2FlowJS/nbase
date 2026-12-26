@@ -41,6 +41,7 @@ Environment variables: `NBASE_URL` (default `http://127.0.0.1:1307`), `NBASE_API
 | `nbase_list_vectors` | — | `limit`, `offset` | List stored vector IDs with pagination (`GET /api/vectors`). |
 | `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id` | Store or update an agent memory (auto-tags `kind="agent_memory"`; pass `vector` to create a new ID). |
 | `nbase_recall` | `query` | `vector`, `k`, `category`, `agent_id` | Smart Agent Memory recall (Hybrid RRF when `vector` provided, else BM25 text search, auto-filtered by `kind="agent_memory"`). |
+| `nbase_list_memories` | — | `limit`, `offset`, `category`, `agent_id` | Browse stored agent memories (`POST /api/search/metadata`, auto-filtered by `kind="agent_memory"`). |
 | `nbase_search_text` | `query` (string) | `k` (int, default `10`) | Run Okapi BM25 full-text search with metadata & text included. |
 | `nbase_search_vector` | `vector` (float[]) | `k` (int, default `10`) | Dense HNSW vector similarity search. |
 | `nbase_search_hybrid` | `vector`, `query` | `k` (int, default `10`) | Hybrid dense vector + BM25 RRF search (`alpha=0.5`, `rrf_k=60`) for best recall. |

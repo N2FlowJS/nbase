@@ -41,7 +41,7 @@ Every memory stored via `nbase_remember` follows a simple convention:
    - Or use low-level `nbase_search_hybrid` / `nbase_search_text` / `nbase_search_vector` directly across all records.
 3. **Associate** (`nbase_get_related(id, k)`) — traverse semantically related memories/neighbors via `POST /api/vectors/:id/similar`.
 4. **Persist & Maintain**:
-   - `nbase_count` / `nbase_list_vectors(limit, offset)` — inspect stored memory inventory.
+   - `nbase_count` / `nbase_list_vectors(limit, offset)` / `nbase_list_memories(limit, offset, category, agent_id)` — inspect stored memory inventory.
    - `nbase_checkpoint` — flush WAL into a durable snapshot.
    - `nbase_compact` — reclaim deleted tombstones.
    - `nbase_rebuild_hnsw` — rebuild HNSW graph after heavy churn.

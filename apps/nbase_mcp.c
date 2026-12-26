@@ -246,6 +246,7 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_list_vectors\",\"description\":\"List stored vector IDs with pagination (limit, offset)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}}}},"
       "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (pass vector to create/upsert a new memory ID; omitting vector updates text on an existing ID)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
       "{\"name\":\"nbase_recall\",\"description\":\"Smart agent memory recall: uses Hybrid RRF when vector is provided, or BM25 text search when omitted, with optional category/agent_id metadata filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"query\"]}},"
+      "{\"name\":\"nbase_list_memories\",\"description\":\"List stored agent memories (filtered to kind=agent_memory) with pagination and optional category/agent_id filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}}}},"
       "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_search_vector\",\"description\":\"Dense HNSW vector similarity search\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\"]}},"
       "{\"name\":\"nbase_search_hybrid\",\"description\":\"Hybrid vector + BM25 RRF search for high-recall agent memory retrieval\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\",\"query\"]}},"
@@ -372,6 +373,33 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     }
     free(vec_raw);
     free(body);
+  } else if (strcmp(name, "nbase_list_memories") == 0) {
+    uint64_t limit = 20, offset = 0;
+    char cat[128] = {0}, ecat[256], aid[128] = {0}, eaid[256], filter[640], body[1024];
+    (void)json_u64(args, "limit", &limit);
+    (void)json_u64(args, "offset", &offset);
+    (void)json_str(args, "category", cat, sizeof(cat));
+    (void)json_str(args, "agent_id", aid, sizeof(aid));
+    if (limit == 0 || limit > 200) limit = 20;
+    json_esc(cat, ecat, sizeof(ecat));
+    json_esc(aid, eaid, sizeof(eaid));
+    if (ecat[0] != '\0' && eaid[0] != '\0') {
+      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\",\"agent_id\":\"%s\"}", ecat, eaid);
+    } else if (ecat[0] != '\0') {
+      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\"}", ecat);
+    } else if (eaid[0] != '\0') {
+      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"agent_id\":\"%s\"}", eaid);
+    } else {
+      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\"}");
+    }
+    snprintf(
+        body,
+        sizeof(body),
+        "{\"filters\":%s,\"limit\":%llu,\"offset\":%llu,\"include_meta\":true,\"include_text\":true}",
+        filter,
+        (unsigned long long)limit,
+        (unsigned long long)offset);
+    dispatch_http(id_raw, "POST", "/api/search/metadata", body);
   } else if (strcmp(name, "nbase_search_text") == 0) {
     char q[512] = {0}, eq[1024], body[1280];
     uint64_t k = 10;
