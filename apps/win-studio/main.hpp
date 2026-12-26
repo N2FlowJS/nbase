@@ -265,7 +265,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
   return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-static std::string g_splash_text = "1/2 Loading snapshot files (4 threads)...";
+static std::string g_splash_text = "1/4 Loading snapshot files...";
 static std::string g_splash_files = "";
 static int g_splash_phase = 0;
 static std::atomic<int> g_stage_id{0};
@@ -427,6 +427,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     }
   }
   nbase_db_t *loaded_db = nullptr;
+  log_step("before loader thread");
   std::thread loader([&, data_dir_copy, dim]() {
     std::string vec_path = data_dir_copy + "\\vectors.nbv";
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
@@ -480,6 +481,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       }
       g_splash_text = pmsg;
       InvalidateRect(splash, nullptr, FALSE);
+      UpdateWindow(splash);
     }
     Sleep(16);
   }
@@ -506,6 +508,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   hcfg.port = port;
   hcfg.save_dir = g_state.data_dir.c_str();
   hcfg.studio_dir = nullptr;
+  log_step("before HTTP server start");
   if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
     hcfg.port = 0U;
     if (nbase_http_server_start(g_state.db, &hcfg, &g_state.srv) != NBASE_OK) {
@@ -518,7 +521,10 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   g_state.port = nbase_http_server_port(g_state.srv);
   std::snprintf(g_state.url, sizeof(g_state.url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
   log_step("HTTP server started");
-  if (splash) DestroyWindow(splash);
+  if (splash) {
+    log_step("before DestroyWindow(splash)");
+    DestroyWindow(splash);
+  }
 
   WNDCLASSEXA wc;
   std::memset(&wc, 0, sizeof(wc));
