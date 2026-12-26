@@ -508,3 +508,58 @@ fn multi_collection_crud_and_scoping() {
     assert!(client.get_collection("../bad").is_err());
     assert!(client.create_collection("ok", 0, "cosine", None).is_err());
 }
+
+#[test]
+fn agent_memory_and_mcp_config() {
+    let server = server(|_| (200, r#"{"success":true}"#.to_string()));
+    let client = NBaseClient::new(&server.url).with_api_key("secret");
+
+    client
+        .remember(101, "Prefers C11", Some(&[1.0, 0.0]), Some("pref"), Some("codex"))
+        .expect("remember upsert");
+    client
+        .remember(101, "Updated text", None, None, None)
+        .expect("remember text");
+    client
+        .recall("C11", None, 3, Some("pref"), None)
+        .expect("recall bm25");
+    client
+        .recall("C11", Some(&[1.0, 0.0]), 3, None, Some("codex"))
+        .expect("recall hybrid");
+    client
+        .list_memories(10, 0, Some("pref"), Some("codex"))
+        .expect("list memories");
+    client.forget(101).expect("forget");
+
+    let cfg = client.mcp_config("nbase-mcp", "nbase");
+    assert_eq!(cfg["mcpServers"]["nbase"]["command"], "nbase-mcp");
+    assert_eq!(
+        cfg["mcpServers"]["nbase"]["args"],
+        serde_json::json!(["--url", server.url, "--api-key", "secret"])
+    );
+
+    let requests = server.requests.lock().expect("requests lock");
+    let routes: Vec<String> = requests
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            "POST /api/vectors/upsert",
+            "POST /api/vectors/text",
+            "POST /api/search/text",
+            "POST /api/search/hybrid",
+            "POST /api/search/metadata",
+            "DELETE /api/vectors/101",
+        ]
+    );
+    let b0: serde_json::Value = serde_json::from_str(&requests[0].body).unwrap();
+    assert_eq!(b0["metadata"]["kind"], "agent_memory");
+    let b2: serde_json::Value = serde_json::from_str(&requests[2].body).unwrap();
+    assert_eq!(b2["filters"]["kind"], "agent_memory");
+    assert_eq!(b2["filters"]["category"], "pref");
+    let b3: serde_json::Value = serde_json::from_str(&requests[3].body).unwrap();
+    assert_eq!(b3["filters"]["agent_id"], "codex");
+    assert_eq!(b3["alpha"], 0.5);
+}
