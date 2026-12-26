@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Benchmarks Documentation (`docs/benchmarks.md`)**: Recorded live Hugging Face Wikipedia multi-precision Recall@k results (200×384d MiniLM and EN/VI 1024d `qwen3-embedding:0.6b`).
 
 ### Fixed
+- **Web Studio Search (`studio-web/src/App.tsx`, `studio-web/src/components/SearchPage.tsx`, `studio-web/src/lib/helpers.ts`, `studio/`, `src/studio_assets.gen.h`)**: Fixed metadata filters being ignored by sending the server's `filters` field instead of `filter` across vector, text, hybrid, and similarity search; aligned `k` to the server's 1..10,000 range with pre-request validation; rejected invalid filter JSON and non-finite `maxDistance` client-side; and limited the `maxDistance` control and payload to vector and similarity modes.
 - **ASan Writer Starvation (`tests/test_ivfpq.c`)**: Replaced `sched_yield()` with `nanosleep(200µs)` in `ivfpq_id_map_churn_reader`, cutting `test_ivfpq_id_map_heavy_churn_compact_and_tsan` from `16.211s` to `0.005s` and total ASan `ctest` time from `29.42s` to `8.37s`.
 
 ## [1.33.0] - 2026-12-25

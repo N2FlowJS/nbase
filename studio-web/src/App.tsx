@@ -37,7 +37,13 @@ import {
   saveActiveEmbeddingId,
   saveEmbeddingModels,
 } from "./lib/embeddings";
-import { Page, pageFromHash } from "./lib/helpers";
+import {
+  Page,
+  pageFromHash,
+  parseMaxDistance,
+  parseSearchFilters,
+  validateSearchK,
+} from "./lib/helpers";
 import { useToast } from "./hooks/useToast";
 
 export default function App() {
@@ -388,13 +394,19 @@ export default function App() {
     e.preventDefault();
     const t0 = performance.now();
     try {
+      const k = validateSearchK(searchK);
+      const filters = parseSearchFilters(searchFilter);
+      const maxDistance =
+        searchMode === "vector" || searchMode === "similar"
+          ? parseMaxDistance(searchMaxDist)
+          : undefined;
       const extra: Record<string, unknown> = {
-        k: Number(searchK),
+        k,
         includeMetadata: true,
         includeText: true,
       };
-      if (searchFilter.trim()) extra.filter = JSON.parse(searchFilter);
-      if (searchMaxDist.trim()) extra.maxDistance = Number(searchMaxDist);
+      if (filters !== undefined) extra.filters = filters;
+      if (maxDistance !== undefined) extra.maxDistance = maxDistance;
 
       let activeQueryVec = searchVec;
       if ((searchMode === "vector" || searchMode === "hybrid") && activeEmbeddingId && embedInput.trim()) {

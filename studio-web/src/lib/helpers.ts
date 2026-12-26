@@ -46,3 +46,35 @@ export function generateToken(): string {
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+export function validateSearchK(k: number): number {
+  if (!Number.isInteger(k) || k < 1 || k > 10000) {
+    throw new Error("k must be an integer in 1..10000.");
+  }
+  return k;
+}
+
+export function parseSearchFilters(text: string): Record<string, unknown> | unknown[] | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Metadata filters must be valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object") {
+    throw new Error("Metadata filters must be a JSON object or condition array.");
+  }
+  return parsed as Record<string, unknown> | unknown[];
+}
+
+export function parseMaxDistance(text: string): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) {
+    throw new Error("maxDistance must be a finite number.");
+  }
+  return value;
+}

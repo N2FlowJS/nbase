@@ -184,25 +184,32 @@ export function SearchPage(props: SearchPageProps) {
             <input
               value={searchFilter}
               onChange={(e) => onFilterChange(e.target.value)}
-              placeholder='Filter JSON, e.g. {"tag":"docs"}'
-              className="md:col-span-2 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+              placeholder='filters JSON, e.g. {"tag":"docs"}'
+              className={`${
+                searchMode === "vector" || searchMode === "similar" ? "md:col-span-2" : "md:col-span-3"
+              } rounded border border-slate-300 px-3 py-1.5 font-mono text-xs`}
             />
-            <input
-              type="number"
-              step="any"
-              value={searchMaxDist}
-              onChange={(e) => onMaxDistChange(e.target.value)}
-              placeholder="maxDistance"
-              className="rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
-            />
+            {(searchMode === "vector" || searchMode === "similar") && (
+              <input
+                type="number"
+                step="any"
+                value={searchMaxDist}
+                onChange={(e) => onMaxDistChange(e.target.value)}
+                placeholder="maxDistance"
+                className="rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+              />
+            )}
             <div className="flex gap-2">
               <input
                 type="number"
                 min={1}
-                max={1000}
+                max={10000}
+                step={1}
+                required
                 value={searchK}
                 onChange={(e) => onKChange(Number(e.target.value))}
-                title="Top K"
+                title="Top K (1–10000)"
+                aria-label="Top K"
                 className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono text-xs"
               />
               {searchMode === "hybrid" && (
