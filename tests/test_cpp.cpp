@@ -1692,6 +1692,24 @@ bool test_edge_cases_empty_dim_zero_and_moved_from() {
   return true;
 }
 
+bool test_agent_memory_cpp_helpers() {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.metric = NBASE_METRIC_COSINE;
+  nbase::Database db = nbase::Database::create(cfg);
+  db.remember(9001ULL, {1.0f, 0.0f, 0.0f, 0.0f}, "Prefers pure C11", "pref", "copilot", 5, 3600);
+  CPP_CHECK(db.get_text(9001ULL) == "Prefers pure C11");
+  CPP_CHECK(db.get_meta(9001ULL, "kind").str == "agent_memory");
+  CPP_CHECK(db.get_meta(9001ULL, "category").str == "pref");
+  CPP_CHECK(db.get_meta(9001ULL, "agent_id").str == "copilot");
+  CPP_CHECK(db.get_meta(9001ULL, "importance").i64 == 5);
+  CPP_CHECK(db.get_meta(9001ULL, "ttl_sec").i64 == 3600);
+  db.patch_memory(9001ULL, "Prefers pure C11 zero-dep");
+  CPP_CHECK(db.get_text(9001ULL) == "Prefers pure C11 zero-dep");
+  db.forget(9001ULL);
+  CPP_CHECK(db.count() == 0U);
+  return true;
+}
+
 void run_test(const char *name, bool (*fn)()) {
   ++g_cpp_tests_run;
   bool ok = false;
@@ -1723,6 +1741,7 @@ int main() {
   run_test("test_quantizers_bm25_and_http_server", test_quantizers_bm25_and_http_server);
   run_test("test_edge_cases_empty_dim_zero_and_moved_from",
            test_edge_cases_empty_dim_zero_and_moved_from);
+  run_test("test_agent_memory_cpp_helpers", test_agent_memory_cpp_helpers);
   std::printf("C++17 tests: %d run, %d failed\n", g_cpp_tests_run, g_cpp_tests_failed);
   return g_cpp_tests_failed == 0 ? 0 : 1;
 }
