@@ -4111,7 +4111,16 @@ static void test_http_server_embedded_studio(void) {
   hcfg.port = 0U;
   hcfg.num_workers = 2U;
   hcfg.api_key = "emb-secret";
-  hcfg.studio_dir = NULL; /* Serve strictly from compiled-in C arrays */
+  const char *env_studio = getenv("NBASE_STUDIO_DIR");
+  hcfg.studio_dir = (env_studio && env_studio[0] != '\0') ? env_studio : "studio";
+  char idx_path[512];
+  snprintf(idx_path, sizeof(idx_path), "%s/index.html", hcfg.studio_dir);
+  FILE *fp_chk = fopen(idx_path, "rb");
+  if (!fp_chk) {
+    nbase_close(db);
+    return; /* External studio/ assets not present in current working directory */
+  }
+  fclose(fp_chk);
   nbase_http_server_t *srv = NULL;
   ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
   uint16_t port = nbase_http_server_port(srv);

@@ -2,7 +2,6 @@
 #include "nbase_internal.h"
 #include "nbase_json.h"
 #include "nbase_updater.h"
-#include "studio_assets.gen.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -5893,7 +5892,12 @@ static const char *studio_rel_name(const char *path, const char **out_mime) {
   if (rel[0] == '\0' || strstr(rel, "..") != NULL) {
     return NULL;
   }
-  for (const char *p = rel; *p != '\0'; p++) {
+  const char *scan = rel;
+  if (strncmp(rel, "fonts/", 6U) == 0) {
+    scan = rel + 6U;
+    if (scan[0] == '\0') return NULL;
+  }
+  for (const char *p = scan; *p != '\0'; p++) {
     unsigned char ch = (unsigned char)*p;
     if (!(isalnum(ch) || ch == '.' || ch == '_' || ch == '-')) {
       return NULL;
@@ -5909,6 +5913,26 @@ static const char *studio_rel_name(const char *path, const char **out_mime) {
   return rel;
 }
 
+static const char *resolve_default_studio_dir(char *buf, size_t cap) {
+  struct stat st;
+#ifdef _WIN32
+  const char *local_app = getenv("LOCALAPPDATA");
+  if (local_app && local_app[0] != '\0') {
+    int n = snprintf(buf, cap, "%s\\nbase\\share\\nbase\\studio", local_app);
+    if (n > 0 && (size_t)n < cap && stat(buf, &st) == 0 && S_ISDIR(st.st_mode)) return buf;
+  }
+  const char *cands[] = {"..\\share\\nbase\\studio", "share\\nbase\\studio", "studio"};
+#else
+  (void)buf;
+  (void)cap;
+  const char *cands[] = {"/usr/share/nbase/studio", "/usr/local/share/nbase/studio", "share/nbase/studio", "studio"};
+#endif
+  for (size_t i = 0U; i < sizeof(cands) / sizeof(cands[0]); i++) {
+    if (stat(cands[i], &st) == 0 && S_ISDIR(st.st_mode)) return cands[i];
+  }
+  return NULL;
+}
+
 static bool try_serve_studio_static(const http_conn_t *c, const char *method, const char *path) {
   if (!c || !c->srv) {
     return false;
@@ -5917,36 +5941,12 @@ static bool try_serve_studio_static(const http_conn_t *c, const char *method, co
   if (!is_head && strcmp(method, "GET") != 0) {
     return false;
   }
-  if (!c->srv->studio_dir || c->srv->studio_dir[0] == '\0') {
-    const nbase_embedded_asset_t *emb = nbase_find_embedded_studio(path);
-    if (!emb) {
-      return false;
-    }
-    if (is_head) {
-      const char *conn_hdr = c->keep_alive
-                                 ? "Connection: keep-alive\r\nKeep-Alive: timeout=5, max=100\r\n"
-                                 : "Connection: close\r\n";
-      char hdr[1024];
-      int hlen = snprintf(
-          hdr,
-          sizeof(hdr),
-          "HTTP/1.1 200 OK\r\n"
-          "Content-Type: %s\r\n"
-          "Content-Length: %llu\r\n"
-          "Cache-Control: no-cache\r\n"
-          "X-Content-Type-Options: nosniff\r\n"
-          "X-Frame-Options: DENY\r\n"
-          "%s\r\n",
-          emb->mime,
-          (unsigned long long)emb->len,
-          conn_hdr);
-      if (hlen > 0 && (size_t)hlen < sizeof(hdr)) {
-        (void)send_all_sock(c->fd, hdr, (size_t)hlen);
-      }
-      return true;
-    }
-    send_http_response(c, 200, emb->mime, (const char *)emb->data, emb->len);
-    return true;
+  char auto_dir_buf[512];
+  const char *studio_root = (c->srv->studio_dir && c->srv->studio_dir[0] != '\0')
+                                ? c->srv->studio_dir
+                                : resolve_default_studio_dir(auto_dir_buf, sizeof(auto_dir_buf));
+  if (!studio_root || studio_root[0] == '\0') {
+    return false;
   }
   const char *mime = NULL;
   const char *rel = studio_rel_name(path, &mime);
@@ -5954,18 +5954,18 @@ static bool try_serve_studio_static(const http_conn_t *c, const char *method, co
     return false;
   }
 
-  size_t dlen = strlen(c->srv->studio_dir);
+  size_t dlen = strlen(studio_root);
   size_t rlen = strlen(rel);
-  bool has_sep = (dlen > 0U && (c->srv->studio_dir[dlen - 1U] == '/' || c->srv->studio_dir[dlen - 1U] == '\\'));
+  bool has_sep = (dlen > 0U && (studio_root[dlen - 1U] == '/' || studio_root[dlen - 1U] == '\\'));
   size_t plen = dlen + (has_sep ? 0U : 1U) + rlen + 1U;
   char *full_path = (char *)malloc(plen);
   if (!full_path) {
     return false;
   }
   if (has_sep) {
-    snprintf(full_path, plen, "%s%s", c->srv->studio_dir, rel);
+    snprintf(full_path, plen, "%s%s", studio_root, rel);
   } else {
-    snprintf(full_path, plen, "%s/%s", c->srv->studio_dir, rel);
+    snprintf(full_path, plen, "%s/%s", studio_root, rel);
   }
 
   struct stat st;
@@ -7653,8 +7653,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
     }
 
     bool is_studio_pub = ((strcmp(method, "GET") == 0 || strcmp(method, "HEAD") == 0) &&
-                          ((srv->studio_dir != NULL && srv->studio_dir[0] != '\0' && studio_rel_name(target, NULL) != NULL) ||
-                           nbase_find_embedded_studio(target) != NULL));
+                          studio_rel_name(target, NULL) != NULL);
     bool is_public = (strcmp(target, "/health") == 0 || strcmp(target, "/metrics") == 0 || is_studio_pub);
     if (srv->api_key != NULL && srv->api_key[0] != '\0' && !is_public) {
       if (!const_time_bearer_eq(auth_val, srv->api_key)) {
