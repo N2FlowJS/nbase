@@ -142,7 +142,7 @@ static char *join_path(const char *dir, const char *file) {
 }
 
 const char *nbase_version(void) {
-  return "1.35.2";
+  return "1.35.3";
 }
 
 const char *nbase_strerror(nbase_status_t status) {

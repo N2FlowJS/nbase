@@ -19,10 +19,13 @@ inline void fmt_micros(char *out, size_t len, uint64_t us) {
   }
 }
 
+inline nbase_stats_t g_cached_stats = {};
+inline bool g_cached_stats_ok = false;
+
 inline void paint_dashboard(State &s, HDC hdc, int total_w) {
-  nbase_stats_t st;
-  std::memset(&st, 0, sizeof(st));
-  bool ok = (s.db && nbase_stats(s.db, &st) == NBASE_OK);
+  const nbase_stats_t &st = g_cached_stats;
+  const bool ok = g_cached_stats_ok;
+  HGDIOBJ saved_font = GetCurrentObject(hdc, OBJ_FONT);
 
   const int margin = 22;
   const int gap = 10;
@@ -123,9 +126,18 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
 
   /* Card 3: GitHub Release Updates */
   ui::draw_card(hdc, margin, 384, cw, 92, s.theme);
+  if (saved_font) SelectObject(hdc, saved_font);
 }
 
 inline void refresh(State &s) {
+  if (s.db) {
+    nbase_stats_t st;
+    std::memset(&st, 0, sizeof(st));
+    g_cached_stats_ok = (nbase_stats(s.db, &st) == NBASE_OK);
+    if (g_cached_stats_ok) g_cached_stats = st;
+  } else {
+    g_cached_stats_ok = false;
+  }
   if (s.hwnd_main && s.active_tab == 0) {
     RECT rc = {0, 174, 800, 380};
     InvalidateRect(s.hwnd_main, &rc, FALSE);

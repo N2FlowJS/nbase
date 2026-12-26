@@ -128,6 +128,8 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_PAINT:
       paint_main(hwnd);
       return 0;
+    case WM_ERASEBKGND:
+      return 1;
     case WM_CTLCOLORSTATIC: {
       HDC hdc = reinterpret_cast<HDC>(wParam);
       HWND ctrl = reinterpret_cast<HWND>(lParam);
@@ -331,7 +333,6 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
         }
       }
     }
-    if (IsDialogMessageA(g_state.hwnd_main, &msg)) continue;
     TranslateMessage(&msg);
     DispatchMessageA(&msg);
   }
