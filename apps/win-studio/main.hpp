@@ -351,18 +351,36 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   }
 
   std::atomic<bool> load_done{false};
+  std::atomic<int> load_phase{0}; // 0=loading, 1=checkpointing large WAL
   std::atomic<int> load_err{0};
   std::atomic<int> load_status{static_cast<int>(NBASE_OK)};
   std::string data_dir_copy = g_state.data_dir;
+  double wal_mb_init = 0.0;
+  {
+    std::string wp = g_state.data_dir + "\\wal.nbw";
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (GetFileAttributesExA(wp.c_str(), GetFileExInfoStandard, &fad)) {
+      ULARGE_INTEGER sz;
+      sz.LowPart = fad.nFileSizeLow;
+      sz.HighPart = fad.nFileSizeHigh;
+      wal_mb_init = static_cast<double>(sz.QuadPart) / (1024.0 * 1024.0);
+    }
+  }
   nbase_db_t *loaded_db = nullptr;
-  std::thread loader([&, data_dir_copy, dim]() {
+  std::thread loader([&, data_dir_copy, dim, wal_mb_init]() {
     std::string vec_path = data_dir_copy + "\\vectors.nbv";
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
       nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
       load_status.store(static_cast<int>(st));
-      if (st != NBASE_OK) load_err.store(1);
+      if (st != NBASE_OK) {
+        load_err.store(1);
+      } else if (wal_mb_init >= 32.0 && loaded_db) {
+        // Auto-checkpoint oversized WAL so future startups skip full replay.
+        load_phase.store(1);
+        (void)nbase_wal_checkpoint(loaded_db);
+      }
     } else {
       nbase_config_t cfg = nbase_config_default(dim);
       nbase_status_t st = nbase_create(&cfg, &loaded_db);
@@ -386,8 +404,13 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       last_upd = now;
       g_splash_phase++;
       char pmsg[160];
-      std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
-                    static_cast<double>(now - t_start) / 1000.0);
+      if (load_phase.load() == 1) {
+        std::snprintf(pmsg, sizeof(pmsg), "Compacting %.0fMB WAL for fast next startup... %.1fs",
+                      wal_mb_init, static_cast<double>(now - t_start) / 1000.0);
+      } else {
+        std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
+                      static_cast<double>(now - t_start) / 1000.0);
+      }
       g_splash_text = pmsg;
       InvalidateRect(splash, nullptr, FALSE);
     }

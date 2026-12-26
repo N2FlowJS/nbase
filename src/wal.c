@@ -569,6 +569,52 @@ static nbase_status_t replay_meta_frame(nbase_db_t *db, nbase_wal_op_t op, const
   return st;
 }
 
+#define NBASE_WAL_REPLAY_BUF_SIZE (4U * 1024U * 1024U)
+
+typedef struct {
+  int fd;
+  uint8_t *buf;
+  size_t cap;
+  size_t pos;
+  size_t len;
+} wal_buf_reader_t;
+
+static nbase_status_t wal_buf_read_exact(wal_buf_reader_t *r, void *out, size_t nbytes) {
+  uint8_t *dst = (uint8_t *)out;
+  size_t rem = nbytes;
+  while (rem > 0U) {
+    size_t avail = r->len - r->pos;
+    if (avail > 0U) {
+      size_t take = (rem < avail) ? rem : avail;
+      memcpy(dst, r->buf + r->pos, take);
+      r->pos += take;
+      dst += take;
+      rem -= take;
+      continue;
+    }
+    if (rem >= r->cap) {
+      return nbase_read_exact(r->fd, dst, rem);
+    }
+#ifdef _WIN32
+    int got = read(r->fd, r->buf, (unsigned int)r->cap);
+#else
+    ssize_t got = read(r->fd, r->buf, r->cap);
+#endif
+    if (got < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      return NBASE_ERR_IO;
+    }
+    if (got == 0) {
+      return NBASE_ERR_CORRUPT;
+    }
+    r->pos = 0U;
+    r->len = (size_t)got;
+  }
+  return NBASE_OK;
+}
+
 nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_applied) {
   if (!wal || !db) {
     return NBASE_ERR_INVALID_ARG;
@@ -590,8 +636,26 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
     return NBASE_ERR_IO;
   }
 
+  wal_buf_reader_t reader;
+  reader.fd = wal->fd;
+  reader.cap = NBASE_WAL_REPLAY_BUF_SIZE;
+  reader.pos = 0U;
+  reader.len = 0U;
+  reader.buf = malloc(reader.cap);
+  if (!reader.buf) {
+    return NBASE_ERR_NOMEM;
+  }
+
+  uint8_t *payload = NULL;
+  size_t payload_cap = 0U;
+  float *vec = NULL;
+  size_t vec_cap = 0U;
+  char *tbuf = NULL;
+  size_t tbuf_cap = 0U;
+
   uint64_t applied = 0ULL;
   bool truncate_tail = false;
+  nbase_status_t ret_st = NBASE_OK;
 
   while (offset < file_size) {
     uint64_t rem = file_size - offset;
@@ -601,9 +665,10 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
     }
 
     nbw_frame_hdr_t fhdr;
-    nbase_status_t st = nbase_read_exact(wal->fd, &fhdr, sizeof(fhdr));
+    nbase_status_t st = wal_buf_read_exact(&reader, &fhdr, sizeof(fhdr));
     if (st != NBASE_OK) {
-      return st;
+      ret_st = st;
+      goto cleanup;
     }
     uint64_t after_hdr_rem = rem - (uint64_t)sizeof(nbw_frame_hdr_t);
     if (fhdr.payload_len > NBASE_WAL_MAX_FRAME_PAYLOAD || (uint64_t)fhdr.payload_len > after_hdr_rem) {
@@ -611,22 +676,29 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       break;
     }
 
-    uint8_t *payload = NULL;
     if (fhdr.payload_len > 0U) {
-      payload = malloc(fhdr.payload_len);
-      if (!payload) {
-        return NBASE_ERR_NOMEM;
+      if ((size_t)fhdr.payload_len > payload_cap) {
+        size_t new_cap = (payload_cap == 0U) ? 65536U : payload_cap;
+        while (new_cap < (size_t)fhdr.payload_len) {
+          new_cap *= 2U;
+        }
+        uint8_t *grown = realloc(payload, new_cap);
+        if (!grown) {
+          ret_st = NBASE_ERR_NOMEM;
+          goto cleanup;
+        }
+        payload = grown;
+        payload_cap = new_cap;
       }
-      st = nbase_read_exact(wal->fd, payload, fhdr.payload_len);
+      st = wal_buf_read_exact(&reader, payload, fhdr.payload_len);
       if (st != NBASE_OK) {
-        free(payload);
-        return st;
+        ret_st = st;
+        goto cleanup;
       }
     }
 
-    uint32_t calc_crc = wal_frame_crc(&fhdr, payload, fhdr.payload_len);
+    uint32_t calc_crc = wal_frame_crc(&fhdr, (fhdr.payload_len > 0U) ? payload : NULL, fhdr.payload_len);
     if (calc_crc != fhdr.frame_crc32) {
-      free(payload);
       truncate_tail = true;
       break;
     }
@@ -634,7 +706,6 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
     nbase_wal_op_t op = (nbase_wal_op_t)fhdr.op;
     if (op == NBASE_WAL_OP_ADD || op == NBASE_WAL_OP_UPSERT) {
       if (fhdr.payload_len < 16U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
@@ -643,21 +714,22 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       memcpy(&id, payload, 8U);
       memcpy(&dim, payload + 8, 4U);
       if (dim == 0U || dim > NBASE_MAX_DIM || (uint64_t)fhdr.payload_len != 16ULL + (uint64_t)dim * sizeof(float)) {
-        free(payload);
         truncate_tail = true;
         break;
       }
-      float *vec = malloc((size_t)dim * sizeof(float));
-      if (!vec) {
-        free(payload);
-        return NBASE_ERR_NOMEM;
+      if ((size_t)dim > vec_cap) {
+        float *grown = realloc(vec, (size_t)dim * sizeof(float));
+        if (!grown) {
+          ret_st = NBASE_ERR_NOMEM;
+          goto cleanup;
+        }
+        vec = grown;
+        vec_cap = (size_t)dim;
       }
       memcpy(vec, payload + 16, (size_t)dim * sizeof(float));
       st = nbase_db_replay_vec(db, op, id, vec, dim);
-      free(vec);
     } else if (op == NBASE_WAL_OP_DELETE) {
       if (fhdr.payload_len != 8U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
@@ -668,7 +740,6 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       st = replay_meta_frame(db, op, payload, fhdr.payload_len);
     } else if (op == NBASE_WAL_OP_DELETE_META) {
       if (fhdr.payload_len != 8U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
@@ -677,7 +748,6 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       st = nbase_db_replay_meta(db, op, id, NULL, 0U);
     } else if (op == NBASE_WAL_OP_SET_TEXT) {
       if (fhdr.payload_len < 12U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
@@ -686,24 +756,30 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       memcpy(&id, payload, 8U);
       memcpy(&tlen, payload + 8, 4U);
       if ((uint64_t)fhdr.payload_len != 12ULL + (uint64_t)tlen) {
-        free(payload);
         truncate_tail = true;
         break;
       }
-      char *tbuf = malloc((size_t)tlen + 1U);
-      if (!tbuf) {
-        free(payload);
-        return NBASE_ERR_NOMEM;
+      size_t need = (size_t)tlen + 1U;
+      if (need > tbuf_cap) {
+        size_t new_cap = (tbuf_cap == 0U) ? 4096U : tbuf_cap;
+        while (new_cap < need) {
+          new_cap *= 2U;
+        }
+        char *grown = realloc(tbuf, new_cap);
+        if (!grown) {
+          ret_st = NBASE_ERR_NOMEM;
+          goto cleanup;
+        }
+        tbuf = grown;
+        tbuf_cap = new_cap;
       }
       if (tlen > 0U) {
         memcpy(tbuf, payload + 12, tlen);
       }
       tbuf[tlen] = '\0';
       st = nbase_db_replay_text(db, op, id, tbuf);
-      free(tbuf);
     } else if (op == NBASE_WAL_OP_DELETE_TEXT) {
       if (fhdr.payload_len != 8U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
@@ -712,24 +788,22 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
       st = nbase_db_replay_text(db, op, id, NULL);
     } else if (op == NBASE_WAL_OP_COMPACT) {
       if (fhdr.payload_len != 0U) {
-        free(payload);
         truncate_tail = true;
         break;
       }
       st = nbase_db_replay_compact(db);
     } else {
-      free(payload);
       truncate_tail = true;
       break;
     }
 
-    free(payload);
     if (st == NBASE_ERR_CORRUPT) {
       truncate_tail = true;
       break;
     }
     if (st != NBASE_OK) {
-      return st;
+      ret_st = st;
+      goto cleanup;
     }
 
     offset += (uint64_t)sizeof(nbw_frame_hdr_t) + (uint64_t)fhdr.payload_len;
@@ -738,10 +812,17 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
 
   if (truncate_tail) {
     if (nbase_ftruncate_fd(wal->fd, (off_t)offset) != 0 || nbase_fsync_fd(wal->fd) != 0) {
-      return NBASE_ERR_IO;
+      ret_st = NBASE_ERR_IO;
+      goto cleanup;
     }
     if (lseek(wal->fd, (off_t)offset, SEEK_SET) < 0) {
-      return NBASE_ERR_IO;
+      ret_st = NBASE_ERR_IO;
+      goto cleanup;
+    }
+  } else {
+    if (lseek(wal->fd, (off_t)offset, SEEK_SET) < 0) {
+      ret_st = NBASE_ERR_IO;
+      goto cleanup;
     }
   }
 
@@ -751,5 +832,11 @@ nbase_status_t nbase_wal_replay(nbase_wal_t *wal, nbase_db_t *db, uint64_t *out_
   if (out_applied) {
     *out_applied = applied;
   }
-  return NBASE_OK;
+
+cleanup:
+  free(tbuf);
+  free(vec);
+  free(payload);
+  free(reader.buf);
+  return ret_st;
 }
