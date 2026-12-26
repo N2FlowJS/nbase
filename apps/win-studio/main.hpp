@@ -309,6 +309,29 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   MSG msg;
   while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
+    if (msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
+      HWND focus = GetFocus();
+      if (focus) {
+        char cls[32] = {0};
+        GetClassNameA(focus, cls, static_cast<int>(sizeof(cls)));
+        if (std::strcmp(cls, "Edit") == 0) {
+          if (msg.wParam == 'V') {
+            SendMessageW(focus, WM_PASTE, 0, 0);
+            continue;
+          } else if (msg.wParam == 'C') {
+            SendMessageW(focus, WM_COPY, 0, 0);
+            continue;
+          } else if (msg.wParam == 'X') {
+            SendMessageW(focus, WM_CUT, 0, 0);
+            continue;
+          } else if (msg.wParam == 'A') {
+            SendMessageW(focus, EM_SETSEL, 0, -1);
+            continue;
+          }
+        }
+      }
+    }
+    if (IsDialogMessageA(g_state.hwnd_main, &msg)) continue;
     TranslateMessage(&msg);
     DispatchMessageA(&msg);
   }

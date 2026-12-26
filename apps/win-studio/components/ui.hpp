@@ -222,9 +222,17 @@ inline HWND make_button(HWND parent, HINSTANCE hInst, int id, const char *text, 
 
 inline HWND make_edit(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                       HFONT font, DWORD extra_style = ES_AUTOHSCROLL) {
-  HWND ctrl = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", text, WS_CHILD | extra_style, x, y, w, h,
+  DWORD style = WS_CHILD | WS_TABSTOP | extra_style;
+  if ((extra_style & ES_MULTILINE) == 0) style |= ES_AUTOHSCROLL;
+  int wlen = text ? MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0) : 0;
+  std::wstring wtext;
+  if (wlen > 0) {
+    wtext.resize(static_cast<size_t>(wlen));
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wtext.data(), wlen);
+  }
+  HWND ctrl = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", wtext.c_str(), style, x, y, w, h,
                               parent, nullptr, hInst, nullptr);
-  if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  if (ctrl && font) SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   return ctrl;
 }
 
