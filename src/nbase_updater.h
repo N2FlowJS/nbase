@@ -202,6 +202,68 @@ static inline bool nbase_upd_valid_tag(const char *tag) {
 }
 
 #ifdef _WIN32
+static inline DWORD g_nbase_upd_last_status = 0;
+static inline DWORD g_nbase_upd_last_err = 0;
+
+static inline bool nbase_upd_winhttp_resolve_latest_tag(const char *repo, char *tag_out, size_t tcap) {
+  if (!repo || !tag_out || tcap == 0U) return false;
+  tag_out[0] = '\0';
+  wchar_t wpath[512];
+  char path[512];
+  snprintf(path, sizeof(path), "/%s/releases/latest", repo);
+  if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 512) <= 0) return false;
+
+  HINTERNET hSession = WinHttpOpen(L"nbase-updater/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!hSession) { g_nbase_upd_last_err = GetLastError(); return false; }
+  WinHttpSetTimeouts(hSession, 10000, 10000, 15000, 15000);
+  HINTERNET hConnect = WinHttpConnect(hSession, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+  if (!hConnect) { g_nbase_upd_last_err = GetLastError(); WinHttpCloseHandle(hSession); return false; }
+  HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", wpath, NULL,
+                                      WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+  if (!hReq) { g_nbase_upd_last_err = GetLastError(); WinHttpCloseHandle(hConnect); WinHttpCloseHandle(hSession); return false; }
+  DWORD redir = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+  WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redir, sizeof(redir));
+  bool ok = WinHttpSendRequest(hReq, L"User-Agent: nbase-updater/1.0\r\n", (DWORD)-1L,
+                               WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+            WinHttpReceiveResponse(hReq, NULL);
+  if (ok) {
+    DWORD status = 0, ssz = sizeof(status);
+    WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &ssz, WINHTTP_NO_HEADER_INDEX);
+    g_nbase_upd_last_status = status;
+    if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
+      wchar_t wloc[512] = {0};
+      DWORD lsz = sizeof(wloc);
+      if (WinHttpQueryHeaders(hReq, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                              wloc, &lsz, WINHTTP_NO_HEADER_INDEX)) {
+        char loc[512] = {0};
+        WideCharToMultiByte(CP_UTF8, 0, wloc, -1, loc, sizeof(loc) - 1, NULL, NULL);
+        const char *marker = strstr(loc, "/releases/tag/");
+        if (marker) {
+          marker += 14;
+          size_t len = strlen(marker);
+          while (len > 0 && (marker[len - 1] == '/' || marker[len - 1] == '\r' || marker[len - 1] == '\n')) len--;
+          if (len > 0 && len < tcap) {
+            memcpy(tag_out, marker, len);
+            tag_out[len] = '\0';
+            WinHttpCloseHandle(hReq);
+            WinHttpCloseHandle(hConnect);
+            WinHttpCloseHandle(hSession);
+            return true;
+          }
+        }
+      }
+    }
+  } else {
+    g_nbase_upd_last_err = GetLastError();
+  }
+  WinHttpCloseHandle(hReq);
+  WinHttpCloseHandle(hConnect);
+  WinHttpCloseHandle(hSession);
+  return false;
+}
+
 static inline bool nbase_upd_winhttp_get(
     const char *url,
     const char *dest_path,
@@ -263,10 +325,15 @@ static inline bool nbase_upd_winhttp_get(
             WinHttpReceiveResponse(hReq, NULL);
   DWORD status = 0;
   DWORD status_sz = sizeof(status);
+  g_nbase_upd_last_status = 0;
+  g_nbase_upd_last_err = 0;
   if (ok) {
     ok = WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              WINHTTP_HEADER_NAME_BY_INDEX, &status, &status_sz, WINHTTP_NO_HEADER_INDEX) &&
          (status >= 200 && status < 300);
+    g_nbase_upd_last_status = status;
+  } else {
+    g_nbase_upd_last_err = GetLastError();
   }
 
   FILE *fp = NULL;
@@ -381,8 +448,24 @@ static inline bool nbase_updater_check_tag(
   size_t raw_len = 0U;
 #ifdef _WIN32
   if (!nbase_upd_winhttp_get(endpoint, NULL, &raw, &raw_len)) {
+    const bool use_latest = (!tag || tag[0] == '\0' || strcmp(tag, "latest") == 0);
+    char fb_tag[64] = {0};
+    if (use_latest && nbase_upd_winhttp_resolve_latest_tag(eff_repo, fb_tag, sizeof(fb_tag))) {
+      const char *ver = (fb_tag[0] == 'v' || fb_tag[0] == 'V') ? (fb_tag + 1) : fb_tag;
+      snprintf(out->latest, sizeof(out->latest), "%s", ver);
+      snprintf(out->release_url, sizeof(out->release_url),
+               "https://github.com/%s/releases/tag/%s", eff_repo, fb_tag);
+      out->update_available = (nbase_upd_cmp_semver(out->latest, out->current) > 0);
+      snprintf(out->asset_name, sizeof(out->asset_name), "nbase-%s-Windows-x86_64-setup.exe", ver);
+      snprintf(out->download_url, sizeof(out->download_url),
+               "https://github.com/%s/releases/download/%s/%s", eff_repo, fb_tag, out->asset_name);
+      snprintf(out->checksums_url, sizeof(out->checksums_url),
+               "https://github.com/%s/releases/download/%s/SHA256SUMS.txt", eff_repo, fb_tag);
+      return true;
+    }
     if (err_buf && err_cap > 0U) {
-      snprintf(err_buf, err_cap, "failed to fetch latest release from GitHub (%s)", eff_repo);
+      snprintf(err_buf, err_cap, "GitHub check failed (HTTP %lu / err %lu)",
+               (unsigned long)g_nbase_upd_last_status, (unsigned long)g_nbase_upd_last_err);
     }
     return false;
   }
