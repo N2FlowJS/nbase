@@ -215,6 +215,61 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
   return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
+static std::string g_splash_text = "Loading snapshots & WAL...";
+static int g_splash_phase = 0;
+
+inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  if (msg == WM_ERASEBKGND) return 1;
+  if (msg == WM_PAINT) {
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwnd, &ps);
+    RECT cli;
+    GetClientRect(hwnd, &cli);
+    HBRUSH br_w = CreateSolidBrush(RGB(255, 255, 255));
+    FillRect(hdc, &cli, br_w);
+    DeleteObject(br_w);
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(213, 220, 230));
+    HGDIOBJ old_p = SelectObject(hdc, pen);
+    HGDIOBJ old_b = SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, 0, 0, cli.right, cli.bottom);
+    SelectObject(hdc, old_b);
+    SelectObject(hdc, old_p);
+    DeleteObject(pen);
+    HBRUSH br_n = CreateSolidBrush(RGB(11, 60, 120));
+    RECT stripe = {0, 0, cli.right, 4};
+    FillRect(hdc, &stripe, br_n);
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = static_cast<HFONT>(SelectObject(hdc, g_state.theme.font_title));
+    SetTextColor(hdc, RGB(11, 60, 120));
+    RECT rt = {24, 24, cli.right - 24, 56};
+    DrawTextA(hdc, "nbase Studio", -1, &rt, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(hdc, g_state.theme.font_mono);
+    SetTextColor(hdc, RGB(100, 116, 139));
+    char ver_sub[96];
+    std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
+    RECT rv = {24, 56, cli.right - 24, 78};
+    DrawTextA(hdc, ver_sub, -1, &rv, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    SelectObject(hdc, g_state.theme.font_ui);
+    SetTextColor(hdc, RGB(51, 65, 85));
+    RECT rs = {24, 86, cli.right - 24, 110};
+    DrawTextA(hdc, g_splash_text.c_str(), -1, &rs, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    /* Animated sliding navy progress bar */
+    const int bx = 48, bw = cli.right - 96, pill = bw / 3;
+    HBRUSH br_tr = CreateSolidBrush(RGB(226, 232, 240));
+    RECT rtr = {bx, 122, bx + bw, 128};
+    FillRect(hdc, &rtr, br_tr);
+    DeleteObject(br_tr);
+    int pos = (g_splash_phase * 12) % (bw - pill + 1);
+    RECT rfill = {bx + pos, 122, bx + pos + pill, 128};
+    FillRect(hdc, &rfill, br_n);
+    SelectObject(hdc, old_f);
+    DeleteObject(br_n);
+    EndPaint(hwnd, &ps);
+    return 0;
+  }
+  return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
 inline int run(HINSTANCE hInst, int nCmdShow) {
   uint16_t port = 1307U;
   uint32_t dim = 128U;
@@ -248,29 +303,23 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   /* Show instant Splash / Loading screen while opening WAL database asynchronously */
   HWND splash = nullptr;
-  HWND splash_lbl = nullptr;
   {
     WNDCLASSEXA swc;
     std::memset(&swc, 0, sizeof(swc));
     swc.cbSize = sizeof(swc);
-    swc.lpfnWndProc = DefWindowProcA;
+    swc.lpfnWndProc = splash_wnd_proc;
     swc.hInstance = hInst;
     swc.hIcon = LoadIconA(hInst, MAKEINTRESOURCEA(1));
     swc.hCursor = LoadCursorA(nullptr, IDC_WAIT);
     swc.hbrBackground = g_state.theme.br_white;
     swc.lpszClassName = "NBaseStudioSplashWnd";
     RegisterClassExA(&swc);
-    const int SW = 460, SH = 160;
+    const int SW = 460, SH = 156;
     int ssx = (GetSystemMetrics(SM_CXSCREEN) - SW) / 2;
     int ssy = (GetSystemMetrics(SM_CYSCREEN) - SH) / 2;
     splash = CreateWindowExA(WS_EX_TOPMOST, "NBaseStudioSplashWnd", "nbase Studio - Loading...",
-                             WS_POPUP | WS_BORDER | WS_VISIBLE, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
+                             WS_POPUP | WS_VISIBLE, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
     if (splash) {
-      ui::make_label(splash, hInst, "nbase Studio", 24, 22, 412, 28, g_state.theme.font_title, WS_VISIBLE | SS_CENTER);
-      char ver_sub[96];
-      std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
-      ui::make_label(splash, hInst, ver_sub, 24, 54, 412, 20, g_state.theme.font_mono, WS_VISIBLE | SS_CENTER);
-      splash_lbl = ui::make_label(splash, hInst, "Loading snapshots & WAL...", 24, 92, 412, 22, g_state.theme.font_ui, WS_VISIBLE | SS_CENTER);
       ShowWindow(splash, SW_SHOWNORMAL);
       SetForegroundWindow(splash);
       UpdateWindow(splash);
@@ -310,12 +359,14 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       DispatchMessageA(&smsg);
     }
     DWORD now = GetTickCount();
-    if (splash_lbl && now - last_upd >= 250) {
+    if (splash && now - last_upd >= 80) {
       last_upd = now;
+      g_splash_phase++;
       char pmsg[160];
       std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
                     static_cast<double>(now - t_start) / 1000.0);
-      SetWindowTextA(splash_lbl, pmsg);
+      g_splash_text = pmsg;
+      InvalidateRect(splash, nullptr, FALSE);
     }
     Sleep(16);
   }
