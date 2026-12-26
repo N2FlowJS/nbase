@@ -105,7 +105,8 @@ struct State {
   HWND ov_stats = nullptr;
   HWND ov_tag_edit = nullptr;
   HWND ov_upd_lbl = nullptr;
-  HWND ov_install_btn = nullptr;
+  HWND ov_check_btn = nullptr;
+  bool upd_busy = false;
 
   /* Collections */
   HWND col_list = nullptr;

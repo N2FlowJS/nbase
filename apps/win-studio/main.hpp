@@ -196,9 +196,24 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
       const bool is_primary =
-          (dis->CtlID == ID_BTN_OPEN_WEB || (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
+          (dis->CtlID == ID_BTN_OPEN_WEB ||
+           dis->CtlID == ID_BTN_CHECK_UPDATE ||
+           (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
       ui::draw_owner_button(dis, is_primary, g_state.theme);
       return TRUE;
+    }
+    case WM_APP + 20: {
+      std::string *msg = reinterpret_cast<std::string *>(lParam);
+      if (msg) {
+        if (g_state.ov_upd_lbl) SetWindowTextA(g_state.ov_upd_lbl, msg->c_str());
+        g_state.set_status(msg->c_str());
+        delete msg;
+      }
+      if (wParam != 0) {
+        g_state.upd_busy = false;
+        if (g_state.ov_check_btn) EnableWindow(g_state.ov_check_btn, TRUE);
+      }
+      return 0;
     }
     case WM_TIMER:
       if (wParam == ID_TIMER_STATS) {

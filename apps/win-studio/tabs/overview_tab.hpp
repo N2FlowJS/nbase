@@ -5,6 +5,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <thread>
 
 #include "lib/engine.hpp"
 #include "state.hpp"
@@ -156,9 +158,8 @@ inline void build(State &s, HINSTANCE hInst) {
   s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 536, 264, 74, 26, s.theme.font_ui));
   s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 616, 264, 106, 26, s.theme.font_ui));
 
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 340, 20, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check Update", 496, 392, 110, 26, s.theme.font_ui));
-  s.ov_install_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_INSTALL_UPDATE, "Install Update", 612, 392, 110, 26, s.theme.font_bold, WS_DISABLED));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 360, 20, s.theme.font_bold));
+  s.ov_check_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check & Update", 592, 392, 130, 26, s.theme.font_bold, BS_OWNERDRAW));
   s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 428, 180, 26, s.theme.font_mono));
   s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 433, 488, 22, s.theme.font_ui));
 }
@@ -202,43 +203,44 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
       return true;
     }
     case ID_BTN_CHECK_UPDATE: {
+      if (s.upd_busy) return true;
       char tag[64] = "latest";
       if (s.ov_tag_edit) GetWindowTextA(s.ov_tag_edit, tag, static_cast<int>(sizeof(tag)));
-      SetWindowTextA(s.ov_upd_lbl, "Checking GitHub releases...");
-      char err[256] = {0};
-      if (nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag[0] ? tag : "latest", &s.pending_update, err, sizeof(err))) {
-        s.has_update_info = (s.pending_update.asset_name[0] != '\0');
-        EnableWindow(s.ov_install_btn, s.has_update_info ? TRUE : FALSE);
-        char text[384];
-        if (s.pending_update.update_available) {
-          std::snprintf(text, sizeof(text), "Update available: v%s -> v%s (%s)",
-                        s.pending_update.current, s.pending_update.latest, s.pending_update.asset_name);
-        } else {
-          std::snprintf(text, sizeof(text), "Current: v%s | Release: v%s (%s)",
-                        s.pending_update.current, s.pending_update.latest, s.pending_update.asset_name);
+      std::string req_tag = tag[0] ? std::string(tag) : std::string("latest");
+      s.upd_busy = true;
+      if (s.ov_check_btn) EnableWindow(s.ov_check_btn, FALSE);
+      std::string start_msg = "Checking GitHub releases (" + req_tag + ")...";
+      SetWindowTextA(s.ov_upd_lbl, start_msg.c_str());
+      s.set_status(start_msg.c_str());
+      HWND target = s.hwnd_main;
+      std::thread([target, req_tag]() {
+        nbase_update_info_t info;
+        char err[640] = {0};
+        if (!nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, req_tag.c_str(), &info, err, sizeof(err))) {
+          PostMessageA(target, WM_APP + 20, 1,
+                       reinterpret_cast<LPARAM>(new std::string(err[0] ? err : "Failed to check GitHub releases.")));
+          return;
         }
-        SetWindowTextA(s.ov_upd_lbl, text);
-        s.set_status(text);
-      } else {
-        s.has_update_info = false;
-        EnableWindow(s.ov_install_btn, FALSE);
-        SetWindowTextA(s.ov_upd_lbl, err[0] ? err : "Failed to check updates.");
-        s.set_status(err[0] ? err : "Failed to check updates.");
-      }
-      return true;
-    }
-    case ID_BTN_INSTALL_UPDATE: {
-      if (!s.has_update_info) return true;
-      SetWindowTextA(s.ov_upd_lbl, "Downloading & verifying SHA-256...");
-      s.set_status("Downloading & verifying SHA-256...");
-      char err[640] = {0};
-      if (nbase_updater_install(&s.pending_update, err, sizeof(err))) {
-        SetWindowTextA(s.ov_upd_lbl, err[0] ? err : "Verified & launched installer.");
-        s.set_status(err[0] ? err : "Verified & launched installer.");
-      } else {
-        SetWindowTextA(s.ov_upd_lbl, err[0] ? err : "Failed to update.");
-        s.set_status(err[0] ? err : "Failed to update.");
-      }
+        bool should_install = (info.asset_name[0] != '\0') &&
+                              (info.update_available || req_tag != "latest");
+        if (!should_install) {
+          char buf[256];
+          std::snprintf(buf, sizeof(buf), "Up to date: v%s (latest: v%s)", info.current, info.latest);
+          PostMessageA(target, WM_APP + 20, 1, reinterpret_cast<LPARAM>(new std::string(buf)));
+          return;
+        }
+        char pbuf[256];
+        std::snprintf(pbuf, sizeof(pbuf), "Downloading v%s & verifying SHA-256...", info.latest);
+        PostMessageA(target, WM_APP + 20, 0, reinterpret_cast<LPARAM>(new std::string(pbuf)));
+        err[0] = '\0';
+        if (nbase_updater_install(&info, err, sizeof(err))) {
+          std::string ok_msg = err[0] ? std::string(err) : (std::string("Verified & launched: ") + info.asset_name);
+          PostMessageA(target, WM_APP + 20, 1, reinterpret_cast<LPARAM>(new std::string(ok_msg)));
+        } else {
+          std::string e_msg = err[0] ? (std::string("Update failed: ") + err) : std::string("Update failed.");
+          PostMessageA(target, WM_APP + 20, 1, reinterpret_cast<LPARAM>(new std::string(e_msg)));
+        }
+      }).detach();
       return true;
     }
     default:
