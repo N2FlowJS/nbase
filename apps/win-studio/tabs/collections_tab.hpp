@@ -243,6 +243,10 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     SendMessageA(s.col_list, LB_GETTEXT, sel, reinterpret_cast<LPARAM>(row));
     char cname[64] = {0};
     std::sscanf(row, "%63s", cname);
+    if (s.active_collection == cname) {
+      s.set_status("Cannot delete the active collection. Switch to 'default' first.");
+      return true;
+    }
     if (!cname[0] || std::strcmp(cname, "default") == 0) {
       s.set_status("Cannot delete the default collection.");
       return true;
