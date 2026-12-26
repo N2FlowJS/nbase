@@ -216,6 +216,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
 }
 
 static std::string g_splash_text = "Loading snapshots & WAL...";
+static std::string g_splash_files = "";
 static int g_splash_phase = 0;
 
 inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -241,26 +242,32 @@ inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     SetBkMode(hdc, TRANSPARENT);
     HFONT old_f = static_cast<HFONT>(SelectObject(hdc, g_state.theme.font_title));
     SetTextColor(hdc, RGB(11, 60, 120));
-    RECT rt = {24, 24, cli.right - 24, 56};
-    DrawTextA(hdc, "nbase Studio", -1, &rt, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    RECT rt = {24, 22, cli.right - 24, 54};
+    DrawTextA(hdc, "nbase Studio", -1, &rt, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, g_state.theme.font_mono);
     SetTextColor(hdc, RGB(100, 116, 139));
     char ver_sub[96];
     std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
-    RECT rv = {24, 56, cli.right - 24, 78};
-    DrawTextA(hdc, ver_sub, -1, &rv, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    RECT rv = {24, 52, cli.right - 24, 72};
+    DrawTextA(hdc, ver_sub, -1, &rv, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, g_state.theme.font_ui);
     SetTextColor(hdc, RGB(51, 65, 85));
-    RECT rs = {24, 86, cli.right - 24, 110};
-    DrawTextA(hdc, g_splash_text.c_str(), -1, &rs, DT_CENTER | DT_SINGLELINE | DT_VCENTER);
+    RECT rs = {20, 82, cli.right - 20, 104};
+    DrawTextA(hdc, g_splash_text.c_str(), -1, &rs, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    if (!g_splash_files.empty()) {
+      SelectObject(hdc, g_state.theme.font_mono);
+      SetTextColor(hdc, RGB(100, 116, 139));
+      RECT rf = {16, 106, cli.right - 16, 126};
+      DrawTextA(hdc, g_splash_files.c_str(), -1, &rf, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+    }
     /* Animated sliding navy progress bar */
     const int bx = 48, bw = cli.right - 96, pill = bw / 3;
     HBRUSH br_tr = CreateSolidBrush(RGB(226, 232, 240));
-    RECT rtr = {bx, 122, bx + bw, 128};
+    RECT rtr = {bx, 136, bx + bw, 142};
     FillRect(hdc, &rtr, br_tr);
     DeleteObject(br_tr);
     int pos = (g_splash_phase * 12) % (bw - pill + 1);
-    RECT rfill = {bx + pos, 122, bx + pos + pill, 128};
+    RECT rfill = {bx + pos, 136, bx + pos + pill, 142};
     FillRect(hdc, &rfill, br_n);
     SelectObject(hdc, old_f);
     DeleteObject(br_n);
@@ -314,7 +321,23 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     swc.hbrBackground = g_state.theme.br_white;
     swc.lpszClassName = "NBaseStudioSplashWnd";
     RegisterClassExA(&swc);
-    const int SW = 460, SH = 156;
+    const int SW = 540, SH = 168;
+    auto file_mb = [&](const char *name) -> double {
+      std::string p = g_state.data_dir + "\\" + name;
+      WIN32_FILE_ATTRIBUTE_DATA fad;
+      if (!GetFileAttributesExA(p.c_str(), GetFileExInfoStandard, &fad)) return 0.0;
+      ULARGE_INTEGER sz;
+      sz.LowPart = fad.nFileSizeLow;
+      sz.HighPart = fad.nFileSizeHigh;
+      return static_cast<double>(sz.QuadPart) / (1024.0 * 1024.0);
+    };
+    char fbuf[256];
+    std::snprintf(fbuf, sizeof(fbuf),
+                  "nbv %.1fMB | nbi %.1fMB | nbm %.1fMB | bm25 %.1fMB | wal %.1fMB",
+                  file_mb("vectors.nbv"), file_mb("hnsw.nbi"),
+                  file_mb("meta.nbm"), file_mb("bm25.nbbm"), file_mb("wal.nbw"));
+    g_splash_files = fbuf;
+    log_step(fbuf);
     int ssx = (GetSystemMetrics(SM_CXSCREEN) - SW) / 2;
     int ssy = (GetSystemMetrics(SM_CYSCREEN) - SH) / 2;
     splash = CreateWindowExA(WS_EX_TOPMOST, "NBaseStudioSplashWnd", "nbase Studio - Loading...",
