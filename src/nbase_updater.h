@@ -656,6 +656,8 @@ static inline bool nbase_updater_install(
   }
 
 #ifdef _WIN32
+  /* Brief pause lets AV Auto-Protect release the freshly written file handle. */
+  Sleep(350);
   /* Launch verified installer interactively (visible wizard, no silent "/S").
    * Prefer CreateProcessA (works reliably from worker threads without COM). */
   STARTUPINFOA si;
@@ -677,10 +679,11 @@ static inline bool nbase_updater_install(
     return true;
   }
   DWORD cp_err = GetLastError();
-  HINSTANCE hres = ShellExecuteA(NULL, "open", asset_path, NULL, NULL, SW_SHOWNORMAL);
+  const char *verb = (cp_err == ERROR_ACCESS_DENIED || cp_err == ERROR_ELEVATION_REQUIRED) ? "runas" : "open";
+  HINSTANCE hres = ShellExecuteA(NULL, verb, asset_path, NULL, NULL, SW_SHOWNORMAL);
   if ((intptr_t)hres > 32) {
     if (err_buf && err_cap > 0U) {
-      snprintf(err_buf, err_cap, "Verified & launched: %s", info->asset_name);
+      snprintf(err_buf, err_cap, "Verified & launched (%s): %s", verb, info->asset_name);
     }
     return true;
   }
