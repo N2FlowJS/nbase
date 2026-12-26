@@ -2,7 +2,7 @@
   "name": "nbase-copilot",
   "displayName": "nbase for GitHub Copilot",
   "description": "Connect GitHub Copilot (Agent Mode MCP & @nbase Chat) to your local or remote nbase Vector, BM25 & Agent Memory database.",
-  "version": "1.35.3",
+  "version": "1.35.4",
   "publisher": "N2FlowJS",
   "license": "MIT",
   "repository": {
@@ -56,6 +56,7 @@
       { "command": "nbase.openStudio", "title": "nbase: Open Studio in Browser" },
       { "command": "nbase.health", "title": "nbase: Check Server Health" },
       { "command": "nbase.recall", "title": "nbase: Quick Recall Agent Memory" },
+      { "command": "nbase.checkUpdate", "title": "nbase: Check Extension Update (GitHub Releases)" },
       { "command": "nbase.copyMcpConfig", "title": "nbase: Copy mcp.json Snippet" }
     ],
     "configuration": {
