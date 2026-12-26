@@ -157,6 +157,98 @@ static int cmp_scored_desc(const void *pa, const void *pb) {
   return 0;
 }
 
+static size_t utf8_decode(const char *p, uint32_t *out_cp) {
+  const unsigned char b0 = (unsigned char)p[0];
+  if (b0 < 0x80U) {
+    *out_cp = (uint32_t)b0;
+    return 1U;
+  }
+  if ((b0 & 0xE0U) == 0xC0U && p[1] != '\0') {
+    const unsigned char b1 = (unsigned char)p[1];
+    if ((b1 & 0xC0U) == 0x80U) {
+      *out_cp = ((uint32_t)(b0 & 0x1FU) << 6) | (uint32_t)(b1 & 0x3FU);
+      return 2U;
+    }
+  } else if ((b0 & 0xF0U) == 0xE0U && p[1] != '\0' && p[2] != '\0') {
+    const unsigned char b1 = (unsigned char)p[1];
+    const unsigned char b2 = (unsigned char)p[2];
+    if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U) {
+      *out_cp = ((uint32_t)(b0 & 0x0FU) << 12) | ((uint32_t)(b1 & 0x3FU) << 6) | (uint32_t)(b2 & 0x3FU);
+      return 3U;
+    }
+  } else if ((b0 & 0xF8U) == 0xF0U && p[1] != '\0' && p[2] != '\0' && p[3] != '\0') {
+    const unsigned char b1 = (unsigned char)p[1];
+    const unsigned char b2 = (unsigned char)p[2];
+    const unsigned char b3 = (unsigned char)p[3];
+    if ((b1 & 0xC0U) == 0x80U && (b2 & 0xC0U) == 0x80U && (b3 & 0xC0U) == 0x80U) {
+      *out_cp = ((uint32_t)(b0 & 0x07U) << 18) | ((uint32_t)(b1 & 0x3FU) << 12) |
+                ((uint32_t)(b2 & 0x3FU) << 6) | (uint32_t)(b3 & 0x3FU);
+      return 4U;
+    }
+  }
+  *out_cp = (uint32_t)b0;
+  return 1U;
+}
+
+static size_t utf8_encode(uint32_t cp, char out[4]) {
+  if (cp < 0x80U) {
+    out[0] = (char)cp;
+    return 1U;
+  }
+  if (cp < 0x800U) {
+    out[0] = (char)(0xC0U | (cp >> 6));
+    out[1] = (char)(0x80U | (cp & 0x3FU));
+    return 2U;
+  }
+  if (cp < 0x10000U) {
+    out[0] = (char)(0xE0U | (cp >> 12));
+    out[1] = (char)(0x80U | ((cp >> 6) & 0x3FU));
+    out[2] = (char)(0x80U | (cp & 0x3FU));
+    return 3U;
+  }
+  out[0] = (char)(0xF0U | (cp >> 18));
+  out[1] = (char)(0x80U | ((cp >> 12) & 0x3FU));
+  out[2] = (char)(0x80U | ((cp >> 6) & 0x3FU));
+  out[3] = (char)(0x80U | (cp & 0x3FU));
+  return 4U;
+}
+
+static bool bm25_is_word_cp(uint32_t cp) {
+  if (cp < 0x80U) {
+    return isalnum((int)cp) != 0;
+  }
+  /* Skip common Unicode whitespace and punctuation (NBSP, general punctuation) */
+  if (cp == 0x00A0U || (cp >= 0x2000U && cp <= 0x206FU) || cp == 0xFEFFU) {
+    return false;
+  }
+  return true;
+}
+
+static uint32_t bm25_fold_lower_cp(uint32_t cp) {
+  if (cp >= 'A' && cp <= 'Z') {
+    return cp + 32U;
+  }
+  /* Latin-1 Supplement uppercase (À-Ö, Ø-Þ) */
+  if ((cp >= 0x00C0U && cp <= 0x00D6U) || (cp >= 0x00D8U && cp <= 0x00DEU)) {
+    return cp + 32U;
+  }
+  /* Latin Extended-A (incl. Ă->ă, Đ->đ, Ĩ->ĩ, Ũ->ũ) */
+  if ((cp >= 0x0100U && cp <= 0x012FU) || (cp >= 0x0132U && cp <= 0x0137U) ||
+      (cp >= 0x0139U && cp <= 0x0148U) || (cp >= 0x014AU && cp <= 0x0177U) ||
+      (cp >= 0x0179U && cp <= 0x017EU)) {
+    return ((cp & 1U) == 0U && cp != 0x0138U) ? (cp + 1U) : cp;
+  }
+  /* Vietnamese Ơ->ơ, Ư->ư */
+  if (cp == 0x01A0U || cp == 0x01AFU) {
+    return cp + 1U;
+  }
+  /* Latin Extended Additional (all Vietnamese tone-marked uppercase letters) */
+  if (cp >= 0x1EA0U && cp <= 0x1EF9U) {
+    return ((cp & 1U) == 0U) ? (cp + 1U) : cp;
+  }
+  return cp;
+}
+
 static nbase_status_t tokenize_counts(
     const char *text,
     tok_count_t **out_counts,
@@ -175,19 +267,31 @@ static nbase_status_t tokenize_counts(
 
   const char *p = text;
   while (*p != '\0') {
-    while (*p != '\0' && !isalnum((unsigned char)*p)) {
-      p++;
+    uint32_t cp = 0U;
+    size_t adv = utf8_decode(p, &cp);
+    while (*p != '\0' && !bm25_is_word_cp(cp)) {
+      p += adv;
+      if (*p != '\0') {
+        adv = utf8_decode(p, &cp);
+      }
     }
     if (*p == '\0') {
       break;
     }
     tok_word_t w;
     size_t wi = 0U;
-    while (*p != '\0' && isalnum((unsigned char)*p)) {
-      if (wi + 1U < BM25_MAX_TOKEN) {
-        w.s[wi++] = (char)tolower((unsigned char)*p);
+    while (*p != '\0' && bm25_is_word_cp(cp)) {
+      uint32_t lcp = bm25_fold_lower_cp(cp);
+      char enc[4];
+      size_t elen = utf8_encode(lcp, enc);
+      if (wi + elen < BM25_MAX_TOKEN) {
+        memcpy(w.s + wi, enc, elen);
+        wi += elen;
       }
-      p++;
+      p += adv;
+      if (*p != '\0') {
+        adv = utf8_decode(p, &cp);
+      }
     }
     w.s[wi] = '\0';
 

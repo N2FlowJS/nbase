@@ -7,6 +7,38 @@ import { Button, MetadataView } from "./ui";
 
 export type SearchMode = "vector" | "text" | "hybrid" | "similar";
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightText(text: string, query: string): React.ReactNode {
+  const q = query.trim();
+  if (!q) return text;
+  const terms = Array.from(
+    new Set(
+      q
+        .split(/[\s,.;:!?()[\]{}"'`/\\-]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2)
+    )
+  ).sort((a, b) => b.length - a.length);
+  if (terms.length === 0) return text;
+  const re = new RegExp(`(${terms.map(escapeRegex).join("|")})`, "giu");
+  const parts = text.split(re);
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark
+        key={idx}
+        className="rounded bg-amber-200/90 px-0.5 font-semibold text-slate-900 dark:bg-amber-400/30 dark:text-amber-100"
+      >
+        {part}
+      </mark>
+    ) : (
+      part
+    )
+  );
+}
+
 interface SearchPageProps {
   stats: StatsInfo | null;
   searchMode: SearchMode;
@@ -279,7 +311,7 @@ export function SearchPage(props: SearchPageProps) {
               </div>
               {r.text && (
                 <p className="min-w-0 break-words [overflow-wrap:anywhere] text-[12.5px] leading-relaxed text-slate-800">
-                  {r.text}
+                  {highlightText(r.text, searchText)}
                 </p>
               )}
               {r.metadata && <MetadataView metadata={r.metadata} />}
