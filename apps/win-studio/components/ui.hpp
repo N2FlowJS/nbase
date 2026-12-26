@@ -41,8 +41,20 @@ struct Theme {
   bool font_loaded_bold = false;
 
   static bool load_disk_font(const char *filename) {
-    const char *local_app = std::getenv("LOCALAPPDATA");
+    char exe_path[512] = {0};
+    DWORD elen = GetModuleFileNameA(nullptr, exe_path, static_cast<DWORD>(sizeof(exe_path) - 1));
     char cand[512];
+    if (elen > 0) {
+      char *slash = std::strrchr(exe_path, '\\');
+      if (slash) {
+        *slash = '\0';
+        std::snprintf(cand, sizeof(cand), "%s\\..\\share\\nbase\\studio\\fonts\\%s", exe_path, filename);
+        if (AddFontResourceExA(cand, FR_PRIVATE, nullptr) > 0) return true;
+        std::snprintf(cand, sizeof(cand), "%s\\studio\\fonts\\%s", exe_path, filename);
+        if (AddFontResourceExA(cand, FR_PRIVATE, nullptr) > 0) return true;
+      }
+    }
+    const char *local_app = std::getenv("LOCALAPPDATA");
     if (local_app && local_app[0] != '\0') {
       std::snprintf(cand, sizeof(cand), "%s\\nbase\\share\\nbase\\studio\\fonts\\%s", local_app, filename);
       if (AddFontResourceExA(cand, FR_PRIVATE, nullptr) > 0) return true;
