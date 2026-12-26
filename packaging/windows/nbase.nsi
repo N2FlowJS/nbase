@@ -67,13 +67,15 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   SectionIn RO
 
-  ; Stop any running nbased.exe / nbase-studio.exe before overwriting binaries
-  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
-  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /F'
-  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /F'
-  nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
+  ; Stop all running nbase binaries (including child trees) and wait for NTFS unlock
+  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /T /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /T /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /T /F'
+  nsExec::ExecToLog 'taskkill /IM nbased.exe /T /F'
+  Sleep 1200
 
   SetOutPath "$INSTDIR"
+  SetOverwrite on
   File /r "${STAGEDIR}\bin"
   File /r "${STAGEDIR}\include"
   File /r "${STAGEDIR}\lib"
