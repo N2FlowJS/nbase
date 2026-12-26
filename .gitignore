@@ -1,5 +1,7 @@
 # CMake & build artifacts
 build/
+# Large local datasets (keep local only, never upload to GitHub)
+dataset/
 cmake-build-*/
 /release
 *.o
