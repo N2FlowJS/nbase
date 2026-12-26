@@ -380,9 +380,75 @@ static void test_wiki_multi_precision_recall(void) {
   nbase_close(db);
 }
 
+static void test_multilingual_bm25_scripts(void) {
+  static const struct {
+    uint64_t id;
+    const char *lang;
+    const char *text;
+  } docs[] = {
+      {201ULL, "vi", "Thụy Điển nối với Đan Mạch bằng cầu Öresund ở phía Nam"},
+      {202ULL, "vi", "Đà Nẵng là thành phố cảng biển hiện đại ở miền Trung Việt Nam"},
+      {203ULL, "en", "Pure C11 Vector Database with HNSW and BM25 hybrid retrieval"},
+      {204ULL, "fr", "Café résumé naïve à Montréal et recherche vectorielle sémantique"},
+      {205ULL, "de", "Große Brücke über den Öresund verbindet Dänemark und Schweden"},
+      {206ULL, "es", "España y América Latina comparten el idioma español"},
+      {207ULL, "ru", "Москва и машинное обучение для быстрого поиска векторов"},
+      {208ULL, "el", "Αθήνα και τεχνητή νοημοσύνη στην Ευρώπη"},
+      {209ULL, "ja", "東京は日本の首都です。人工知能とベクトル検索の研究"},
+      {210ULL, "zh", "人工智能搜索引擎支持向量检索与混合排序"},
+      {211ULL, "ko", "서울은 대한민국의 수도이며 인공지능 중심지입니다"},
+      {212ULL, "th", "กรุงเทพมหานคร เป็นเมืองหลวงของประเทศไทย"},
+      {213ULL, "ar", "الذكاء الاصطناعي والبحث الدلالي في قواعد البيانات"},
+      {214ULL, "vi", "Bộ Kế hoạch và Đầu tư quản lý nhà nước về thống kê và phát triển"},
+      {215ULL, "vi", "California là một tiểu bang ven biển phía tây của Hoa Kỳ"},
+  };
+  static const struct {
+    const char *query;
+    uint64_t expected_id;
+  } queries[] = {
+      {"liên kết với đan mạch", 201ULL},
+      {"đà nẵng", 202ULL},
+      {"vector database", 203ULL},
+      {"café montréal", 204ULL},
+      {"dänemark schweden", 205ULL},
+      {"españa español", 206ULL},
+      {"москва обучение", 207ULL},
+      {"αθήνα τεχνητή", 208ULL},
+      {"東京", 209ULL},
+      {"人工知能", 209ULL},
+      {"搜索引擎", 210ULL},
+      {"서울", 211ULL},
+      {"ประเทศไทย", 212ULL},
+      {"الذكاء", 213ULL},
+  };
+
+  nbase_bm25_t *bm = NULL;
+  ASSERT_STATUS(nbase_bm25_create(1.5f, 0.75f, &bm), NBASE_OK);
+  const size_t ndocs = sizeof(docs) / sizeof(docs[0]);
+  for (size_t i = 0U; i < ndocs; i++) {
+    ASSERT_STATUS(nbase_bm25_index(bm, docs[i].id, docs[i].text), NBASE_OK);
+  }
+
+  const size_t nq = sizeof(queries) / sizeof(queries[0]);
+  uint32_t top1_ok = 0U;
+  for (size_t i = 0U; i < nq; i++) {
+    nbase_scored_id_t hits[3];
+    uint32_t got = 0U;
+    ASSERT_STATUS(nbase_bm25_search(bm, queries[i].query, 3U, hits, &got), NBASE_OK);
+    ASSERT_TRUE(got >= 1U);
+    if (hits[0].id == queries[i].expected_id) {
+      top1_ok++;
+    }
+    ASSERT_EQ_U64(hits[0].id, queries[i].expected_id);
+  }
+  printf("    [multilingual BM25] Top-1 %u/%zu (VI/EN/FR/DE/ES/RU/EL/JA/ZH/KO/TH/AR)\n", top1_ok, nq);
+  nbase_bm25_destroy(bm);
+}
+
 void test_wiki_search_run(void) {
   RUN_TEST(test_wiki_bm25_english_and_vietnamese);
   RUN_TEST(test_wiki_dense_vector_and_hybrid_rrf);
   RUN_TEST(test_wiki_filter_delete_and_persistence);
   RUN_TEST(test_wiki_multi_precision_recall);
+  RUN_TEST(test_multilingual_bm25_scripts);
 }
