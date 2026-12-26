@@ -38,7 +38,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_UNICON "${STAGEDIR}\share\nbase\nbase.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nbase ${VERSION} Setup"
-!define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, nbase-mcp.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN "cmd.exe"
 !define MUI_FINISHPAGE_RUN_PARAMETERS "/c start $\"$\" $\"http://127.0.0.1:1307$\""
 !define MUI_FINISHPAGE_RUN_TEXT "Open nbase Studio in browser (http://127.0.0.1:1307)"
@@ -108,6 +108,20 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
     WriteRegExpandStr HKCU "Environment" "Path" "$1"
   ${EndIf}
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+
+  ; Write ready-to-use MCP client config snippet if not already present
+  ${IfNot} ${FileExists} "$INSTDIR\mcp.json"
+    FileOpen $4 "$INSTDIR\mcp.json" w
+    FileWrite $4 '{$\r$\n'
+    FileWrite $4 '  "mcpServers": {$\r$\n'
+    FileWrite $4 '    "nbase": {$\r$\n'
+    FileWrite $4 '      "command": "nbase-mcp.exe",$\r$\n'
+    FileWrite $4 '      "args": ["--url", "http://127.0.0.1:1307"]$\r$\n'
+    FileWrite $4 '    }$\r$\n'
+    FileWrite $4 '  }$\r$\n'
+    FileWrite $4 '}$\r$\n'
+    FileClose $4
+  ${EndIf}
 
   ; Auto-start nbased + Studio directly
   Exec '$\"$INSTDIR\bin\nbased.exe$\" --host 127.0.0.1 --port 1307 --data-dir $\"$LOCALAPPDATA\nbase\data$\" --studio-dir $\"$INSTDIR\share\nbase\studio$\"'

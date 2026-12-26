@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs nbase (nbased.exe, nbase-cli.exe, libnbase.dll) for the current Windows user.
+  Installs nbase (nbased.exe, nbase-cli.exe, nbase-mcp.exe, libnbase.dll) for the current Windows user.
 .PARAMETER InstallDir
   Target installation directory. Defaults to %LOCALAPPDATA%\nbase.
 #>
@@ -56,4 +56,23 @@ Start-Process -FilePath $ExePath -ArgumentList $Args -WindowStyle Minimized
 
 Write-Host "nbase service auto-start enabled (HKCU Run) and started at http://127.0.0.1:1307"
 Write-Host "Studio UI: http://127.0.0.1:1307"
-Write-Host "Verify with: nbase-cli version"
+
+$McpExe = Join-Path $BinDst "nbase-mcp.exe"
+$McpJsonPath = Join-Path $InstallDir "mcp.json"
+if ((Test-Path $McpExe) -and (-not (Test-Path $McpJsonPath))) {
+  $McpExeEsc = $McpExe.Replace("\", "\\")
+  $McpJson = @"
+{
+  "mcpServers": {
+    "nbase": {
+      "command": "$McpExeEsc",
+      "args": ["--url", "http://127.0.0.1:1307"]
+    }
+  }
+}
+"@
+  Set-Content -Path $McpJsonPath -Value $McpJson -Encoding UTF8
+  Write-Host "MCP config generated: $McpJsonPath"
+}
+
+Write-Host "Verify with: nbase-cli version && nbase-mcp --version"

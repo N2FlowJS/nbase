@@ -18,6 +18,31 @@ Verify the binary:
 nbase-mcp --version
 ```
 
+## Installer Integration (Windows & Linux)
+
+### Windows (`setup.exe` / ZIP + `install.ps1`)
+
+Both the NSIS installer (`nbase-<ver>-Windows-x86_64-setup.exe`) and the portable ZIP (`packaging/windows/install.ps1`):
+
+1. Install `nbase-mcp.exe` to `%LOCALAPPDATA%\nbase\bin\nbase-mcp.exe` and add that folder to your User `PATH`.
+2. Generate a ready-to-use **`%LOCALAPPDATA%\nbase\mcp.json`** config snippet (if one does not already exist).
+3. Register `nbased.exe` auto-start (`HKCU\...\Run`) on `http://127.0.0.1:1307`.
+
+Verify in a **new PowerShell window**:
+
+```powershell
+nbase-mcp --version
+Get-Content "$env:LOCALAPPDATA\nbase\mcp.json"
+```
+
+### Linux (`TGZ` / `DEB` / `RPM`)
+
+All Linux packages install `nbase-mcp` into `/usr/local/bin/nbase-mcp` (or `<prefix>/bin/nbase-mcp` for tarballs). Verify with:
+
+```bash
+which nbase-mcp && nbase-mcp --version
+```
+
 ## Client Configuration
 
 Add `nbase` to your MCP client config (Cursor, Claude Code, or Antigravity):
@@ -27,6 +52,19 @@ Add `nbase` to your MCP client config (Cursor, Claude Code, or Antigravity):
   "mcpServers": {
     "nbase": {
       "command": "nbase-mcp",
+      "args": ["--url", "http://127.0.0.1:1307"]
+    }
+  }
+}
+```
+
+Windows absolute path example (if your client does not inherit User `PATH`):
+
+```json
+{
+  "mcpServers": {
+    "nbase": {
+      "command": "C:\\Users\\<USER>\\AppData\\Local\\nbase\\bin\\nbase-mcp.exe",
       "args": ["--url", "http://127.0.0.1:1307"]
     }
   }
