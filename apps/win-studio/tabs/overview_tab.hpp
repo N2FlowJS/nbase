@@ -224,16 +224,34 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     }
     case ID_BTN_INSTALL_UPDATE: {
       if (!s.has_update_info) return true;
-      char confirm[256];
+      char confirm[320];
       std::snprintf(confirm, sizeof(confirm),
-                    "Download, verify SHA-256 and install nbase v%s?\nStudio will close while the installer runs.",
+                    "Download and verify SHA-256 of nbase v%s installer into your Downloads folder?\n\n"
+                    "You can run setup from there after verification completes.",
                     s.pending_update.latest);
-      if (MessageBoxA(hwnd, confirm, "nbase Studio - Install Update", MB_YESNO | MB_ICONQUESTION) == IDYES) {
-        char err[256] = {0};
+      if (MessageBoxA(hwnd, confirm, "nbase Studio - Download Update", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        char err[640] = {0};
         if (nbase_updater_install(&s.pending_update, err, sizeof(err))) {
-          DestroyWindow(hwnd);
+          const char *sp = std::strstr(err, "saved to ");
+          if (sp) {
+            sp += 9;
+            const char *end = std::strchr(sp, ';');
+            std::string saved_path = end ? std::string(sp, static_cast<size_t>(end - sp)) : std::string(sp);
+            std::string ok_msg = "Verified SHA-256 and saved installer to:\n" + saved_path +
+                                 "\n\nFor Windows security, downloaded installers are not run silently.\n"
+                                 "Open the download folder now to run setup?";
+            if (MessageBoxA(hwnd, ok_msg.c_str(), "nbase Update Downloaded",
+                            MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+              size_t slash = saved_path.find_last_of("\\/");
+              std::string folder = (slash != std::string::npos) ? saved_path.substr(0, slash) : saved_path;
+              ShellExecuteA(hwnd, "open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+          } else {
+            MessageBoxA(hwnd, err[0] ? err : "Update verified and applied.",
+                        "nbase Studio", MB_OK | MB_ICONINFORMATION);
+          }
         } else {
-          MessageBoxA(hwnd, err[0] ? err : "Failed to install update.", "nbase Studio", MB_OK | MB_ICONERROR);
+          MessageBoxA(hwnd, err[0] ? err : "Failed to download update.", "nbase Studio", MB_OK | MB_ICONERROR);
         }
       }
       return true;

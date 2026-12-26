@@ -617,7 +617,19 @@ static inline bool nbase_updater_install(
 #ifdef _WIN32
   const char *tmp = getenv("TEMP");
   if (!tmp || tmp[0] == '\0') tmp = ".";
-  snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
+  const char *userprofile = getenv("USERPROFILE");
+  char dl_dir[448] = {0};
+  if (userprofile && userprofile[0] != '\0') {
+    snprintf(dl_dir, sizeof(dl_dir), "%s\\Downloads", userprofile);
+    DWORD attr = GetFileAttributesA(dl_dir);
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0U) {
+      snprintf(asset_path, sizeof(asset_path), "%s\\%s", dl_dir, info->asset_name);
+    } else {
+      snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
+    }
+  } else {
+    snprintf(asset_path, sizeof(asset_path), "%s\\%s", tmp, info->asset_name);
+  }
   snprintf(sums_path, sizeof(sums_path), "%s\\nbase-SHA256SUMS.txt", tmp);
 #else
   snprintf(asset_path, sizeof(asset_path), "/tmp/%s", info->asset_name);
