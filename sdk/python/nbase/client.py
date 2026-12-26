@@ -778,7 +778,7 @@ class NBaseClient:
 
     def mcp_config(self, command="nbase-mcp", server_name="nbase"):
         """Return a ready-to-paste `mcpServers` config dict for coding agents."""
-        args = ["--url", self.base_url]
+        args = ["--url", self.url]
         if self.api_key:
             args.extend(["--api-key", self.api_key])
         return {"mcpServers": {server_name: {"command": command, "args": args}}}

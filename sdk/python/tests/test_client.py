@@ -336,13 +336,13 @@ class NBaseClientTests(unittest.TestCase):
                     "DELETE /api/vectors/101",
                 ],
             )
-            self.assertEqual(srv.requests[0]["json"]["metadata"]["kind"], "agent_memory")
-            self.assertEqual(srv.requests[0]["json"]["metadata"]["category"], "pref")
-            self.assertEqual(srv.requests[2]["json"]["filters"], {"kind": "agent_memory", "category": "pref"})
-            self.assertEqual(srv.requests[3]["json"]["filters"], {"kind": "agent_memory", "agent_id": "codex"})
-            self.assertEqual(srv.requests[3]["json"]["alpha"], 0.5)
+            self.assertEqual(json.loads(srv.requests[0]["body"])["metadata"]["kind"], "agent_memory")
+            self.assertEqual(json.loads(srv.requests[0]["body"])["metadata"]["category"], "pref")
+            self.assertEqual(json.loads(srv.requests[2]["body"])["filters"], {"kind": "agent_memory", "category": "pref"})
+            self.assertEqual(json.loads(srv.requests[3]["body"])["filters"], {"kind": "agent_memory", "agent_id": "codex"})
+            self.assertEqual(json.loads(srv.requests[3]["body"])["alpha"], 0.5)
             self.assertEqual(
-                srv.requests[4]["json"]["filters"],
+                json.loads(srv.requests[4]["body"])["filters"],
                 {"kind": "agent_memory", "category": "pref", "agent_id": "codex"},
             )
 

@@ -791,7 +791,7 @@ export class NBaseClient {
   }
 
   mcpConfig({ command = "nbase-mcp", serverName = "nbase" } = {}) {
-    const args = ["--url", this.baseUrl];
+    const args = ["--url", this.url];
     if (this.apiKey) args.push("--api-key", this.apiKey);
     return { mcpServers: { [serverName]: { command, args } } };
   }

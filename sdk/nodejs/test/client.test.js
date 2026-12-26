@@ -315,10 +315,10 @@ test("Node.js SDK supports Agent Memory helpers and mcpConfig", async () => {
         "DELETE /api/vectors/101",
       ],
     );
-    assert.equal(requests[0].json.metadata.kind, "agent_memory");
-    assert.deepEqual(requests[2].json.filters, { kind: "agent_memory", category: "pref" });
-    assert.deepEqual(requests[3].json.filters, { kind: "agent_memory", agent_id: "codex" });
-    assert.equal(requests[3].json.alpha, 0.5);
-    assert.deepEqual(requests[4].json.filters, { kind: "agent_memory", category: "pref", agent_id: "codex" });
+    assert.equal(JSON.parse(requests[0].bodyText).metadata.kind, "agent_memory");
+    assert.deepEqual(JSON.parse(requests[2].bodyText).filters, { kind: "agent_memory", category: "pref" });
+    assert.deepEqual(JSON.parse(requests[3].bodyText).filters, { kind: "agent_memory", agent_id: "codex" });
+    assert.equal(JSON.parse(requests[3].bodyText).alpha, 0.5);
+    assert.deepEqual(JSON.parse(requests[4].bodyText).filters, { kind: "agent_memory", category: "pref", agent_id: "codex" });
   });
 });
