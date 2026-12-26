@@ -31,8 +31,9 @@ struct NbvHeaderLite {
   uint32_t version;
   uint32_t dim;
   uint32_t metric;
-  uint32_t capacity;
-  uint64_t count;
+  uint32_t flags;
+  uint64_t slot_count;
+  uint64_t active_count;
 };
 
 inline bool read_nbv_header(const std::string &dir, NbvHeaderLite &out, double &size_mb) {
@@ -87,7 +88,7 @@ inline void refresh(State &s) {
         if (read_nbv_header(full, hdr, mb)) {
           std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  on-disk",
                         ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.count), mb);
+                        static_cast<unsigned long long>(hdr.active_count), mb);
         } else {
           std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (no vectors.nbv yet)", ent->d_name);
         }
