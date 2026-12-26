@@ -3,6 +3,7 @@ import { Check, Eye, EyeOff, KeyRound } from "lucide-react";
 import { CollectionInfo, HealthInfo } from "../lib/api";
 import { EmbeddingModelConfig } from "../lib/embeddings";
 import { generateToken } from "../lib/helpers";
+import { AgentMemorySetupCard } from "./AgentMemorySetupCard";
 import { EmbeddingModelsCard } from "./EmbeddingModelsCard";
 
 interface SettingsPageProps {
@@ -165,6 +166,8 @@ export function SettingsPage(props: SettingsPageProps) {
         onSelectActive={onSelectActiveEmbedding}
         onNotify={onNotify}
       />
+
+      <AgentMemorySetupCard baseUrl={baseUrl} onNotify={onNotify} />
     </div>
   );
 }
