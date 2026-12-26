@@ -395,7 +395,10 @@ static void test_db_query_lru_cache_and_invalidation(void) {
 }
 
 static void test_db_upsert_batch_and_get_batch(void) {
-  ASSERT_TRUE(strcmp(nbase_version(), "1.35.20") == 0);
+  char expected_ver[64];
+  snprintf(expected_ver, sizeof(expected_ver), "%d.%d.%d",
+           NBASE_VERSION_MAJOR, NBASE_VERSION_MINOR, NBASE_VERSION_PATCH);
+  ASSERT_TRUE(strcmp(nbase_version(), expected_ver) == 0);
 
   const uint32_t dim = 3U;
   char dir[256];

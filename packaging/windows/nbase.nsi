@@ -1,6 +1,6 @@
 ; NSIS installer script for nbase (Windows x86_64)
 ; Build from Linux or Windows:
-;   makensis -DVERSION=1.35.23 -DSTAGEDIR=/path/to/stage -DOUTFILE=nbase-1.35.23-Windows-x86_64-setup.exe packaging/windows/nbase.nsi
+;   makensis -DVERSION=1.35.24 -DSTAGEDIR=/path/to/stage -DOUTFILE=nbase-1.35.24-Windows-x86_64-setup.exe packaging/windows/nbase.nsi
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -10,7 +10,7 @@
 ${StrStr}
 
 !ifndef VERSION
-  !define VERSION "1.35.23"
+  !define VERSION "1.35.24"
 !endif
 !ifndef STAGEDIR
   !define STAGEDIR "/tmp/nbase-win64-stage"

@@ -11,7 +11,7 @@ extern "C" {
 
 #define NBASE_VERSION_MAJOR 1
 #define NBASE_VERSION_MINOR 35
-#define NBASE_VERSION_PATCH 6
+#define NBASE_VERSION_PATCH 24
 #define NBASE_MAX_DIM 65536U
 
 typedef enum nbase_status {

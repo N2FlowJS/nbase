@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libnbase VERSION 1.35.23 LANGUAGES C)
+project(libnbase VERSION 1.35.24 LANGUAGES C)
 
 include(GNUInstallDirs)
 
@@ -70,6 +70,7 @@ add_library(nbase_obj OBJECT
   src/partitioned.c
   src/clustered.c
 )
+target_compile_definitions(nbase_obj PRIVATE NBASE_VERSION_STRING="${PROJECT_VERSION}")
 
 set_target_properties(nbase_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_definitions(nbase_obj PRIVATE _POSIX_C_SOURCE=200809L)

@@ -142,7 +142,15 @@ static char *join_path(const char *dir, const char *file) {
 }
 
 const char *nbase_version(void) {
-  return "1.35.20";
+#ifdef NBASE_VERSION_STRING
+  return NBASE_VERSION_STRING;
+#else
+#define NBASE_STR_HELPER(x) #x
+#define NBASE_STR(x) NBASE_STR_HELPER(x)
+  return NBASE_STR(NBASE_VERSION_MAJOR) "." NBASE_STR(NBASE_VERSION_MINOR) "." NBASE_STR(NBASE_VERSION_PATCH);
+#undef NBASE_STR
+#undef NBASE_STR_HELPER
+#endif
 }
 
 const char *nbase_strerror(nbase_status_t status) {
