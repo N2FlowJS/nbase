@@ -151,17 +151,17 @@ inline void refresh(State &s) {
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "PERSISTENCE, CACHE & LATENCY", 40, 268, 240, 20, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save", 286, 264, 70, 26, s.theme.font_bold));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 362, 264, 86, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 454, 264, 76, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 536, 264, 74, 26, s.theme.font_ui));
-  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 616, 264, 106, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "PERSISTENCE, CACHE & LATENCY", 40, 269, 260, 20, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SAVE, "Save", 412, 265, 68, 26, s.theme.font_bold));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECKPOINT, "Checkpoint", 488, 265, 92, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COMPACT, "Compact", 588, 265, 80, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_REBUILD, "Rebuild", 676, 265, 76, 26, s.theme.font_ui));
+  s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CLEAR_CACHE, "Clear Cache", 760, 265, 108, 26, s.theme.font_ui));
 
-  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 360, 20, s.theme.font_bold));
-  s.ov_check_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check & Update", 592, 392, 130, 26, s.theme.font_bold, BS_OWNERDRAW));
+  s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 380, 20, s.theme.font_bold));
+  s.ov_check_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check & Update", 738, 392, 130, 26, s.theme.font_bold));
   s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 428, 180, 26, s.theme.font_mono));
-  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 433, 488, 22, s.theme.font_ui));
+  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 433, 630, 22, s.theme.font_ui));
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {

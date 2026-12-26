@@ -206,7 +206,7 @@ inline void draw_owner_button(const DRAWITEMSTRUCT *dis, bool is_primary, const 
 
 inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                        HFONT font, DWORD extra_style = 0) {
-  HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | extra_style, x, y, w, h, parent,
+  HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | SS_NOPREFIX | extra_style, x, y, w, h, parent,
                               nullptr, hInst, nullptr);
   if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   return ctrl;
@@ -214,7 +214,7 @@ inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, in
 
 inline HWND make_button(HWND parent, HINSTANCE hInst, int id, const char *text, int x, int y, int w,
                         int h, HFONT font, DWORD extra_style = 0) {
-  HWND ctrl = CreateWindowExA(0, "BUTTON", text, WS_CHILD | extra_style, x, y, w, h, parent,
+  HWND ctrl = CreateWindowExA(0, "BUTTON", text, WS_CHILD | BS_OWNERDRAW | extra_style, x, y, w, h, parent,
                               reinterpret_cast<HMENU>(static_cast<intptr_t>(id)), hInst, nullptr);
   if (ctrl && font) SendMessageA(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
   return ctrl;
