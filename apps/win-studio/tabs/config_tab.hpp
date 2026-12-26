@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "agent_mcp_installer.h"
 #include "lib/engine.hpp"
 #include "state.hpp"
 
@@ -80,11 +81,11 @@ inline void build(State &s, HINSTANCE hInst) {
   s.cfg_emb_url = s.cfg_group.add(ui::make_edit(s.hwnd_main, hInst, "http://127.0.0.1:12434/engines/llama.cpp/v1", 200, 420, 536, 24, s.theme.font_mono));
 
   /* Card 3: Agent Memory & MCP Setup (Coding Agents) */
-  s.cfg_group.add(ui::make_label(s.hwnd_main, hInst, "AGENT MEMORY & MCP (19 TOOLS):", 40, 494, 240, 18, s.theme.font_bold));
+  s.cfg_group.add(ui::make_label(s.hwnd_main, hInst, "APPLY AGENT MEMORY & MCP (AUTO-INSTALL):", 40, 494, 340, 18, s.theme.font_bold));
   s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_VSCODE, "VS Code", 40, 514, 130, 24, s.theme.font_bold));
   s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_ANTIGRAVITY, "Antigravity", 178, 514, 130, 24, s.theme.font_ui));
-  s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_CLAUDE, "Claude/Cursor", 316, 514, 140, 24, s.theme.font_ui));
-  s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_CODEX, "Codex TOML", 464, 514, 130, 24, s.theme.font_ui));
+  s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_CLAUDE, "Claude", 316, 514, 140, 24, s.theme.font_ui));
+  s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_CODEX, "Codex", 464, 514, 130, 24, s.theme.font_ui));
   s.cfg_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CFG_MCP_OPENCODE, "OpenCode", 602, 514, 134, 24, s.theme.font_ui));
 }
 
@@ -138,25 +139,17 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     case ID_BTN_CFG_MCP_CLAUDE:
     case ID_BTN_CFG_MCP_CODEX:
     case ID_BTN_CFG_MCP_OPENCODE: {
-      std::string url = s.url;
-      std::string snippet;
-      const char *label = "MCP";
-      if (id == ID_BTN_CFG_MCP_VSCODE) {
-        label = "VS Code Copilot (.mcp.json)";
-        snippet = "{\n  \"servers\": {\n    \"nbase\": {\n      \"type\": \"stdio\",\n      \"command\": \"nbase-mcp\",\n      \"args\": [\"--url\", \"" + url + "\"],\n      \"env\": {}\n    }\n  }\n}";
-      } else if (id == ID_BTN_CFG_MCP_CODEX) {
-        label = "Codex (~/.codex/config.toml)";
-        snippet = "[mcp_servers.nbase]\ncommand = \"nbase-mcp\"\nargs = [\"--url\", \"" + url + "\"]";
-      } else if (id == ID_BTN_CFG_MCP_OPENCODE) {
-        label = "OpenCode (opencode.jsonc)";
-        snippet = "{\n  \"mcp\": {\n    \"nbase\": {\n      \"type\": \"local\",\n      \"command\": [\"nbase-mcp\", \"--url\", \"" + url + "\"]\n    }\n  }\n}";
+      const char *agent = "vscode";
+      if (id == ID_BTN_CFG_MCP_ANTIGRAVITY) agent = "antigravity";
+      else if (id == ID_BTN_CFG_MCP_CLAUDE) agent = "claude";
+      else if (id == ID_BTN_CFG_MCP_CODEX) agent = "codex";
+      else if (id == ID_BTN_CFG_MCP_OPENCODE) agent = "opencode";
+      nbase_mcp_install_result_t r;
+      if (nbase_mcp_install_for_agent(agent, s.url, nullptr, &r)) {
+        s.set_status(r.message);
       } else {
-        label = (id == ID_BTN_CFG_MCP_ANTIGRAVITY) ? "Antigravity (mcp_config.json)" : "Claude / Cursor (mcp.json)";
-        snippet = "{\n  \"mcpServers\": {\n    \"nbase\": {\n      \"command\": \"nbase-mcp\",\n      \"args\": [\"--url\", \"" + url + "\"]\n    }\n  }\n}";
+        s.set_status(r.message[0] ? r.message : "Failed to install MCP config.");
       }
-      ui::copy_to_clipboard(hwnd, snippet.c_str());
-      std::string msg = std::string("Copied Agent Memory config for ") + label + ".";
-      s.set_status(msg.c_str());
       return true;
     }
     case ID_BTN_CFG_EMB_SAVE: {

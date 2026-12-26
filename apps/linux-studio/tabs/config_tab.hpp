@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "agent_mcp_installer.h"
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
@@ -87,35 +88,33 @@ inline void on_open_data(GtkWidget *, gpointer data) {
   s->set_status("Opened data directory.");
 }
 
-inline void copy_mcp_config(State *s, const char *agent) {
-  std::string url = s->url;
-  std::string snippet;
-  std::string label = agent;
-  if (std::string(agent) == "vscode") {
-    label = "VS Code Copilot (.mcp.json)";
-    snippet = "{\n  \"servers\": {\n    \"nbase\": {\n      \"type\": \"stdio\",\n      \"command\": \"nbase-mcp\",\n      \"args\": [\"--url\", \"" + url + "\"],\n      \"env\": {}\n    }\n  }\n}";
-  } else if (std::string(agent) == "codex") {
-    label = "Codex (~/.codex/config.toml)";
-    snippet = "[mcp_servers.nbase]\ncommand = \"nbase-mcp\"\nargs = [\"--url\", \"" + url + "\"]";
-  } else if (std::string(agent) == "opencode") {
-    label = "OpenCode (opencode.jsonc)";
-    snippet = "{\n  \"mcp\": {\n    \"nbase\": {\n      \"type\": \"local\",\n      \"command\": [\"nbase-mcp\", \"--url\", \"" + url + "\"]\n    }\n  }\n}";
-  } else if (std::string(agent) == "antigravity") {
-    label = "Antigravity (mcp_config.json)";
-    snippet = "{\n  \"mcpServers\": {\n    \"nbase\": {\n      \"command\": \"nbase-mcp\",\n      \"args\": [\"--url\", \"" + url + "\"]\n    }\n  }\n}";
+inline void apply_mcp_config(State *s, const char *agent) {
+  nbase_mcp_install_result_t r;
+  if (nbase_mcp_install_for_agent(agent, s->url.c_str(), nullptr, &r)) {
+    s->set_status(r.message);
   } else {
-    label = "Claude / Cursor (mcp.json)";
-    snippet = "{\n  \"mcpServers\": {\n    \"nbase\": {\n      \"command\": \"nbase-mcp\",\n      \"args\": [\"--url\", \"" + url + "\"]\n    }\n  }\n}";
+    s->set_status(r.message[0] ? r.message : "Failed to install MCP config.");
   }
-  ui::copy_to_clipboard(snippet);
-  s->set_status(("Copied Agent Memory config for " + label + ".").c_str());
 }
 
-inline void on_mcp_vscode(GtkWidget *, gpointer d) { copy_mcp_config(static_cast<State *>(d), "vscode"); }
-inline void on_mcp_antigravity(GtkWidget *, gpointer d) { copy_mcp_config(static_cast<State *>(d), "antigravity"); }
-inline void on_mcp_claude(GtkWidget *, gpointer d) { copy_mcp_config(static_cast<State *>(d), "claude"); }
-inline void on_mcp_codex(GtkWidget *, gpointer d) { copy_mcp_config(static_cast<State *>(d), "codex"); }
-inline void on_mcp_opencode(GtkWidget *, gpointer d) { copy_mcp_config(static_cast<State *>(d), "opencode"); }
+inline void on_mcp_vscode(GtkWidget *, gpointer d) { apply_mcp_config(static_cast<State *>(d), "vscode"); }
+inline void on_mcp_antigravity(GtkWidget *, gpointer d) { apply_mcp_config(static_cast<State *>(d), "antigravity"); }
+inline void on_mcp_claude(GtkWidget *, gpointer d) { apply_mcp_config(static_cast<State *>(d), "claude"); }
+inline void on_mcp_codex(GtkWidget *, gpointer d) { apply_mcp_config(static_cast<State *>(d), "codex"); }
+inline void on_mcp_opencode(GtkWidget *, gpointer d) { apply_mcp_config(static_cast<State *>(d), "opencode"); }
+inline void on_mcp_all(GtkWidget *, gpointer d) {
+  auto *s = static_cast<State *>(d);
+  static const char *const k_all[] = {"vscode", "antigravity", "claude", "cursor", "codex", "opencode"};
+  int ok_count = 0;
+  for (const char *a : k_all) {
+    nbase_mcp_install_result_t r;
+    if (nbase_mcp_install_for_agent(a, s->url.c_str(), nullptr, &r)) ok_count++;
+  }
+  char msg[128];
+  std::snprintf(msg, sizeof(msg), "Installed nbase MCP into %d/%zu coding agents (.bak backups saved).",
+                ok_count, sizeof(k_all) / sizeof(k_all[0]));
+  s->set_status(msg);
+}
 
 inline void on_emb_selected(GtkComboBox *combo, gpointer data) {
   auto *s = static_cast<State *>(data);
@@ -298,23 +297,26 @@ inline GtkWidget *build(State &s) {
 
   /* Card 4: Agent Memory & MCP Setup (Coding Agents) */
   GtkWidget *card_mcp = ui::make_card("AGENT MEMORY & MCP SETUP (19 TOOLS)");
-  GtkWidget *mcp_hint = gtk_label_new("Copy ready-to-use MCP config for nbase_remember, nbase_recall, nbase_list_memories, nbase_forget & Hybrid/BM25 search.");
+  GtkWidget *mcp_hint = gtk_label_new("Click an agent to auto-install nbase MCP directly into its config file (with .bak backup).");
   ui::add_class(mcp_hint, "nb-muted");
   gtk_label_set_line_wrap(GTK_LABEL(mcp_hint), TRUE);
   gtk_label_set_xalign(GTK_LABEL(mcp_hint), 0.0f);
   gtk_box_pack_start(GTK_BOX(card_mcp), mcp_hint, FALSE, FALSE, 0);
 
   GtkWidget *mcp_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *b_vsc = ui::make_button("VS Code (.mcp.json)", true);
+  GtkWidget *b_all = ui::make_button("Apply All", true);
+  GtkWidget *b_vsc = ui::make_button("VS Code");
   GtkWidget *b_ag = ui::make_button("Antigravity");
-  GtkWidget *b_cl = ui::make_button("Claude / Cursor");
-  GtkWidget *b_cx = ui::make_button("Codex TOML");
+  GtkWidget *b_cl = ui::make_button("Claude");
+  GtkWidget *b_cx = ui::make_button("Codex");
   GtkWidget *b_oc = ui::make_button("OpenCode");
+  g_signal_connect(b_all, "clicked", G_CALLBACK(on_mcp_all), &s);
   g_signal_connect(b_vsc, "clicked", G_CALLBACK(on_mcp_vscode), &s);
   g_signal_connect(b_ag, "clicked", G_CALLBACK(on_mcp_antigravity), &s);
   g_signal_connect(b_cl, "clicked", G_CALLBACK(on_mcp_claude), &s);
   g_signal_connect(b_cx, "clicked", G_CALLBACK(on_mcp_codex), &s);
   g_signal_connect(b_oc, "clicked", G_CALLBACK(on_mcp_opencode), &s);
+  gtk_box_pack_start(GTK_BOX(mcp_row), b_all, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mcp_row), b_vsc, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mcp_row), b_ag, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mcp_row), b_cl, FALSE, FALSE, 0);

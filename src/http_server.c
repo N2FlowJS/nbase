@@ -1,3 +1,4 @@
+#include "agent_mcp_installer.h"
 #include "nbase_internal.h"
 #include "nbase_json.h"
 #include "nbase_updater.h"
@@ -7031,6 +7032,75 @@ static void dispatch_request(
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/cache") == 0) {
     handle_admin_cache(c, body, body_len);
+    return;
+  }
+  if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/mcp/install") == 0) {
+    char agent_buf[32] = "vscode";
+    char url_buf[512] = "";
+    char path_buf[1024] = "";
+    if (body && body_len > 0U) {
+      nbase_json_t *root = NULL;
+      if (nbase_json_parse(body, body_len, &root) == NBASE_OK && root && root->type == NBASE_JSON_OBJECT) {
+        const nbase_json_t *jagent = nbase_json_obj_get(root, "agent");
+        const nbase_json_t *jurl = nbase_json_obj_get(root, "url");
+        const nbase_json_t *jpath = nbase_json_obj_get(root, "path");
+        if (jagent && jagent->type == NBASE_JSON_STRING && jagent->str[0] != '\0') {
+          snprintf(agent_buf, sizeof(agent_buf), "%s", jagent->str);
+        }
+        if (jurl && jurl->type == NBASE_JSON_STRING && jurl->str[0] != '\0') {
+          snprintf(url_buf, sizeof(url_buf), "%s", jurl->str);
+        }
+        if (jpath && jpath->type == NBASE_JSON_STRING && jpath->str[0] != '\0') {
+          snprintf(path_buf, sizeof(path_buf), "%s", jpath->str);
+        }
+      }
+      nbase_json_free(root);
+    }
+    if (url_buf[0] == '\0') {
+      snprintf(url_buf, sizeof(url_buf), "http://127.0.0.1:%u",
+               (unsigned int)nbase_http_server_port(c->srv));
+    }
+    if (strcmp(agent_buf, "all") == 0) {
+      static const char *const k_all[] = {"vscode", "antigravity", "claude", "cursor", "codex", "opencode"};
+      nbase_sbuf_t sb;
+      nbase_sbuf_init(&sb);
+      nbase_sbuf_append(&sb, "{\"success\":true,\"results\":[");
+      bool any_ok = false;
+      for (size_t i = 0U; i < sizeof(k_all) / sizeof(k_all[0]); i++) {
+        nbase_mcp_install_result_t r;
+        bool ok = nbase_mcp_install_for_agent(k_all[i], url_buf, NULL, &r);
+        if (ok) any_ok = true;
+        if (i > 0U) nbase_sbuf_append(&sb, ",");
+        nbase_sbuf_append(&sb, "{\"agent\":");
+        nbase_sbuf_append_json_str(&sb, r.agent);
+        nbase_sbuf_appendf(&sb, ",\"ok\":%s,\"path\":", ok ? "true" : "false");
+        nbase_sbuf_append_json_str(&sb, r.path);
+        nbase_sbuf_append(&sb, ",\"command\":");
+        nbase_sbuf_append_json_str(&sb, r.command);
+        nbase_sbuf_append(&sb, ",\"message\":");
+        nbase_sbuf_append_json_str(&sb, r.message);
+        nbase_sbuf_append(&sb, "}");
+      }
+      nbase_sbuf_append(&sb, "]}");
+      send_sbuf_json(c, any_ok ? 200 : 500, &sb);
+      nbase_sbuf_free(&sb);
+      return;
+    }
+    nbase_mcp_install_result_t r;
+    bool ok = nbase_mcp_install_for_agent(agent_buf, url_buf, path_buf[0] ? path_buf : NULL, &r);
+    nbase_sbuf_t sb;
+    nbase_sbuf_init(&sb);
+    nbase_sbuf_appendf(&sb, "{\"success\":%s,\"agent\":", ok ? "true" : "false");
+    nbase_sbuf_append_json_str(&sb, r.agent);
+    nbase_sbuf_append(&sb, ",\"path\":");
+    nbase_sbuf_append_json_str(&sb, r.path);
+    nbase_sbuf_append(&sb, ",\"command\":");
+    nbase_sbuf_append_json_str(&sb, r.command);
+    nbase_sbuf_append(&sb, ",\"message\":");
+    nbase_sbuf_append_json_str(&sb, r.message);
+    nbase_sbuf_append(&sb, "}");
+    send_sbuf_json(c, ok ? 200 : 400, &sb);
+    nbase_sbuf_free(&sb);
     return;
   }
   if (strcmp(path, "/api/admin/update") == 0) {

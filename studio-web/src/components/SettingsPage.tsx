@@ -167,7 +167,7 @@ export function SettingsPage(props: SettingsPageProps) {
         onNotify={onNotify}
       />
 
-      <AgentMemorySetupCard baseUrl={baseUrl} onNotify={onNotify} />
+      <AgentMemorySetupCard baseUrl={baseUrl} apiKey={apiKey} onNotify={onNotify} />
     </div>
   );
 }
