@@ -124,8 +124,7 @@ inline void on_run(GtkWidget *, gpointer data) {
   uint32_t count = 0U;
   int mode = s->srch_mode_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_mode_combo)) : 0;
   nbase_status_t st = NBASE_OK;
-  bool is_vec_mode = (mode == 1);
-  if (is_vec_mode) {
+  if (mode == 1 || mode == 2) {
     int eidx = s->srch_emb_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_emb_combo)) - 1 : -1;
     if (eidx < 0 || static_cast<size_t>(eidx) >= s->emb_models.size()) {
       s->set_status("Select a saved embedding model (configure under Configuration tab).");
@@ -138,11 +137,16 @@ inline void on_run(GtkWidget *, gpointer data) {
       s->set_status(err.empty() ? "Embedding failed." : err.c_str());
       return;
     }
-    nbase_result_t vres[100];
-    st = nbase_search(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
-    for (uint32_t i = 0U; i < count; i++) {
-      results[i].id = vres[i].id;
-      results[i].score = vres[i].distance;
+    if (mode == 2) {
+      st = nbase_search_hybrid(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()),
+                               query ? query : "", k, 0.5f, 60.0f, nullptr, results, &count);
+    } else {
+      nbase_result_t vres[100];
+      st = nbase_search(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
+      for (uint32_t i = 0U; i < count; i++) {
+        results[i].id = vres[i].id;
+        results[i].score = vres[i].distance;
+      }
     }
   } else {
     st = nbase_search_text(s->db, query ? query : "", k, nullptr, results, &count);
@@ -205,6 +209,7 @@ inline GtkWidget *build(State &s) {
   s.srch_mode_combo = gtk_combo_box_text_new();
   gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "BM25 Text");
   gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "Vector (Embed)");
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "Hybrid (RRF)");
   gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_mode_combo), 0);
   s.srch_emb_combo = gtk_combo_box_text_new();
   gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_emb_combo), "(Select model)");

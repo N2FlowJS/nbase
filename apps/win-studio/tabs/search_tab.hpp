@@ -36,6 +36,7 @@ inline void build(State &s, HINSTANCE hInst) {
   s.srch_mode_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 180, 188, 128, 120, s.theme.font_ui));
   SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("BM25 Text"));
   SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Vector (Embed)"));
+  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Hybrid (RRF)"));
   SendMessageA(s.srch_mode_combo, CB_SETCURSEL, 0, 0);
   s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 314, 188, 232, 160, s.theme.font_ui));
   SendMessageA(s.srch_emb_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("(Select model)"));
@@ -177,7 +178,7 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     uint32_t count = 0U;
     int mode = s.srch_mode_combo ? static_cast<int>(SendMessageA(s.srch_mode_combo, CB_GETCURSEL, 0, 0)) : 0;
     nbase_status_t st = NBASE_OK;
-    if (mode == 1) {
+    if (mode == 1 || mode == 2) {
       int eidx = s.srch_emb_combo ? static_cast<int>(SendMessageA(s.srch_emb_combo, CB_GETCURSEL, 0, 0)) - 1 : -1;
       if (eidx < 0 || static_cast<size_t>(eidx) >= s.emb_models.size()) {
         s.set_status("Select a saved embedding model (configure under Configuration tab).");
@@ -190,11 +191,16 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
         s.set_status(err.empty() ? "Embedding failed." : err.c_str());
         return true;
       }
-      nbase_result_t vres[100];
-      st = nbase_search(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
-      for (uint32_t i = 0U; i < count; i++) {
-        results[i].id = vres[i].id;
-        results[i].score = vres[i].distance;
+      if (mode == 2) {
+        st = nbase_search_hybrid(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()),
+                                 query_utf8.c_str(), k, 0.5f, 60.0f, nullptr, results, &count);
+      } else {
+        nbase_result_t vres[100];
+        st = nbase_search(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
+        for (uint32_t i = 0U; i < count; i++) {
+          results[i].id = vres[i].id;
+          results[i].score = vres[i].distance;
+        }
       }
     } else {
       st = nbase_search_text(s.db, query_utf8.c_str(), k, nullptr, results, &count);
