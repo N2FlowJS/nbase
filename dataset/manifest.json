@@ -1,0 +1,89 @@
+{
+  "dataset": "wikimedia/wikipedia",
+  "languages": [
+    {
+      "lang": "vi",
+      "config": "20231101.vi",
+      "file": "wiki_vi.jsonl",
+      "rows": 10,
+      "bytes": 7107
+    },
+    {
+      "lang": "en",
+      "config": "20231101.en",
+      "file": "wiki_en.jsonl",
+      "rows": 10,
+      "bytes": 5923
+    },
+    {
+      "lang": "fr",
+      "config": "20231101.fr",
+      "file": "wiki_fr.jsonl",
+      "rows": 10,
+      "bytes": 6196
+    },
+    {
+      "lang": "de",
+      "config": "20231101.de",
+      "file": "wiki_de.jsonl",
+      "rows": 10,
+      "bytes": 6093
+    },
+    {
+      "lang": "es",
+      "config": "20231101.es",
+      "file": "wiki_es.jsonl",
+      "rows": 10,
+      "bytes": 6063
+    },
+    {
+      "lang": "ru",
+      "config": "20231101.ru",
+      "file": "wiki_ru.jsonl",
+      "rows": 10,
+      "bytes": 9593
+    },
+    {
+      "lang": "el",
+      "config": "20231101.el",
+      "file": "wiki_el.jsonl",
+      "rows": 10,
+      "bytes": 9522
+    },
+    {
+      "lang": "ja",
+      "config": "20231101.ja",
+      "file": "wiki_ja.jsonl",
+      "rows": 10,
+      "bytes": 13277
+    },
+    {
+      "lang": "zh",
+      "config": "20231101.zh",
+      "file": "wiki_zh.jsonl",
+      "rows": 10,
+      "bytes": 13634
+    },
+    {
+      "lang": "ko",
+      "config": "20231101.ko",
+      "file": "wiki_ko.jsonl",
+      "rows": 10,
+      "bytes": 11474
+    },
+    {
+      "lang": "th",
+      "config": "20231101.th",
+      "file": "wiki_th.jsonl",
+      "rows": 10,
+      "bytes": 14208
+    },
+    {
+      "lang": "ar",
+      "config": "20231101.ar",
+      "file": "wiki_ar.jsonl",
+      "rows": 10,
+      "bytes": 8737
+    }
+  ]
+}
