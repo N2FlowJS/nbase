@@ -51,13 +51,14 @@ OUT="$(printf '%s\n' \
   '{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"nbase_recall","arguments":{"query":"pure C11","vector":[0.95,0.05,0.0],"k":3,"agent_id":"ci"}}}' \
   '{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"nbase_list_memories","arguments":{"limit":10,"offset":0,"agent_id":"ci"}}}' \
   '{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"nbase_list_collections","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"nbase_forget","arguments":{"id":1001}}}' \
   | "$MCP_BIN" --url "http://127.0.0.1:$PORT")"
 
 ERR_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":true' || true)"
 OK_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":false' || true)"
-if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 17 ]]; then
-  echo "Expected 17 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
+if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 18 ]]; then
+  echo "Expected 18 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
   echo "$OUT" >&2
   exit 1
 fi
-echo "nbase-mcp live integration test passed (17/17 calls)"
+echo "nbase-mcp live integration test passed (18/18 calls)"

@@ -115,6 +115,7 @@ inline void paint_main(HWND hwnd) {
   } else {
     ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
     ui::draw_card(hdc, 22, 316, cw, 156, g_state.theme);
+    ui::draw_card(hdc, 22, 484, cw, 62, g_state.theme);
   }
 
   RECT ftr = {0, cli.bottom - 27, cli.right, cli.bottom};
@@ -270,7 +271,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   wc.lpszClassName = "NBaseStudioNativeWnd";
   RegisterClassExA(&wc);
 
-  const int W = 796, H = 560;
+  const int W = 796, H = 626;
   int sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
   int sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
   char title[128];

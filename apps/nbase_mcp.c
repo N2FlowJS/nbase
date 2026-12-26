@@ -263,6 +263,7 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (pass vector to create/upsert a new memory ID; omitting vector updates text on an existing ID)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
       "{\"name\":\"nbase_recall\",\"description\":\"Smart agent memory recall: uses Hybrid RRF when vector is provided, or BM25 text search when omitted, with optional category/agent_id metadata filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_list_memories\",\"description\":\"List stored agent memories (filtered to kind=agent_memory) with pagination and optional category/agent_id filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}}}},"
+      "{\"name\":\"nbase_forget\",\"description\":\"Forget (delete) an agent memory record by ID\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}},\"required\":[\"id\"]}},"
       "{\"name\":\"nbase_search_text\",\"description\":\"BM25 full-text search across indexed documents\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"query\"]}},"
       "{\"name\":\"nbase_search_vector\",\"description\":\"Dense HNSW vector similarity search\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\"]}},"
       "{\"name\":\"nbase_search_hybrid\",\"description\":\"Hybrid vector + BM25 RRF search for high-recall agent memory retrieval\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"query\":{\"type\":\"string\"},\"k\":{\"type\":\"integer\"}},\"required\":[\"vector\",\"query\"]}},"
@@ -469,7 +470,7 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     char body[128];
     snprintf(body, sizeof(body), "{\"ids\":[%llu],\"include_meta\":true,\"include_text\":true}", (unsigned long long)id);
     dispatch_http(id_raw, "POST", "/api/vectors/get", body);
-  } else if (strcmp(name, "nbase_delete_vector") == 0) {
+  } else if (strcmp(name, "nbase_delete_vector") == 0 || strcmp(name, "nbase_forget") == 0) {
     uint64_t id = 0;
     (void)json_u64(args, "id", &id);
     char body[128];
