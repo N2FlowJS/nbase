@@ -201,6 +201,10 @@ inline void on_delete(GtkWidget *, gpointer data) {
     return;
   }
   const std::string &cname = s->col_names[static_cast<size_t>(idx)];
+  if (cname == s->active_collection) {
+    s->set_status("Cannot delete the active collection. Switch to 'default' first.");
+    return;
+  }
   char prompt[160];
   std::snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname.c_str());
   GtkWidget *dlg = gtk_message_dialog_new(
