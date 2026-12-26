@@ -2,11 +2,12 @@
 
 > **Auto-generated** from [`include/nbase.h`](../include/nbase.h) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
-Total public C11 declarations: **267**
+Total public C11 declarations: **268**
 
 ```c
 const char *nbase_version(void);
 void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx);
+nbase_status_t nbase_open_wal_fast(const char *dir_path, nbase_db_t **out_db, bool *out_needs_hnsw_rebuild);
 const char *nbase_strerror(nbase_status_t status);
 const char *nbase_simd_backend(void);
 nbase_config_t nbase_config_default(uint32_t dim);

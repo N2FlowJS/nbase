@@ -169,6 +169,7 @@ typedef struct nbase_db nbase_db_t;
 
 const char *nbase_version(void);
 void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx);
+nbase_status_t nbase_open_wal_fast(const char *dir_path, nbase_db_t **out_db, bool *out_needs_hnsw_rebuild);
 const char *nbase_strerror(nbase_status_t status);
 const char *nbase_simd_backend(void);
 

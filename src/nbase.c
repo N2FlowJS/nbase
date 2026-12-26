@@ -506,7 +506,11 @@ static void *snap_load_worker(void *arg) {
   return NULL;
 }
 
-static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool attach_wal, nbase_db_t **out_db) {
+static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool attach_wal,
+                                    bool *out_needs_hnsw_rebuild, nbase_db_t **out_db) {
+  if (out_needs_hnsw_rebuild) {
+    *out_needs_hnsw_rebuild = false;
+  }
   if (!dir_path || dir_path[0] == '\0' || !out_db) {
     return NBASE_ERR_INVALID_ARG;
   }
@@ -710,12 +714,16 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
       return st;
     }
     if (defer_hnsw && applied > 0ULL && db->hnsw != NULL) {
-      report_startup_stage("3/4 Rebuilding HNSW index (multi-threaded)...");
-      st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U));
-      if (st != NBASE_OK) {
-        nbase_wal_close(wal);
-        nbase_close(db);
-        return st;
+      if (out_needs_hnsw_rebuild != NULL) {
+        *out_needs_hnsw_rebuild = true;
+      } else {
+        report_startup_stage("3/4 Rebuilding HNSW index (multi-threaded)...");
+        st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U));
+        if (st != NBASE_OK) {
+          nbase_wal_close(wal);
+          nbase_close(db);
+          return st;
+        }
       }
     }
 
@@ -741,15 +749,19 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
 }
 
 nbase_status_t nbase_open(const char *dir_path, nbase_db_t **out_db) {
-  return open_internal(dir_path, false, false, out_db);
+  return open_internal(dir_path, false, false, NULL, out_db);
 }
 
 nbase_status_t nbase_open_mmap(const char *dir_path, nbase_db_t **out_db) {
-  return open_internal(dir_path, true, false, out_db);
+  return open_internal(dir_path, true, false, NULL, out_db);
 }
 
 nbase_status_t nbase_open_wal(const char *dir_path, nbase_db_t **out_db) {
-  return open_internal(dir_path, false, true, out_db);
+  return open_internal(dir_path, false, true, NULL, out_db);
+}
+
+nbase_status_t nbase_open_wal_fast(const char *dir_path, nbase_db_t **out_db, bool *out_needs_hnsw_rebuild) {
+  return open_internal(dir_path, false, true, out_needs_hnsw_rebuild, out_db);
 }
 
 nbase_status_t nbase_wal_enable(nbase_db_t *db, const char *dir_path) {

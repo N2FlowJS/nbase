@@ -126,6 +126,14 @@ inline void paint_main(HWND hwnd) {
   EndPaint(hwnd, &ps);
 }
 
+static std::atomic<bool> g_bg_maint_busy{false};
+static DWORD g_bg_maint_start = 0;
+static char g_bg_maint_stage[128] = "";
+
+inline void set_bg_stage(const char *msg) {
+  if (msg) std::snprintf(g_bg_maint_stage, sizeof(g_bg_maint_stage), "%s", msg);
+}
+
 inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   switch (msg) {
     case WM_PAINT:
@@ -175,8 +183,16 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       return TRUE;
     }
     case WM_TIMER:
-      if (wParam == ID_TIMER_STATS && g_state.active_tab == 0) {
-        tabs::overview::refresh(g_state);
+      if (wParam == ID_TIMER_STATS) {
+        if (g_bg_maint_busy.load()) {
+          char bmsg[192];
+          std::snprintf(bmsg, sizeof(bmsg), "%s (%.0fs)",
+                        g_bg_maint_stage,
+                        static_cast<double>(GetTickCount() - g_bg_maint_start) / 1000.0);
+          g_state.set_status(bmsg);
+        } else if (g_state.active_tab == 0) {
+          tabs::overview::refresh(g_state);
+        }
       }
       return 0;
     case WM_COMMAND: {
@@ -215,7 +231,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
   return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-static std::string g_splash_text = "1/4 Loading snapshot files (4 threads)...";
+static std::string g_splash_text = "1/2 Loading snapshot files (4 threads)...";
 static std::string g_splash_files = "";
 static int g_splash_phase = 0;
 static std::atomic<int> g_stage_id{0};
@@ -360,7 +376,8 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   }
 
   std::atomic<bool> load_done{false};
-  std::atomic<int> load_phase{0}; // 0=loading, 1=checkpointing large WAL
+  std::atomic<bool> needs_hnsw_rebuild{false};
+  std::atomic<int> load_phase{0};
   std::atomic<int> load_err{0};
   std::atomic<int> load_status{static_cast<int>(NBASE_OK)};
   std::string data_dir_copy = g_state.data_dir;
@@ -376,22 +393,18 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     }
   }
   nbase_db_t *loaded_db = nullptr;
-  std::thread loader([&, data_dir_copy, dim, wal_mb_init]() {
+  std::thread loader([&, data_dir_copy, dim]() {
     std::string vec_path = data_dir_copy + "\\vectors.nbv";
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
+      bool hnsw_dirty = false;
       nbase_set_startup_stage_cb(on_startup_stage, nullptr);
-      nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
+      nbase_status_t st = nbase_open_wal_fast(data_dir_copy.c_str(), &loaded_db, &hnsw_dirty);
       nbase_set_startup_stage_cb(nullptr, nullptr);
+      needs_hnsw_rebuild.store(hnsw_dirty);
       load_status.store(static_cast<int>(st));
-      if (st != NBASE_OK) {
-        load_err.store(1);
-      } else if (wal_mb_init >= 32.0 && loaded_db) {
-        // Auto-checkpoint oversized WAL so future startups skip full replay.
-        load_phase.store(1);
-        (void)nbase_wal_checkpoint(loaded_db);
-      }
+      if (st != NBASE_OK) load_err.store(1);
     } else {
       nbase_config_t cfg = nbase_config_default(dim);
       nbase_status_t st = nbase_create(&cfg, &loaded_db);
@@ -526,6 +539,30 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   UpdateWindow(g_state.hwnd_main);
   log_step("main window shown");
 
+  std::thread bg_maint;
+  const bool run_hnsw_bg = needs_hnsw_rebuild.load();
+  const bool run_ckpt_bg = (wal_mb_init >= 32.0);
+  if (run_hnsw_bg || run_ckpt_bg) {
+    g_bg_maint_busy.store(true);
+    g_bg_maint_start = GetTickCount();
+    set_bg_stage(run_hnsw_bg ? "Background: Rebuilding HNSW index..." : "Background: Compacting WAL...");
+    g_state.set_status(g_bg_maint_stage);
+    bg_maint = std::thread([run_hnsw_bg, run_ckpt_bg, wal_mb_init]() {
+      if (run_hnsw_bg && g_state.db) {
+        set_bg_stage("Background: Rebuilding HNSW index (multi-threaded)...");
+        (void)nbase_rebuild_hnsw_mt(g_state.db, 0U);
+      }
+      if (run_ckpt_bg && g_state.db) {
+        char cmsg[128];
+        std::snprintf(cmsg, sizeof(cmsg), "Background: Compacting %.0fMB WAL for fast next startup...", wal_mb_init);
+        set_bg_stage(cmsg);
+        (void)nbase_wal_checkpoint(g_state.db);
+      }
+      set_bg_stage("Ready (HNSW active, WAL compacted).");
+      g_bg_maint_busy.store(false);
+    });
+  }
+
   MSG msg;
   while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
     if (msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
@@ -554,6 +591,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     DispatchMessageA(&msg);
   }
 
+  if (bg_maint.joinable()) bg_maint.join();
   g_state.theme.destroy();
   nbase_http_server_stop(g_state.srv);
   (void)nbase_wal_checkpoint(g_state.db);
