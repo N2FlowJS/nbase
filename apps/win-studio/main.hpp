@@ -228,6 +228,22 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   if (appdata) CreateDirectoryA((std::string(appdata) + "\\nbase").c_str(), nullptr);
   CreateDirectoryA(g_state.data_dir.c_str(), nullptr);
 
+  auto log_step = [&](const char *msg) {
+    if (!appdata) return;
+    std::string lp = std::string(appdata) + "\\nbase\\studio-startup.log";
+    FILE *lf = std::fopen(lp.c_str(), "a");
+    if (lf) {
+      std::fprintf(lf, "[%lu] %s\n", static_cast<unsigned long>(GetTickCount()), msg);
+      std::fclose(lf);
+    }
+  };
+  if (appdata) {
+    std::string lp = std::string(appdata) + "\\nbase\\studio-startup.log";
+    FILE *lf = std::fopen(lp.c_str(), "w");
+    if (lf) std::fclose(lf);
+  }
+  log_step("nbase-studio starting");
+
   g_state.theme.init();
 
   /* Show instant Splash / Loading screen while opening WAL database asynchronously */
@@ -247,19 +263,18 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     const int SW = 460, SH = 160;
     int ssx = (GetSystemMetrics(SM_CXSCREEN) - SW) / 2;
     int ssy = (GetSystemMetrics(SM_CYSCREEN) - SH) / 2;
-    splash = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NBaseStudioSplashWnd", "nbase Studio",
-                             WS_POPUP | WS_BORDER, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
+    splash = CreateWindowExA(WS_EX_TOPMOST, "NBaseStudioSplashWnd", "nbase Studio - Loading...",
+                             WS_POPUP | WS_BORDER | WS_VISIBLE, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
     if (splash) {
       ui::make_label(splash, hInst, "nbase Studio", 24, 22, 412, 28, g_state.theme.font_title, WS_VISIBLE | SS_CENTER);
       char ver_sub[96];
       std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
       ui::make_label(splash, hInst, ver_sub, 24, 54, 412, 20, g_state.theme.font_mono, WS_VISIBLE | SS_CENTER);
       splash_lbl = ui::make_label(splash, hInst, "Loading snapshots & WAL...", 24, 92, 412, 22, g_state.theme.font_ui, WS_VISIBLE | SS_CENTER);
-      HWND bar = CreateWindowExA(0, "msctls_progress32", "", WS_CHILD | WS_VISIBLE | 0x08 /* PBS_MARQUEE */,
-                                 44, 124, 372, 10, splash, nullptr, hInst, nullptr);
-      if (bar) SendMessageA(bar, WM_USER + 10 /* PBM_SETMARQUEE */, TRUE, 30);
-      ShowWindow(splash, SW_SHOW);
+      ShowWindow(splash, SW_SHOWNORMAL);
+      SetForegroundWindow(splash);
       UpdateWindow(splash);
+      log_step("splash window shown");
     }
   }
 
@@ -305,6 +320,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     Sleep(16);
   }
   loader.join();
+  log_step(load_err.load() == 0 ? "WAL database loaded OK" : "WAL database load FAILED");
 
   if (load_err.load() != 0 || !loaded_db) {
     if (splash) DestroyWindow(splash);
@@ -337,6 +353,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   }
   g_state.port = nbase_http_server_port(g_state.srv);
   std::snprintf(g_state.url, sizeof(g_state.url), "http://127.0.0.1:%u", static_cast<unsigned int>(g_state.port));
+  log_step("HTTP server started");
   if (splash) DestroyWindow(splash);
 
   WNDCLASSEXA wc;
@@ -386,8 +403,11 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   switch_tab(0);
   SetTimer(g_state.hwnd_main, ID_TIMER_STATS, 3000, nullptr);
-  ShowWindow(g_state.hwnd_main, nCmdShow);
+  (void)nCmdShow;
+  ShowWindow(g_state.hwnd_main, SW_SHOWNORMAL);
+  SetForegroundWindow(g_state.hwnd_main);
   UpdateWindow(g_state.hwnd_main);
+  log_step("main window shown");
 
   MSG msg;
   while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
