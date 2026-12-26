@@ -67,11 +67,11 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   SectionIn RO
 
-  ; Stop all running nbase binaries (including child trees) and wait for NTFS unlock
-  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /T /F'
-  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /T /F'
-  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /T /F'
-  nsExec::ExecToLog 'taskkill /IM nbased.exe /T /F'
+  ; Stop running nbase binaries (NO /T — otherwise killing nbase-studio kills this installer!)
+  nsExec::ExecToLog 'taskkill /IM nbase-studio.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-mcp.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbase-cli.exe /F'
+  nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
   Sleep 1200
 
   SetOutPath "$INSTDIR"
