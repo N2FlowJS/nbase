@@ -74,19 +74,10 @@ Section "nbase (Core Engine, Studio, CLI & Service)" SecMain
   nsExec::ExecToLog 'taskkill /IM nbased.exe /F'
   Sleep 1200
 
-  ; Clean up any previous .old files, then rename locked EXEs aside (NTFS allows rename even while AV/handle lingers)
-  Delete /REBOOTOK "$INSTDIR\bin\*.old"
-  IfFileExists "$INSTDIR\bin\nbased.exe" 0 +2
-    Rename "$INSTDIR\bin\nbased.exe" "$INSTDIR\bin\nbased.exe.old"
-  IfFileExists "$INSTDIR\bin\nbase-studio.exe" 0 +2
-    Rename "$INSTDIR\bin\nbase-studio.exe" "$INSTDIR\bin\nbase-studio.exe.old"
-  IfFileExists "$INSTDIR\bin\nbase-cli.exe" 0 +2
-    Rename "$INSTDIR\bin\nbase-cli.exe" "$INSTDIR\bin\nbase-cli.exe.old"
-  IfFileExists "$INSTDIR\bin\nbase-mcp.exe" 0 +2
-    Rename "$INSTDIR\bin\nbase-mcp.exe" "$INSTDIR\bin\nbase-mcp.exe.old"
-  IfFileExists "$INSTDIR\bin\libnbase.dll" 0 +2
-    Rename "$INSTDIR\bin\libnbase.dll" "$INSTDIR\bin\libnbase.dll.old"
-  Delete /REBOOTOK "$INSTDIR\bin\*.old"
+  ; If already installed, run the existing uninstaller silently first (data\ & HKCU settings are preserved)
+  IfFileExists "$INSTDIR\uninstall.exe" 0 +3
+    ExecWait '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
+    Sleep 800
 
   SetOutPath "$INSTDIR"
   SetOverwrite on
