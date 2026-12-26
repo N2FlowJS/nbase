@@ -5,4 +5,5 @@ Comment=Vector, Graph & Full-Text Database Studio
 Exec=nbase-studio
 Icon=nbase
 Terminal=false
+StartupWMClass=nbase-studio
 Categories=Development;Database;
