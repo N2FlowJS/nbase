@@ -141,6 +141,20 @@ static char *join_path(const char *dir, const char *file) {
   return out;
 }
 
+static void (*g_startup_stage_cb)(const char *stage, void *ctx) = NULL;
+static void *g_startup_stage_ctx = NULL;
+
+void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx) {
+  g_startup_stage_cb = cb;
+  g_startup_stage_ctx = ctx;
+}
+
+static void report_startup_stage(const char *stage) {
+  if (g_startup_stage_cb != NULL && stage != NULL) {
+    g_startup_stage_cb(stage, g_startup_stage_ctx);
+  }
+}
+
 const char *nbase_version(void) {
 #ifdef NBASE_VERSION_STRING
   return NBASE_VERSION_STRING;
@@ -682,12 +696,10 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
                              wal_stat.st_size >= (off_t)(4U * 1024U * 1024U));
     nbase_hnsw_t *saved_hnsw = NULL;
     if (defer_hnsw) {
-      /* Defer incremental HNSW graph updates during large WAL replay so
-       * superseded upserts do not run expensive beam searches, then rebuild
-       * once across all CPU cores. */
       saved_hnsw = db->hnsw;
       db->hnsw = NULL;
     }
+    report_startup_stage("2/4 Replaying WAL (4MB buffered)...");
     st = nbase_wal_replay(wal, db, &applied);
     if (defer_hnsw) {
       db->hnsw = saved_hnsw;
@@ -698,6 +710,7 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
       return st;
     }
     if (defer_hnsw && applied > 0ULL && db->hnsw != NULL) {
+      report_startup_stage("3/4 Rebuilding HNSW index (multi-threaded)...");
       st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U));
       if (st != NBASE_OK) {
         nbase_wal_close(wal);

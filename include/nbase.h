@@ -168,6 +168,7 @@ typedef struct nbase_db nbase_db_t;
 /* --- Core & Distance --- */
 
 const char *nbase_version(void);
+void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx);
 const char *nbase_strerror(nbase_status_t status);
 const char *nbase_simd_backend(void);
 

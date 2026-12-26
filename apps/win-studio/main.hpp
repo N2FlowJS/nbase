@@ -215,9 +215,18 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
   return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-static std::string g_splash_text = "Loading snapshots & WAL...";
+static std::string g_splash_text = "1/4 Loading snapshot files (4 threads)...";
 static std::string g_splash_files = "";
 static int g_splash_phase = 0;
+static std::atomic<int> g_stage_id{0};
+static char g_stage_buf[128] = "1/4 Loading snapshot files (4 threads)...";
+
+static void on_startup_stage(const char *stage, void *ctx) {
+  (void)ctx;
+  if (!stage) return;
+  std::snprintf(g_stage_buf, sizeof(g_stage_buf), "%s", stage);
+  g_stage_id.fetch_add(1);
+}
 
 inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   if (msg == WM_ERASEBKGND) return 1;
@@ -372,7 +381,9 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
+      nbase_set_startup_stage_cb(on_startup_stage, nullptr);
       nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
+      nbase_set_startup_stage_cb(nullptr, nullptr);
       load_status.store(static_cast<int>(st));
       if (st != NBASE_OK) {
         load_err.store(1);
@@ -393,6 +404,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   DWORD t_start = GetTickCount();
   DWORD last_upd = 0;
+  int last_stage_seen = -1;
   while (!load_done.load()) {
     MSG smsg;
     while (PeekMessageA(&smsg, nullptr, 0, 0, PM_REMOVE)) {
@@ -400,16 +412,24 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       DispatchMessageA(&smsg);
     }
     DWORD now = GetTickCount();
+    int cur_stage = g_stage_id.load();
+    if (cur_stage != last_stage_seen) {
+      last_stage_seen = cur_stage;
+      char sbuf[192];
+      std::snprintf(sbuf, sizeof(sbuf), "[%.1fs] %s",
+                    static_cast<double>(now - t_start) / 1000.0, g_stage_buf);
+      log_step(sbuf);
+    }
     if (splash && now - last_upd >= 80) {
       last_upd = now;
       g_splash_phase++;
-      char pmsg[160];
+      char pmsg[192];
       if (load_phase.load() == 1) {
-        std::snprintf(pmsg, sizeof(pmsg), "Compacting %.0fMB WAL for fast next startup... %.1fs",
+        std::snprintf(pmsg, sizeof(pmsg), "4/4 Compacting %.0fMB WAL for fast next startup... %.1fs",
                       wal_mb_init, static_cast<double>(now - t_start) / 1000.0);
       } else {
-        std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
-                      static_cast<double>(now - t_start) / 1000.0);
+        std::snprintf(pmsg, sizeof(pmsg), "%s %.1fs",
+                      g_stage_buf, static_cast<double>(now - t_start) / 1000.0);
       }
       g_splash_text = pmsg;
       InvalidateRect(splash, nullptr, FALSE);
