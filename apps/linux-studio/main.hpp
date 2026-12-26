@@ -24,6 +24,52 @@
 namespace linux_studio {
 
 static State g_state;
+static std::atomic<int> g_stage_id{0};
+static char g_stage_buf[128] = "1/4 Loading snapshot files...";
+
+inline void on_startup_stage(const char *stage, void *ctx) {
+  (void)ctx;
+  if (!stage) return;
+  std::snprintf(g_stage_buf, sizeof(g_stage_buf), "%s", stage);
+  g_stage_id.fetch_add(1);
+}
+
+inline std::string theme_conf_path() {
+  const char *home = std::getenv("HOME");
+  return home ? (std::string(home) + "/.config/nbase/studio.conf") : "";
+}
+
+inline bool load_dark_mode_pref() {
+  std::string p = theme_conf_path();
+  if (p.empty()) return false;
+  FILE *fp = std::fopen(p.c_str(), "r");
+  if (!fp) return false;
+  char line[64] = {0};
+  bool dark = false;
+  while (std::fgets(line, sizeof(line), fp)) {
+    if (std::strncmp(line, "dark_mode=1", 11) == 0) dark = true;
+    else if (std::strncmp(line, "dark_mode=0", 11) == 0) dark = false;
+  }
+  std::fclose(fp);
+  return dark;
+}
+
+inline void save_dark_mode_pref(bool dark) {
+  const char *home = std::getenv("HOME");
+  if (!home) return;
+  mkdir((std::string(home) + "/.config").c_str(), 0755);
+  mkdir((std::string(home) + "/.config/nbase").c_str(), 0755);
+  FILE *fp = std::fopen(theme_conf_path().c_str(), "w");
+  if (!fp) return;
+  std::fprintf(fp, "dark_mode=%d\n", dark ? 1 : 0);
+  std::fclose(fp);
+}
+
+inline double file_size_mb(const std::string &path) {
+  struct stat sb;
+  if (stat(path.c_str(), &sb) != 0) return 0.0;
+  return static_cast<double>(sb.st_size) / (1024.0 * 1024.0);
+}
 
 inline void switch_tab(int tab) {
   static const char *NAMES[5] = {"overview", "collections", "vectors", "search", "config"};
@@ -90,6 +136,7 @@ inline void on_toggle_theme(GtkWidget *, gpointer) {
     gtk_button_set_label(GTK_BUTTON(g_state.btn_theme), "Dark");
     g_state.set_status("Switched to Light theme.");
   }
+  save_dark_mode_pref(g_state.dark_mode);
 }
 
 inline gboolean on_stats_timer(gpointer) {
@@ -116,6 +163,7 @@ inline int run(int argc, char **argv) {
   mkdir(g_state.data_dir.c_str(), 0755);
 
   gtk_init(&argc, &argv);
+  g_state.dark_mode = load_dark_mode_pref();
   ui::apply_theme_css();
 
   /* Show instant GTK3 Splash / Loading screen while opening WAL database asynchronously */
@@ -123,43 +171,70 @@ inline int run(int argc, char **argv) {
   gtk_window_set_title(GTK_WINDOW(splash), "nbase Studio");
   gtk_window_set_decorated(GTK_WINDOW(splash), FALSE);
   gtk_window_set_position(GTK_WINDOW(splash), GTK_WIN_POS_CENTER);
-  gtk_window_set_default_size(GTK_WINDOW(splash), 420, 150);
-  GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  gtk_window_set_default_size(GTK_WINDOW(splash), 480, 170);
+  if (g_state.dark_mode) ui::add_class(splash, "nb-dark");
+  GtkWidget *sroot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *sstripe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *ss1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *ss2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  ui::add_class(ss1, "nb-stripe-navy");
+  ui::add_class(ss2, "nb-stripe-red");
+  gtk_widget_set_size_request(ss2, 120, 4);
+  gtk_box_pack_start(GTK_BOX(sstripe), ss1, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(sstripe), ss2, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sroot), sstripe, FALSE, FALSE, 0);
+  GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_set_margin_start(sbox, 28);
   gtk_widget_set_margin_end(sbox, 28);
-  gtk_widget_set_margin_top(sbox, 24);
-  gtk_widget_set_margin_bottom(sbox, 24);
+  gtk_widget_set_margin_top(sbox, 18);
+  gtk_widget_set_margin_bottom(sbox, 18);
   GtkWidget *stitle = gtk_label_new("nbase Studio");
   ui::add_class(stitle, "nb-title");
-  char ssub_buf[96];
-  std::snprintf(ssub_buf, sizeof(ssub_buf), "v%s  |  Pure C11 Vector & BM25 Engine", nbase_version());
+  char ssub_buf[128];
+  std::snprintf(ssub_buf, sizeof(ssub_buf), "v%s  |  " NBASE_COMPANY_NAME "  |  Pure C11 Vector & BM25 Engine", nbase_version());
   GtkWidget *ssub = gtk_label_new(ssub_buf);
-  ui::add_class(ssub, "nb-muted");
+  ui::add_class(ssub, "nb-sub");
+  char fbuf[256];
+  std::snprintf(fbuf, sizeof(fbuf),
+                "nbv %.1fMB | nbi %.1fMB | nbm %.1fMB | bm25 %.1fMB | wal %.1fMB",
+                file_size_mb(g_state.data_dir + "/vectors.nbv"),
+                file_size_mb(g_state.data_dir + "/hnsw.nbi"),
+                file_size_mb(g_state.data_dir + "/meta.nbm"),
+                file_size_mb(g_state.data_dir + "/bm25.nbbm"),
+                file_size_mb(g_state.data_dir + "/wal.nbw"));
+  GtkWidget *sfiles = gtk_label_new(fbuf);
+  ui::add_class(sfiles, "nb-mono");
   GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign(srow, GTK_ALIGN_CENTER);
   GtkWidget *spinner = gtk_spinner_new();
   gtk_spinner_start(GTK_SPINNER(spinner));
-  GtkWidget *smsg = gtk_label_new("Loading WAL database & HNSW index...");
+  GtkWidget *smsg = gtk_label_new("1/4 Loading snapshot files...");
   gtk_box_pack_start(GTK_BOX(srow), spinner, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(srow), smsg, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(sbox), stitle, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(sbox), ssub, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(sbox), srow, FALSE, FALSE, 4);
-  gtk_container_add(GTK_CONTAINER(splash), sbox);
+  gtk_box_pack_start(GTK_BOX(sbox), sfiles, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sroot), sbox, TRUE, TRUE, 0);
+  gtk_container_add(GTK_CONTAINER(splash), sroot);
   gtk_widget_show_all(splash);
   while (gtk_events_pending()) gtk_main_iteration();
 
   std::atomic<bool> load_done{false};
+  std::atomic<bool> needs_hnsw_rebuild{false};
   std::atomic<int> load_err{0};
   std::atomic<int> load_status{static_cast<int>(NBASE_OK)};
   std::string data_dir_copy = g_state.data_dir;
   nbase_db_t *loaded_db = nullptr;
+  nbase_set_startup_stage_cb(on_startup_stage, nullptr);
   std::thread loader([&, data_dir_copy, dim]() {
     std::string vec_path = data_dir_copy + "/vectors.nbv";
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
-      nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
+      bool need_rb = false;
+      nbase_status_t st = nbase_open_wal_fast(data_dir_copy.c_str(), &loaded_db, &need_rb);
+      if (need_rb) needs_hnsw_rebuild.store(true);
       load_status.store(static_cast<int>(st));
       if (st != NBASE_OK) load_err.store(1);
     } else {
@@ -177,16 +252,18 @@ inline int run(int argc, char **argv) {
   while (!load_done.load()) {
     while (gtk_events_pending()) gtk_main_iteration();
     gint64 now = g_get_monotonic_time();
-    if (now - last_upd >= 250000) {
+    if (now - last_upd >= 150000) {
       last_upd = now;
-      char pmsg[160];
-      std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
+      char pmsg[192];
+      std::snprintf(pmsg, sizeof(pmsg), "%s (%.1fs)",
+                    g_stage_buf,
                     static_cast<double>(now - t_start) / 1000000.0);
       gtk_label_set_text(GTK_LABEL(smsg), pmsg);
     }
     usleep(16000);
   }
   loader.join();
+  nbase_set_startup_stage_cb(nullptr, nullptr);
 
   if (load_err.load() != 0 || !loaded_db) {
     gtk_widget_destroy(splash);
@@ -227,10 +304,11 @@ inline int run(int argc, char **argv) {
   gtk_widget_destroy(splash);
 
   char title[128];
-  std::snprintf(title, sizeof(title), "nbase Studio - Service Admin (v%s)", nbase_version());
+  std::snprintf(title, sizeof(title), "nbase Studio v%s - " NBASE_COMPANY_NAME, nbase_version());
   g_state.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(g_state.window), title);
-  gtk_window_set_default_size(GTK_WINDOW(g_state.window), 860, 600);
+  gtk_window_set_default_size(GTK_WINDOW(g_state.window), 920, 640);
+  if (g_state.dark_mode) ui::add_class(g_state.window, "nb-dark");
   {
     const char *home = std::getenv("HOME");
     std::string local_icon = home ? (std::string(home) + "/.local/share/icons/hicolor/256x256/apps/nbase-studio.png") : "";
@@ -282,7 +360,7 @@ inline int run(int argc, char **argv) {
 
   GtkWidget *btn_web = ui::make_button("Open Web UI", true);
   g_signal_connect(btn_web, "clicked", G_CALLBACK(on_open_web), nullptr);
-  g_state.btn_theme = ui::make_button("Dark");
+  g_state.btn_theme = ui::make_button(g_state.dark_mode ? "Light" : "Dark");
   g_signal_connect(g_state.btn_theme, "clicked", G_CALLBACK(on_toggle_theme), nullptr);
   GtkWidget *badge = gtk_label_new("SERVICE RUNNING");
   ui::add_class(badge, "nb-badge");
@@ -333,7 +411,10 @@ inline int run(int argc, char **argv) {
   ui::add_class(ftr, "nb-footer");
   g_state.lbl_status = gtk_label_new("Ready.");
   gtk_widget_set_halign(g_state.lbl_status, GTK_ALIGN_START);
+  GtkWidget *ftr_dev = gtk_label_new(NBASE_COMPANY_NAME "  |  " NBASE_LICENSE_NAME);
+  gtk_widget_set_halign(ftr_dev, GTK_ALIGN_END);
   gtk_box_pack_start(GTK_BOX(ftr), g_state.lbl_status, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(ftr), ftr_dev, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(root), ftr, FALSE, FALSE, 0);
 
   engine::load_env_file(g_state);
@@ -346,8 +427,29 @@ inline int run(int argc, char **argv) {
   switch_tab(0);
   guint timer_id = g_timeout_add(3000, on_stats_timer, nullptr);
   gtk_widget_show_all(g_state.window);
+
+  /* Optional background HNSW rebuild + WAL checkpoint after UI is live */
+  std::thread bg_maint;
+  std::atomic<bool> bg_stop{false};
+  if (needs_hnsw_rebuild.load()) {
+    g_state.set_status("Background: rebuilding HNSW index & checkpointing WAL...");
+    bg_maint = std::thread([&bg_stop]() {
+      if (bg_stop.load() || !g_state.db) return;
+      (void)nbase_rebuild_hnsw_mt(g_state.db, 0);
+      if (bg_stop.load() || !g_state.db) return;
+      (void)nbase_wal_checkpoint(g_state.db);
+      g_idle_add([](gpointer) -> gboolean {
+        g_state.set_status("Background HNSW rebuild & WAL checkpoint complete.");
+        if (g_state.active_tab == 0) tabs::overview::refresh(g_state);
+        return G_SOURCE_REMOVE;
+      }, nullptr);
+    });
+  }
+
   gtk_main();
 
+  bg_stop.store(true);
+  if (bg_maint.joinable()) bg_maint.join();
   g_source_remove(timer_id);
   nbase_http_server_stop(g_state.srv);
   (void)nbase_wal_checkpoint(g_state.db);

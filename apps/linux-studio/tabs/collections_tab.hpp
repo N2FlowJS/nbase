@@ -26,6 +26,26 @@ inline void clear_listbox(GtkWidget *list) {
   g_list_free(children);
 }
 
+struct NbvHeaderLite {
+  char magic[8];
+  uint32_t version;
+  uint32_t dim;
+  uint32_t metric;
+  uint32_t capacity;
+  uint64_t count;
+};
+
+inline bool read_nbv_header(const std::string &dir, NbvHeaderLite &out, double &size_mb) {
+  std::string path = dir + "/vectors.nbv";
+  struct stat sb;
+  size_mb = (stat(path.c_str(), &sb) == 0) ? (static_cast<double>(sb.st_size) / (1024.0 * 1024.0)) : 0.0;
+  FILE *fp = std::fopen(path.c_str(), "rb");
+  if (!fp) return false;
+  size_t n = std::fread(&out, 1, sizeof(out), fp);
+  std::fclose(fp);
+  return n == sizeof(out) && std::memcmp(out.magic, "NBASEVC1", 8) == 0;
+}
+
 inline void refresh(State &s) {
   if (!s.col_list) return;
   clear_listbox(s.col_list);
@@ -34,9 +54,13 @@ inline void refresh(State &s) {
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
   if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
+    struct stat sb;
+    std::string def_nbv = s.data_dir + "/vectors.nbv";
+    double mb = (stat(def_nbv.c_str(), &sb) == 0) ? (static_cast<double>(sb.st_size) / (1024.0 * 1024.0)) : 0.0;
     char row[256];
-    std::snprintf(row, sizeof(row), "default   |  %u dim  |  %-10s  |  %llu vectors  |  loaded",
-                  st.dim, engine::metric_str(st.metric), static_cast<unsigned long long>(st.active_vectors));
+    std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  active",
+                  "default", st.dim, engine::metric_str(st.metric),
+                  static_cast<unsigned long long>(st.active_vectors), mb);
     GtkWidget *lbl = gtk_label_new(row);
     gtk_widget_set_halign(lbl, GTK_ALIGN_START);
     gtk_widget_set_margin_start(lbl, 8);
@@ -56,8 +80,17 @@ inline void refresh(State &s) {
       std::string full = col_dir + "/" + ent->d_name;
       struct stat sb;
       if (stat(full.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) {
+        NbvHeaderLite hdr;
+        std::memset(&hdr, 0, sizeof(hdr));
+        double mb = 0.0;
         char row[512];
-        std::snprintf(row, sizeof(row), "%-9s |  on-disk collection (manage via Web UI or REST API)", ent->d_name);
+        if (read_nbv_header(full, hdr, mb)) {
+          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  on-disk",
+                        ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
+                        static_cast<unsigned long long>(hdr.count), mb);
+        } else {
+          std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (no vectors.nbv yet)", ent->d_name);
+        }
         GtkWidget *lbl = gtk_label_new(row);
         gtk_widget_set_halign(lbl, GTK_ALIGN_START);
         gtk_widget_set_margin_start(lbl, 8);
