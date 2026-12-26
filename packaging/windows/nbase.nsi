@@ -1,6 +1,6 @@
 ; NSIS installer script for nbase (Windows x86_64)
 ; Build from Linux or Windows:
-;   makensis -DVERSION=1.35.22 -DSTAGEDIR=/path/to/stage -DOUTFILE=nbase-1.35.22-Windows-x86_64-setup.exe packaging/windows/nbase.nsi
+;   makensis -DVERSION=1.35.23 -DSTAGEDIR=/path/to/stage -DOUTFILE=nbase-1.35.23-Windows-x86_64-setup.exe packaging/windows/nbase.nsi
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
@@ -10,7 +10,7 @@
 ${StrStr}
 
 !ifndef VERSION
-  !define VERSION "1.35.22"
+  !define VERSION "1.35.23"
 !endif
 !ifndef STAGEDIR
   !define STAGEDIR "/tmp/nbase-win64-stage"
@@ -35,9 +35,15 @@ VIAddVersionKey "FileDescription" "nbase Setup (Vector, Graph & Full-Text Databa
 VIAddVersionKey "FileVersion" "${VERSION}.0"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 
-; Modern UI configuration
-!define MUI_ICON "${STAGEDIR}\share\nbase\nbase.ico"
-!define MUI_UNICON "${STAGEDIR}\share\nbase\nbase.ico"
+; Modern UI configuration (use repo-local DIB .ico & branded wizard/header BMPs)
+!define MUI_ICON "..\..\assets\nbase.ico"
+!define MUI_UNICON "..\..\assets\nbase.ico"
+!define MUI_HEADERIMAGE
+!define MUI_HEADERIMAGE_RIGHT
+!define MUI_HEADERIMAGE_BITMAP "header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP "header.bmp"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "wizard.bmp"
+!define MUI_UNWELCOMEFINISHPAGE_BITMAP "wizard.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nbase ${VERSION} Setup"
 !define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, nbase-mcp.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
