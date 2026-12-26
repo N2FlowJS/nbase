@@ -15,6 +15,25 @@
 
 namespace win_studio::tabs::collections {
 
+struct NbvHeaderLite {
+  uint8_t magic[8];
+  uint32_t version;
+  uint32_t dim;
+  uint32_t metric;
+  uint32_t flags;
+  uint64_t slot_count;
+  uint64_t active_count;
+};
+
+inline double dir_file_mb(const std::string &path) {
+  WIN32_FILE_ATTRIBUTE_DATA fad;
+  if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fad)) return 0.0;
+  ULARGE_INTEGER sz;
+  sz.LowPart = fad.nFileSizeLow;
+  sz.HighPart = fad.nFileSizeHigh;
+  return static_cast<double>(sz.QuadPart) / (1024.0 * 1024.0);
+}
+
 inline void refresh(State &s) {
   if (!s.col_list) return;
   SendMessageA(s.col_list, LB_RESETCONTENT, 0, 0);
@@ -22,8 +41,9 @@ inline void refresh(State &s) {
   std::memset(&st, 0, sizeof(st));
   if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
     char row[256];
-    std::snprintf(row, sizeof(row), "default   |  %u dim  |  %-10s  |  %llu vectors  |  loaded",
-                  st.dim, engine::metric_str(st.metric), static_cast<unsigned long long>(st.active_vectors));
+    std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  loaded (RAM)",
+                  "default", st.dim, engine::metric_str(st.metric),
+                  static_cast<unsigned long long>(st.active_vectors));
     SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
   }
   std::string col_dir = s.data_dir + "\\collections\\*";
@@ -33,8 +53,23 @@ inline void refresh(State &s) {
     do {
       if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
           std::strcmp(fd.cFileName, ".") != 0 && std::strcmp(fd.cFileName, "..") != 0) {
+        std::string nbv_path = s.data_dir + "\\collections\\" + fd.cFileName + "\\vectors.nbv";
+        FILE *fp = std::fopen(nbv_path.c_str(), "rb");
+        NbvHeaderLite hdr;
+        std::memset(&hdr, 0, sizeof(hdr));
+        bool ok_hdr = (fp && std::fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
+                       std::memcmp(hdr.magic, "NBASEVC1", 8) == 0);
+        if (fp) std::fclose(fp);
         char row[256];
-        std::snprintf(row, sizeof(row), "%-9s |  on-disk collection (manage via Web UI or REST API)", fd.cFileName);
+        if (ok_hdr) {
+          double mb = dir_file_mb(nbv_path);
+          std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %.1f MB",
+                        fd.cFileName, hdr.dim,
+                        engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
+                        static_cast<unsigned long long>(hdr.active_count), mb);
+        } else {
+          std::snprintf(row, sizeof(row), "%-14s |  (empty / initializing)", fd.cFileName);
+        }
         SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
       }
     } while (FindNextFileA(h, &fd));
@@ -44,19 +79,19 @@ inline void refresh(State &s) {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "COLLECTIONS", 40, 192, 180, 20, s.theme.font_bold));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 408, 188, 86, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 502, 188, 126, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 636, 188, 86, 26, s.theme.font_ui));
-  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 224, 696, 170, s.theme.font_mono));
-  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Name:", 40, 412, 44, 20, s.theme.font_ui));
-  s.col_name = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "", 86, 408, 150, 26, s.theme.font_mono));
-  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Dim:", 246, 412, 34, 20, s.theme.font_ui));
-  s.col_dim = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "1024", 282, 408, 72, 26, s.theme.font_mono, ES_NUMBER));
-  s.col_metric = s.col_group.add(ui::make_combo(s.hwnd_main, hInst, 366, 408, 196, 180, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 538, 188, 92, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 638, 188, 130, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 776, 188, 88, 26, s.theme.font_ui));
+  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 224, 824, 174, s.theme.font_mono));
+  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Name:", 40, 416, 48, 20, s.theme.font_ui));
+  s.col_name = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "", 90, 412, 210, 26, s.theme.font_mono));
+  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Dim:", 312, 416, 36, 20, s.theme.font_ui));
+  s.col_dim = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "1024", 350, 412, 84, 26, s.theme.font_mono, ES_NUMBER));
+  s.col_metric = s.col_group.add(ui::make_combo(s.hwnd_main, hInst, 446, 412, 240, 180, s.theme.font_ui));
   const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
   for (int i = 0; i < 7; i++) SendMessageA(s.col_metric, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cmetrics[i]));
   SendMessageA(s.col_metric, CB_SETCURSEL, 0, 0);
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_CREATE, "Create Collection", 574, 408, 148, 26, s.theme.font_bold));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_CREATE, "Create Collection", 700, 412, 164, 26, s.theme.font_bold));
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {

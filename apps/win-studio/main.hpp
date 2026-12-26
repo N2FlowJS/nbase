@@ -198,6 +198,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       const bool is_primary =
           (dis->CtlID == ID_BTN_OPEN_WEB ||
            dis->CtlID == ID_BTN_CHECK_UPDATE ||
+           dis->CtlID == ID_BTN_COL_CREATE ||
            (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
       ui::draw_owner_button(dis, is_primary, g_state.theme);
       return TRUE;
