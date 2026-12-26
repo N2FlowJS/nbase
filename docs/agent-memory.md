@@ -68,6 +68,65 @@ curl -s -X POST http://127.0.0.1:1307/api/vectors/1001/similar \
   -d '{"k":5,"include_meta":true,"include_text":true}'
 ```
 
+## Coding Agent Integration
+
+Connect **`nbase-mcp`** (Agent Memory, 15 tools) and **`nflow-mcp`** (AI Gateway & Traces, 14 tools) to any MCP-compatible coding agent:
+
+### Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.nbase]
+command = "nbase-mcp"
+args = ["--url", "http://127.0.0.1:1307"]
+
+[mcp_servers.nflow]
+command = "nflow-mcp"
+args = ["--url", "http://127.0.0.1:8787"]
+```
+
+### OpenCode (`~/.config/opencode/opencode.jsonc`)
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "nbase": {
+      "type": "local",
+      "command": ["nbase-mcp", "--url", "http://127.0.0.1:1307"],
+      "enabled": true
+    },
+    "nflow": {
+      "type": "local",
+      "command": ["nflow-mcp", "--url", "http://127.0.0.1:8787"],
+      "enabled": true
+    }
+  }
+}
+```
+
+### Antigravity / Cursor / Claude Code
+
+- **Antigravity:** `~/.gemini/antigravity/mcp_config.json`
+- **Cursor:** `~/.cursor/mcp.json`
+- **Claude Code:** `~/.claude.json`
+
+```json
+{
+  "mcpServers": {
+    "nbase": {
+      "command": "nbase-mcp",
+      "args": ["--url", "http://127.0.0.1:1307"]
+    },
+    "nflow": {
+      "command": "nflow-mcp",
+      "args": ["--url", "http://127.0.0.1:8787"]
+    }
+  }
+}
+```
+
+*(On Windows, use `nbase-mcp.exe` / `nflow-mcp.exe` or the full path from the auto-generated `%LOCALAPPDATA%\nbase\mcp.json` and `%LOCALAPPDATA%\nflow\mcp.json`.)*
+
 ## Pairing with `nflow`
 
 When **`nflowd`** is started with `--nbase-url http://127.0.0.1:1307`:
