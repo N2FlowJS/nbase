@@ -30,6 +30,7 @@ struct State {
   uint16_t port = 1307U;
   std::string url = "http://127.0.0.1:1307";
   std::string data_dir;
+  std::string active_collection = "default";
   std::string api_token;
   nbase_update_info_t pending_update = {};
   bool has_update_info = false;

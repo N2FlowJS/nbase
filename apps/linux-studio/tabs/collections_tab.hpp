@@ -59,9 +59,10 @@ inline void refresh(State &s) {
     std::string def_nbv = s.data_dir + "/vectors.nbv";
     double mb = (stat(def_nbv.c_str(), &sb) == 0) ? (static_cast<double>(sb.st_size) / (1024.0 * 1024.0)) : 0.0;
     char row[256];
-    std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  active",
+    std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  %s",
                   "default", st.dim, engine::metric_str(st.metric),
-                  static_cast<unsigned long long>(st.active_vectors), mb);
+                  static_cast<unsigned long long>(st.active_vectors), mb,
+                  s.active_collection == "default" ? "active" : "on-disk");
     GtkWidget *lbl = gtk_label_new(row);
     gtk_widget_set_halign(lbl, GTK_ALIGN_START);
     gtk_widget_set_margin_start(lbl, 8);
@@ -86,9 +87,10 @@ inline void refresh(State &s) {
         double mb = 0.0;
         char row[512];
         if (read_nbv_header(full, hdr, mb)) {
-          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  on-disk",
+          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  %s",
                         ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.active_count), mb);
+                        static_cast<unsigned long long>(hdr.active_count), mb,
+                        s.active_collection == ent->d_name ? "active" : "on-disk");
         } else {
           std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (no vectors.nbv yet)", ent->d_name);
         }
@@ -105,6 +107,48 @@ inline void refresh(State &s) {
     closedir(dir);
   }
   gtk_widget_show_all(s.col_list);
+}
+
+inline void on_switch(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->col_list));
+  int idx = row ? gtk_list_box_row_get_index(row) : -1;
+  if (idx < 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
+    s->set_status("Select a collection to activate.");
+    return;
+  }
+  const std::string cname = s->col_names[static_cast<size_t>(idx)];
+  if (cname == s->active_collection) {
+    s->set_status("Collection is already active.");
+    return;
+  }
+  std::string target_dir = (cname == "default") ? s->data_dir : (s->data_dir + "/collections/" + cname);
+  nbase_db_t *new_db = nullptr;
+  bool dummy_rebuild = false;
+  if (nbase_open_wal_fast(target_dir.c_str(), &new_db, &dummy_rebuild) != NBASE_OK || !new_db) {
+    s->set_status("Failed to open collection.");
+    return;
+  }
+  if (s->srv) {
+    nbase_http_server_stop(s->srv);
+    s->srv = nullptr;
+  }
+  if (s->db) {
+    (void)nbase_wal_checkpoint(s->db);
+    nbase_close(s->db);
+  }
+  s->db = new_db;
+  s->active_collection = cname;
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = s->port;
+  hcfg.save_dir = target_dir.c_str();
+  if (nbase_http_server_start(s->db, &hcfg, &s->srv) == NBASE_OK) {
+    s->port = nbase_http_server_port(s->srv);
+  }
+  refresh(*s);
+  std::string msg = "Active workspace collection: " + cname;
+  s->set_status(msg.c_str());
 }
 
 inline void on_open_web(GtkWidget *, gpointer data) {
@@ -172,12 +216,15 @@ inline void on_delete(GtkWidget *, gpointer data) {
 
 inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  GtkWidget *btn_switch = ui::make_button("Set Active", true);
   GtkWidget *btn_open = ui::make_button("Open Web");
   GtkWidget *btn_del = ui::make_button("Delete Selected");
   GtkWidget *btn_ref = ui::make_button("Refresh");
+  g_signal_connect(btn_switch, "clicked", G_CALLBACK(on_switch), &s);
   g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_web), &s);
   g_signal_connect(btn_del, "clicked", G_CALLBACK(on_delete), &s);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);
+  gtk_box_pack_start(GTK_BOX(actions), btn_switch, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_open, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_del, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
