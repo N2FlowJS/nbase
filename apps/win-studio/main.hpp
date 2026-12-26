@@ -232,6 +232,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   /* Show instant Splash / Loading screen while opening WAL database asynchronously */
   HWND splash = nullptr;
+  HWND splash_lbl = nullptr;
   {
     WNDCLASSEXA swc;
     std::memset(&swc, 0, sizeof(swc));
@@ -243,19 +244,19 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     swc.hbrBackground = g_state.theme.br_white;
     swc.lpszClassName = "NBaseStudioSplashWnd";
     RegisterClassExA(&swc);
-    const int SW = 420, SH = 152;
+    const int SW = 460, SH = 160;
     int ssx = (GetSystemMetrics(SM_CXSCREEN) - SW) / 2;
     int ssy = (GetSystemMetrics(SM_CYSCREEN) - SH) / 2;
     splash = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "NBaseStudioSplashWnd", "nbase Studio",
                              WS_POPUP | WS_BORDER, ssx, ssy, SW, SH, nullptr, nullptr, hInst, nullptr);
     if (splash) {
-      ui::make_label(splash, hInst, "nbase Studio", 24, 24, 372, 28, g_state.theme.font_title, WS_VISIBLE | SS_CENTER);
+      ui::make_label(splash, hInst, "nbase Studio", 24, 22, 412, 28, g_state.theme.font_title, WS_VISIBLE | SS_CENTER);
       char ver_sub[96];
-      std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Pure C11 Vector & BM25 Engine", nbase_version());
-      ui::make_label(splash, hInst, ver_sub, 24, 56, 372, 20, g_state.theme.font_mono, WS_VISIBLE | SS_CENTER);
-      ui::make_label(splash, hInst, "Loading WAL database & HNSW index...", 24, 92, 372, 22, g_state.theme.font_ui, WS_VISIBLE | SS_CENTER);
+      std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
+      ui::make_label(splash, hInst, ver_sub, 24, 54, 412, 20, g_state.theme.font_mono, WS_VISIBLE | SS_CENTER);
+      splash_lbl = ui::make_label(splash, hInst, "Loading snapshots & WAL...", 24, 92, 412, 22, g_state.theme.font_ui, WS_VISIBLE | SS_CENTER);
       HWND bar = CreateWindowExA(0, "msctls_progress32", "", WS_CHILD | WS_VISIBLE | 0x08 /* PBS_MARQUEE */,
-                                 44, 120, 332, 10, splash, nullptr, hInst, nullptr);
+                                 44, 124, 372, 10, splash, nullptr, hInst, nullptr);
       if (bar) SendMessageA(bar, WM_USER + 10 /* PBM_SETMARQUEE */, TRUE, 30);
       ShowWindow(splash, SW_SHOW);
       UpdateWindow(splash);
@@ -264,6 +265,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   std::atomic<bool> load_done{false};
   std::atomic<int> load_err{0};
+  std::atomic<int> load_status{static_cast<int>(NBASE_OK)};
   std::string data_dir_copy = g_state.data_dir;
   nbase_db_t *loaded_db = nullptr;
   std::thread loader([&, data_dir_copy, dim]() {
@@ -271,24 +273,34 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
-      if (nbase_open_wal(data_dir_copy.c_str(), &loaded_db) != NBASE_OK) {
-        load_err.store(1);
-      }
+      nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
+      load_status.store(static_cast<int>(st));
+      if (st != NBASE_OK) load_err.store(1);
     } else {
       nbase_config_t cfg = nbase_config_default(dim);
-      if (nbase_create(&cfg, &loaded_db) != NBASE_OK ||
-          nbase_wal_enable(loaded_db, data_dir_copy.c_str()) != NBASE_OK) {
-        load_err.store(2);
-      }
+      nbase_status_t st = nbase_create(&cfg, &loaded_db);
+      if (st == NBASE_OK) st = nbase_wal_enable(loaded_db, data_dir_copy.c_str());
+      load_status.store(static_cast<int>(st));
+      if (st != NBASE_OK) load_err.store(2);
     }
     load_done.store(true);
   });
 
+  DWORD t_start = GetTickCount();
+  DWORD last_upd = 0;
   while (!load_done.load()) {
     MSG smsg;
     while (PeekMessageA(&smsg, nullptr, 0, 0, PM_REMOVE)) {
       TranslateMessage(&smsg);
       DispatchMessageA(&smsg);
+    }
+    DWORD now = GetTickCount();
+    if (splash_lbl && now - last_upd >= 250) {
+      last_upd = now;
+      char pmsg[160];
+      std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
+                    static_cast<double>(now - t_start) / 1000.0);
+      SetWindowTextA(splash_lbl, pmsg);
     }
     Sleep(16);
   }
@@ -296,10 +308,15 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   if (load_err.load() != 0 || !loaded_db) {
     if (splash) DestroyWindow(splash);
-    MessageBoxA(nullptr,
-                load_err.load() == 1 ? "Failed to open existing nbase WAL database."
-                                     : "Failed to initialize nbase database.",
-                "nbase Studio", MB_OK | MB_ICONERROR);
+    nbase_status_t st = static_cast<nbase_status_t>(load_status.load());
+    char err_msg[640];
+    std::snprintf(err_msg, sizeof(err_msg),
+                  "Startup phase: %s\r\nData dir: %s\r\nError code: %d (%s)\r\n\r\nCheck disk space, file permissions, or corrupt index files.",
+                  load_err.load() == 1 ? "Open existing WAL database" : "Create new WAL database",
+                  g_state.data_dir.c_str(),
+                  static_cast<int>(st),
+                  nbase_strerror(st));
+    MessageBoxA(nullptr, err_msg, "nbase Studio - Startup Error", MB_OK | MB_ICONERROR);
     return 1;
   }
   g_state.db = loaded_db;

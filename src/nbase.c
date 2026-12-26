@@ -142,7 +142,7 @@ static char *join_path(const char *dir, const char *file) {
 }
 
 const char *nbase_version(void) {
-  return "1.35.16";
+  return "1.35.17";
 }
 
 const char *nbase_strerror(nbase_status_t status) {
@@ -452,6 +452,36 @@ static nbase_status_t db_save_unlocked(const nbase_db_t *db, const char *dir_pat
   return st;
 }
 
+typedef struct snap_load_ctx {
+  const char *path;
+  bool mmap_mode;
+  void *result;
+  nbase_status_t st;
+  int kind; /* 0=store, 1=hnsw, 2=meta, 3=bm25 */
+} snap_load_ctx_t;
+
+static void *snap_load_worker(void *arg) {
+  snap_load_ctx_t *ctx = (snap_load_ctx_t *)arg;
+  if (ctx->kind == 0) {
+    nbase_store_t *s = NULL;
+    ctx->st = nbase_store_load(ctx->path, ctx->mmap_mode, &s);
+    ctx->result = s;
+  } else if (ctx->kind == 1) {
+    nbase_hnsw_t *h = NULL;
+    ctx->st = nbase_hnsw_load(ctx->path, &h);
+    ctx->result = h;
+  } else if (ctx->kind == 2) {
+    nbase_meta_store_t *m = NULL;
+    ctx->st = nbase_meta_load(ctx->path, &m);
+    ctx->result = m;
+  } else {
+    nbase_bm25_t *b = NULL;
+    ctx->st = nbase_bm25_load(ctx->path, &b);
+    ctx->result = b;
+  }
+  return NULL;
+}
+
 static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool attach_wal, nbase_db_t **out_db) {
   if (!dir_path || dir_path[0] == '\0' || !out_db) {
     return NBASE_ERR_INVALID_ARG;
@@ -474,9 +504,39 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     return NBASE_ERR_NOMEM;
   }
 
-  nbase_store_t *store = NULL;
-  nbase_status_t st = nbase_store_load(vec_path, mmap_mode, &store);
+  /* Load vectors.nbv, hnsw.nbi, meta.nbm, and bm25.nbbm in parallel for faster startup. */
+  snap_load_ctx_t c_store = {vec_path, mmap_mode, NULL, NBASE_OK, 0};
+  snap_load_ctx_t c_hnsw = {idx_path, false, NULL, NBASE_OK, 1};
+  snap_load_ctx_t c_meta = {meta_path, false, NULL, NBASE_OK, 2};
+  snap_load_ctx_t c_bm25 = {bm25_path, false, NULL, NBASE_OK, 3};
+
+  pthread_t t_hnsw, t_meta, t_bm25;
+  bool j_hnsw = (pthread_create(&t_hnsw, NULL, snap_load_worker, &c_hnsw) == 0);
+  if (!j_hnsw) snap_load_worker(&c_hnsw);
+  bool j_meta = (pthread_create(&t_meta, NULL, snap_load_worker, &c_meta) == 0);
+  if (!j_meta) snap_load_worker(&c_meta);
+  bool j_bm25 = (pthread_create(&t_bm25, NULL, snap_load_worker, &c_bm25) == 0);
+  if (!j_bm25) snap_load_worker(&c_bm25);
+
+  snap_load_worker(&c_store);
+
+  if (j_hnsw) pthread_join(t_hnsw, NULL);
+  if (j_meta) pthread_join(t_meta, NULL);
+  if (j_bm25) pthread_join(t_bm25, NULL);
+
+  nbase_store_t *store = (nbase_store_t *)c_store.result;
+  nbase_hnsw_t *hnsw = (nbase_hnsw_t *)c_hnsw.result;
+  nbase_meta_store_t *meta = (nbase_meta_store_t *)c_meta.result;
+  nbase_bm25_t *bm25 = (nbase_bm25_t *)c_bm25.result;
+  nbase_status_t st = c_store.st;
+  nbase_status_t idx_st = c_hnsw.st;
+  nbase_status_t meta_st = c_meta.st;
+  nbase_status_t bm25_st = c_bm25.st;
+
   if (st != NBASE_OK) {
+    nbase_bm25_destroy(bm25);
+    nbase_meta_destroy(meta);
+    nbase_hnsw_destroy(hnsw);
     free(vec_path);
     free(idx_path);
     free(meta_path);
@@ -485,9 +545,9 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     return st;
   }
 
-  nbase_hnsw_t *hnsw = NULL;
-  nbase_status_t idx_st = nbase_hnsw_load(idx_path, &hnsw);
   if (idx_st != NBASE_OK && idx_st != NBASE_ERR_NOT_FOUND && idx_st != NBASE_ERR_CORRUPT) {
+    nbase_bm25_destroy(bm25);
+    nbase_meta_destroy(meta);
     nbase_store_destroy(store);
     free(vec_path);
     free(idx_path);
@@ -505,6 +565,8 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
   if (idx_st == NBASE_ERR_CORRUPT) {
     st = db_repair_corrupt_hnsw(store, idx_path, &hnsw);
     if (st != NBASE_OK) {
+      nbase_bm25_destroy(bm25);
+      nbase_meta_destroy(meta);
       nbase_store_destroy(store);
       free(vec_path);
       free(idx_path);
@@ -515,12 +577,11 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     }
   }
 
-  nbase_meta_store_t *meta = NULL;
-  nbase_status_t meta_st = nbase_meta_load(meta_path, &meta);
   if (meta_st == NBASE_ERR_NOT_FOUND) {
     meta_st = nbase_meta_create(&meta);
   }
   if (meta_st != NBASE_OK) {
+    nbase_bm25_destroy(bm25);
     nbase_hnsw_destroy(hnsw);
     nbase_store_destroy(store);
     free(vec_path);
@@ -531,8 +592,6 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     return meta_st;
   }
 
-  nbase_bm25_t *bm25 = NULL;
-  nbase_status_t bm25_st = nbase_bm25_load(bm25_path, &bm25);
   if (bm25_st != NBASE_OK && bm25_st != NBASE_ERR_NOT_FOUND) {
     nbase_meta_destroy(meta);
     nbase_hnsw_destroy(hnsw);

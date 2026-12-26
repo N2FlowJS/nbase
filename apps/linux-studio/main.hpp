@@ -151,6 +151,7 @@ inline int run(int argc, char **argv) {
 
   std::atomic<bool> load_done{false};
   std::atomic<int> load_err{0};
+  std::atomic<int> load_status{static_cast<int>(NBASE_OK)};
   std::string data_dir_copy = g_state.data_dir;
   nbase_db_t *loaded_db = nullptr;
   std::thread loader([&, data_dir_copy, dim]() {
@@ -158,28 +159,50 @@ inline int run(int argc, char **argv) {
     FILE *fp = std::fopen(vec_path.c_str(), "rb");
     if (fp) {
       std::fclose(fp);
-      if (nbase_open_wal(data_dir_copy.c_str(), &loaded_db) != NBASE_OK) {
-        load_err.store(1);
-      }
+      nbase_status_t st = nbase_open_wal(data_dir_copy.c_str(), &loaded_db);
+      load_status.store(static_cast<int>(st));
+      if (st != NBASE_OK) load_err.store(1);
     } else {
       nbase_config_t cfg = nbase_config_default(dim);
-      if (nbase_create(&cfg, &loaded_db) != NBASE_OK ||
-          nbase_wal_enable(loaded_db, data_dir_copy.c_str()) != NBASE_OK) {
-        load_err.store(2);
-      }
+      nbase_status_t st = nbase_create(&cfg, &loaded_db);
+      if (st == NBASE_OK) st = nbase_wal_enable(loaded_db, data_dir_copy.c_str());
+      load_status.store(static_cast<int>(st));
+      if (st != NBASE_OK) load_err.store(2);
     }
     load_done.store(true);
   });
 
+  gint64 t_start = g_get_monotonic_time();
+  gint64 last_upd = 0;
   while (!load_done.load()) {
     while (gtk_events_pending()) gtk_main_iteration();
+    gint64 now = g_get_monotonic_time();
+    if (now - last_upd >= 250000) {
+      last_upd = now;
+      char pmsg[160];
+      std::snprintf(pmsg, sizeof(pmsg), "Loading snapshots & WAL (4 threads)... %.1fs",
+                    static_cast<double>(now - t_start) / 1000000.0);
+      gtk_label_set_text(GTK_LABEL(smsg), pmsg);
+    }
     usleep(16000);
   }
   loader.join();
 
   if (load_err.load() != 0 || !loaded_db) {
     gtk_widget_destroy(splash);
-    std::fprintf(stderr, "nbase-studio: failed to open/init database at %s\n", g_state.data_dir.c_str());
+    nbase_status_t st = static_cast<nbase_status_t>(load_status.load());
+    char err_msg[640];
+    std::snprintf(err_msg, sizeof(err_msg),
+                  "Startup phase: %s\nData dir: %s\nError code: %d (%s)",
+                  load_err.load() == 1 ? "Open existing WAL database" : "Create new WAL database",
+                  g_state.data_dir.c_str(),
+                  static_cast<int>(st),
+                  nbase_strerror(st));
+    std::fprintf(stderr, "nbase-studio: %s\n", err_msg);
+    GtkWidget *dlg = gtk_message_dialog_new(nullptr, GTK_DIALOG_MODAL, GTK_MESSAGE_ERROR,
+                                            GTK_BUTTONS_OK, "%s", err_msg);
+    gtk_dialog_run(GTK_DIALOG(dlg));
+    gtk_widget_destroy(dlg);
     return 1;
   }
   g_state.db = loaded_db;
