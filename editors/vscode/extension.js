@@ -104,7 +104,27 @@ function activate(context) {
     context.subscriptions.push(participant);
   }
 
-  // 3. Utility commands
+  // 3. Status bar health indicator (auto-refreshes every 30s)
+  const statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusItem.command = "nbase.health";
+  const updateStatus = async () => {
+    try {
+      await nbaseFetch("/health");
+      statusItem.text = "$(database) nbase: ON";
+      statusItem.tooltip = `Connected to ${getConfig().url}`;
+      statusItem.color = undefined;
+    } catch {
+      statusItem.text = "$(database) nbase: OFF";
+      statusItem.tooltip = `Unreachable: ${getConfig().url}`;
+      statusItem.color = new vscode.ThemeColor("statusBarItem.warningForeground");
+    }
+  };
+  statusItem.show();
+  void updateStatus();
+  const timer = setInterval(() => void updateStatus(), 30000);
+  context.subscriptions.push(statusItem, { dispose: () => clearInterval(timer) });
+
+  // 4. Utility commands
   context.subscriptions.push(
     vscode.commands.registerCommand("nbase.openStudio", () => {
       vscode.env.openExternal(vscode.Uri.parse(getConfig().url));
@@ -112,9 +132,34 @@ function activate(context) {
     vscode.commands.registerCommand("nbase.health", async () => {
       try {
         const data = await nbaseFetch("/health");
+        await updateStatus();
         vscode.window.showInformationMessage(`nbase OK (${getConfig().url}): ${JSON.stringify(data)}`);
       } catch (err) {
+        await updateStatus();
         vscode.window.showErrorMessage(`nbase unreachable (${getConfig().url}): ${err.message}`);
+      }
+    }),
+    vscode.commands.registerCommand("nbase.recall", async () => {
+      const query = await vscode.window.showInputBox({
+        prompt: "Recall Agent Memory from nbase",
+        placeHolder: "e.g. architecture decision, user preference...",
+      });
+      if (!query) return;
+      try {
+        const data = await nbaseFetch("/api/search/text", {
+          query,
+          k: 5,
+          filters: { kind: "agent_memory" },
+          includeMetadata: true,
+          includeText: true,
+        });
+        const doc = await vscode.workspace.openTextDocument({
+          language: "markdown",
+          content: `# nbase Recall: ${query}\n\n${formatResults(data)}\n`,
+        });
+        await vscode.window.showTextDocument(doc, { preview: true });
+      } catch (err) {
+        vscode.window.showErrorMessage(`nbase recall failed: ${err.message}`);
       }
     }),
     vscode.commands.registerCommand("nbase.copyMcpConfig", async () => {

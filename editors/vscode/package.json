@@ -55,6 +55,7 @@
     "commands": [
       { "command": "nbase.openStudio", "title": "nbase: Open Studio in Browser" },
       { "command": "nbase.health", "title": "nbase: Check Server Health" },
+      { "command": "nbase.recall", "title": "nbase: Quick Recall Agent Memory" },
       { "command": "nbase.copyMcpConfig", "title": "nbase: Copy mcp.json Snippet" }
     ],
     "configuration": {

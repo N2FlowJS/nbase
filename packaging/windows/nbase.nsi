@@ -39,9 +39,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Welcome to nbase ${VERSION} Setup"
 !define MUI_WELCOMEPAGE_TEXT "This wizard will install nbase (nbased.exe, nbase-cli.exe, nbase-mcp.exe, libnbase.dll, nbase Studio, headers, and pkg-config metadata) on your computer and start the nbase service at http://127.0.0.1:1307.$\r$\n$\r$\nClick Next to continue."
-!define MUI_FINISHPAGE_RUN "cmd.exe"
-!define MUI_FINISHPAGE_RUN_PARAMETERS "/c start $\"$\" $\"http://127.0.0.1:1307$\""
-!define MUI_FINISHPAGE_RUN_TEXT "Open nbase Studio in browser (http://127.0.0.1:1307)"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\bin\nbase-studio.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch nbase Studio"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${STAGEDIR}\share\doc\libnbase\LICENSE"
