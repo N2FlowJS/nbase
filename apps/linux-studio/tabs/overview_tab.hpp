@@ -3,8 +3,11 @@
 
 #ifndef _WIN32
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <thread>
 
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
@@ -45,8 +48,13 @@ inline void refresh(State &s) {
 
   std::snprintf(vbuf, sizeof(vbuf), "%llu", static_cast<unsigned long long>(st.text_docs));
   if (st.hnsw_enabled) {
-    std::snprintf(sbuf, sizeof(sbuf), "HNSW: L%u (%llu nodes)",
-                  st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+    if (st.hnsw_max_level < 0) {
+      std::snprintf(sbuf, sizeof(sbuf), "HNSW: empty (%llu nodes)",
+                    static_cast<unsigned long long>(st.hnsw_active_nodes));
+    } else {
+      std::snprintf(sbuf, sizeof(sbuf), "HNSW: L%d (%llu nodes)",
+                    st.hnsw_max_level, static_cast<unsigned long long>(st.hnsw_active_nodes));
+    }
   } else {
     std::snprintf(sbuf, sizeof(sbuf), "HNSW: off");
   }
@@ -120,32 +128,57 @@ inline void on_clear_cache(GtkWidget *, gpointer data) {
   refresh(*s);
 }
 
-inline void on_check_update(GtkWidget *, gpointer data) {
+inline void on_check_update(GtkWidget *btn, gpointer data) {
+  static std::atomic<bool> busy{false};
+  if (busy.exchange(true)) return;
   auto *s = static_cast<State *>(data);
-  const char *tag = s->ov_tag_entry ? gtk_entry_get_text(GTK_ENTRY(s->ov_tag_entry)) : "latest";
-  if (!tag || !tag[0]) tag = "latest";
+  const char *tag_raw = s->ov_tag_entry ? gtk_entry_get_text(GTK_ENTRY(s->ov_tag_entry)) : "latest";
+  std::string tag = (tag_raw && tag_raw[0]) ? std::string(tag_raw) : std::string("latest");
   gtk_label_set_text(GTK_LABEL(s->ov_upd_lbl), "Checking GitHub releases...");
-  char err[256] = {0};
-  if (nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag, &s->pending_update, err, sizeof(err))) {
-    s->has_update_info = (s->pending_update.asset_name[0] != '\0');
-    gtk_widget_set_sensitive(s->ov_install_btn, s->has_update_info ? TRUE : FALSE);
-    char text[384];
-    if (s->pending_update.update_available) {
-      std::snprintf(text, sizeof(text), "Update available: v%s -> v%s (%s)",
-                    s->pending_update.current, s->pending_update.latest, s->pending_update.asset_name);
-    } else {
-      std::snprintf(text, sizeof(text), "Current: v%s | Release: v%s (%s)",
-                    s->pending_update.current, s->pending_update.latest, s->pending_update.asset_name);
-    }
-    gtk_label_set_text(GTK_LABEL(s->ov_upd_lbl), text);
-    s->set_status(text);
-  } else {
-    s->has_update_info = false;
-    gtk_widget_set_sensitive(s->ov_install_btn, FALSE);
-    const char *msg = err[0] ? err : "Failed to check updates.";
-    gtk_label_set_text(GTK_LABEL(s->ov_upd_lbl), msg);
-    s->set_status(msg);
-  }
+  if (btn) gtk_widget_set_sensitive(btn, FALSE);
+  gtk_widget_set_sensitive(s->ov_install_btn, FALSE);
+
+  struct CheckResult {
+    State *s;
+    GtkWidget *btn;
+    bool ok;
+    nbase_update_info_t info;
+    char err[256];
+  };
+  std::thread([s, btn, tag]() {
+    auto *res = new CheckResult{};
+    res->s = s;
+    res->btn = btn;
+    res->ok = nbase_updater_check_tag(NBASE_UPDATE_DEFAULT_REPO, tag.c_str(), &res->info, res->err, sizeof(res->err));
+    g_idle_add([](gpointer p) -> gboolean {
+      auto *r = static_cast<CheckResult *>(p);
+      busy.store(false);
+      if (r->btn) gtk_widget_set_sensitive(r->btn, TRUE);
+      if (r->ok) {
+        r->s->pending_update = r->info;
+        r->s->has_update_info = (r->info.asset_name[0] != '\0');
+        gtk_widget_set_sensitive(r->s->ov_install_btn, r->s->has_update_info ? TRUE : FALSE);
+        char text[384];
+        if (r->info.update_available) {
+          std::snprintf(text, sizeof(text), "Update available: v%s -> v%s (%s)",
+                        r->info.current, r->info.latest, r->info.asset_name);
+        } else {
+          std::snprintf(text, sizeof(text), "Current: v%s | Release: v%s (%s)",
+                        r->info.current, r->info.latest, r->info.asset_name);
+        }
+        gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), text);
+        r->s->set_status(text);
+      } else {
+        r->s->has_update_info = false;
+        gtk_widget_set_sensitive(r->s->ov_install_btn, FALSE);
+        const char *msg = r->err[0] ? r->err : "Failed to check updates.";
+        gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), msg);
+        r->s->set_status(msg);
+      }
+      delete r;
+      return G_SOURCE_REMOVE;
+    }, res);
+  }).detach();
 }
 
 inline void on_install_update(GtkWidget *, gpointer data) {
