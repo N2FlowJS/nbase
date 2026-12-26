@@ -759,6 +759,53 @@ class Database {
     detail::check(nbase_set_text(db_, id, text.c_str()));
   }
 
+  void remember(
+      uint64_t id,
+      const std::vector<float> &vec,
+      const std::string &text,
+      const std::string &category = "",
+      const std::string &agent_id = "",
+      int64_t importance = 3,
+      int64_t ttl_sec = 0) {
+    upsert(id, vec);
+    set_text(id, text);
+    nbase_meta_field_t fields[5];
+    uint32_t count = 0U;
+    nbase_meta_value_t v_kind{};
+    v_kind.type = NBASE_META_STRING;
+    v_kind.as.str = "agent_memory";
+    fields[count++] = {"kind", v_kind};
+    if (!category.empty()) {
+      nbase_meta_value_t v_cat{};
+      v_cat.type = NBASE_META_STRING;
+      v_cat.as.str = category.c_str();
+      fields[count++] = {"category", v_cat};
+    }
+    if (!agent_id.empty()) {
+      nbase_meta_value_t v_aid{};
+      v_aid.type = NBASE_META_STRING;
+      v_aid.as.str = agent_id.c_str();
+      fields[count++] = {"agent_id", v_aid};
+    }
+    nbase_meta_value_t v_imp{};
+    v_imp.type = NBASE_META_INT64;
+    v_imp.as.i64 = (importance < 1 || importance > 5) ? 3 : importance;
+    fields[count++] = {"importance", v_imp};
+    nbase_meta_value_t v_ttl{};
+    v_ttl.type = NBASE_META_INT64;
+    v_ttl.as.i64 = ttl_sec > 0 ? ttl_sec : 0;
+    fields[count++] = {"ttl_sec", v_ttl};
+    set_meta(id, fields, count);
+  }
+
+  void patch_memory(uint64_t id, const std::string &text) {
+    set_text(id, text);
+  }
+
+  void forget(uint64_t id) {
+    remove(id);
+  }
+
   void set_text_batch(
       const std::vector<uint64_t> &ids,
       const std::vector<std::string> &texts) {
