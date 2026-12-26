@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(libnbase VERSION 1.35.11 LANGUAGES C)
+project(libnbase VERSION 1.35.12 LANGUAGES C)
 
 include(GNUInstallDirs)
 
