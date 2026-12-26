@@ -80,8 +80,8 @@ inline void paint_main(HWND hwnd) {
 
   SelectObject(hdc, g_state.theme.font_mono);
   SetTextColor(hdc, g_state.theme.muted);
-  char sub[128];
-  std::snprintf(sub, sizeof(sub), "v%s  |  %s  |  127.0.0.1:%u",
+  char sub[160];
+  std::snprintf(sub, sizeof(sub), "v%s  |  N2FlowJS  |  %s  |  127.0.0.1:%u",
                 nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_state.port));
   TextOutA(hdc, 64, 40, sub, static_cast<int>(std::strlen(sub)));
 
@@ -246,8 +246,8 @@ inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
     DrawTextA(hdc, "nbase Studio", -1, &rt, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, g_state.theme.font_mono);
     SetTextColor(hdc, RGB(100, 116, 139));
-    char ver_sub[96];
-    std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  Parallel Snapshot & WAL Loader", nbase_version());
+    char ver_sub[128];
+    std::snprintf(ver_sub, sizeof(ver_sub), "v%s  |  N2FlowJS  |  Parallel Snapshot & WAL Loader", nbase_version());
     RECT rv = {24, 52, cli.right - 24, 72};
     DrawTextA(hdc, ver_sub, -1, &rv, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, g_state.theme.font_ui);
@@ -468,7 +468,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   int sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
   int sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
   char title[128];
-  std::snprintf(title, sizeof(title), "nbase Studio - Service Admin (v%s)", nbase_version());
+  std::snprintf(title, sizeof(title), "nbase Studio v%s - N2FlowJS", nbase_version());
   g_state.hwnd_main = CreateWindowExA(0, "NBaseStudioNativeWnd", title,
                                       WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
                                       sx, sy, W, H, nullptr, nullptr, hInst, nullptr);
