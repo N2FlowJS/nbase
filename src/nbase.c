@@ -292,6 +292,8 @@ static int cmp_u64(const void *pa, const void *pb) {
   return 0;
 }
 
+static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads);
+
 static uint32_t default_worker_count(uint32_t requested) {
   if (requested > 0U) {
     return requested > 64U ? 64U : requested;
@@ -676,11 +678,32 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     }
 
     uint64_t applied = 0ULL;
+    const bool defer_hnsw = (db->hnsw != NULL && wal_exists &&
+                             wal_stat.st_size >= (off_t)(4U * 1024U * 1024U));
+    nbase_hnsw_t *saved_hnsw = NULL;
+    if (defer_hnsw) {
+      /* Defer incremental HNSW graph updates during large WAL replay so
+       * superseded upserts do not run expensive beam searches, then rebuild
+       * once across all CPU cores. */
+      saved_hnsw = db->hnsw;
+      db->hnsw = NULL;
+    }
     st = nbase_wal_replay(wal, db, &applied);
+    if (defer_hnsw) {
+      db->hnsw = saved_hnsw;
+    }
     if (st != NBASE_OK) {
       nbase_wal_close(wal);
       nbase_close(db);
       return st;
+    }
+    if (defer_hnsw && applied > 0ULL && db->hnsw != NULL) {
+      st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U));
+      if (st != NBASE_OK) {
+        nbase_wal_close(wal);
+        nbase_close(db);
+        return st;
+      }
     }
 
     if (attach_wal) {
