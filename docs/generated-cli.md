@@ -1,4 +1,4 @@
-# CLI & Daemon Reference (`v1.35.24`)
+# CLI & Daemon Reference (`vunknown`)
 
 > **Auto-generated** from [`apps/nbased.c`](../apps/nbased.c) and [`apps/nbase_cli.c`](../apps/nbase_cli.c) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
