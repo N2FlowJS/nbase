@@ -345,7 +345,7 @@ static void handle_tools_call(const char *id_raw, const char *line) {
       write_result(id_raw, "Missing vector array", true);
       return;
     }
-    snprintf(body, 40960, "{\"vector\":%s,\"k\":%llu,\"include_meta\":true,\"include_text\":true}", vec_raw, (unsigned long long)(k > 0 ? k : 10));
+    snprintf(body, 40960, "{\"query\":%s,\"k\":%llu,\"include_meta\":true,\"include_text\":true}", vec_raw, (unsigned long long)(k > 0 ? k : 10));
     dispatch_http(id_raw, "POST", "/api/search", body);
     free(vec_raw);
     free(body);
@@ -369,7 +369,7 @@ static void handle_tools_call(const char *id_raw, const char *line) {
       write_result(id_raw, "Missing vector array", true);
       return;
     }
-    snprintf(body, 40960, "{\"vector\":%s,\"query\":\"%s\",\"k\":%llu,\"alpha\":0.5,\"rrf_k\":60,\"include_meta\":true,\"include_text\":true}", vec_raw, eq, (unsigned long long)(k > 0 ? k : 10));
+    snprintf(body, 40960, "{\"query\":%s,\"text\":\"%s\",\"k\":%llu,\"alpha\":0.5,\"rrf_k\":60,\"include_meta\":true,\"include_text\":true}", vec_raw, eq, (unsigned long long)(k > 0 ? k : 10));
     dispatch_http(id_raw, "POST", "/api/search/hybrid", body);
     free(vec_raw);
     free(body);

@@ -60,7 +60,7 @@ curl -s -X POST http://127.0.0.1:1307/api/vectors/upsert \
 # 3. Hybrid search (BM25 + HNSW RRF)
 curl -s -X POST http://127.0.0.1:1307/api/search/hybrid \
   -H 'Content-Type: application/json' \
-  -d '{"vector":[0.9,0.1,0.0],"query":"pure C11","k":5,"alpha":0.5,"rrf_k":60,"include_meta":true,"include_text":true}'
+  -d '{"query":[0.9,0.1,0.0],"text":"pure C11","k":5,"alpha":0.5,"rrf_k":60,"include_meta":true,"include_text":true}'
 
 # 4. Find related memories by ID
 curl -s -X POST http://127.0.0.1:1307/api/vectors/1001/similar \
