@@ -72,7 +72,10 @@ static bool json_str(const char *json, const char *key, char *out, size_t cap) {
     if (*p == '\\' && p[1] != '\0') {
       p++;
       if (*p == 'n') out[j++] = '\n';
+      else if (*p == 'r') out[j++] = '\r';
       else if (*p == 't') out[j++] = '\t';
+      else if (*p == 'b') out[j++] = '\b';
+      else if (*p == 'f') out[j++] = '\f';
       else out[j++] = *p;
       p++;
     } else {
@@ -237,12 +240,25 @@ static bool extract_json_array_raw(const char *json, const char *key, char *out,
   return depth == 0 && j >= 2;
 }
 
+static void build_memory_filter(const char *ecat, const char *eaid, char *out, size_t cap) {
+  if (ecat[0] != '\0' && eaid[0] != '\0') {
+    snprintf(out, cap, "{\"kind\":\"agent_memory\",\"category\":\"%s\",\"agent_id\":\"%s\"}", ecat, eaid);
+  } else if (ecat[0] != '\0') {
+    snprintf(out, cap, "{\"kind\":\"agent_memory\",\"category\":\"%s\"}", ecat);
+  } else if (eaid[0] != '\0') {
+    snprintf(out, cap, "{\"kind\":\"agent_memory\",\"agent_id\":\"%s\"}", eaid);
+  } else {
+    snprintf(out, cap, "{\"kind\":\"agent_memory\"}");
+  }
+}
+
 static void handle_tools_list(const char *id_raw) {
   printf(
       "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"tools\":["
       "{\"name\":\"nbase_health\",\"description\":\"Check nbased server health\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_stats\",\"description\":\"Get vector DB stats (count, dim, memory, cache hit rate)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_count\",\"description\":\"Fast total active vector count\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_list_collections\",\"description\":\"List all collections and their dimensions/metrics\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_list_vectors\",\"description\":\"List stored vector IDs with pagination (limit, offset)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}}}},"
       "{\"name\":\"nbase_remember\",\"description\":\"Store or update an agent memory (pass vector to create/upsert a new memory ID; omitting vector updates text on an existing ID)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"id\",\"text\"]}},"
       "{\"name\":\"nbase_recall\",\"description\":\"Smart agent memory recall: uses Hybrid RRF when vector is provided, or BM25 text search when omitted, with optional category/agent_id metadata filters\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"},\"vector\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"k\":{\"type\":\"integer\"},\"category\":{\"type\":\"string\"},\"agent_id\":{\"type\":\"string\"}},\"required\":[\"query\"]}},"
@@ -278,6 +294,8 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "GET", "/stats", NULL);
   } else if (strcmp(name, "nbase_count") == 0) {
     dispatch_http(id_raw, "GET", "/api/vectors/count", NULL);
+  } else if (strcmp(name, "nbase_list_collections") == 0) {
+    dispatch_http(id_raw, "GET", "/api/collections", NULL);
   } else if (strcmp(name, "nbase_list_vectors") == 0) {
     uint64_t limit = 20, offset = 0;
     (void)json_u64(args, "limit", &limit);
@@ -334,15 +352,7 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     json_esc(cat, ecat, sizeof(ecat));
     json_esc(aid, eaid, sizeof(eaid));
     char filter[640];
-    if (ecat[0] != '\0' && eaid[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\",\"agent_id\":\"%s\"}", ecat, eaid);
-    } else if (ecat[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\"}", ecat);
-    } else if (eaid[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"agent_id\":\"%s\"}", eaid);
-    } else {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\"}");
-    }
+    build_memory_filter(ecat, eaid, filter, sizeof(filter));
     char *vec_raw = (char *)malloc(32768);
     char *body = (char *)malloc(49152);
     if (!vec_raw || !body) {
@@ -383,15 +393,7 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     if (limit == 0 || limit > 200) limit = 20;
     json_esc(cat, ecat, sizeof(ecat));
     json_esc(aid, eaid, sizeof(eaid));
-    if (ecat[0] != '\0' && eaid[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\",\"agent_id\":\"%s\"}", ecat, eaid);
-    } else if (ecat[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"category\":\"%s\"}", ecat);
-    } else if (eaid[0] != '\0') {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\",\"agent_id\":\"%s\"}", eaid);
-    } else {
-      snprintf(filter, sizeof(filter), "{\"kind\":\"agent_memory\"}");
-    }
+    build_memory_filter(ecat, eaid, filter, sizeof(filter));
     snprintf(
         body,
         sizeof(body),
