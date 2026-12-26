@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, RefreshCw, Trash2, Upload } from "lucide-react";
+import { CopyCheck, Download, RefreshCw, Trash2, Upload } from "lucide-react";
 
 interface MemoryItem {
   id: number;
@@ -20,6 +20,8 @@ export function AgentMemoryBrowserCard({
   const [category, setCategory] = useState("");
   const [agentId, setAgentId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [dupIds, setDupIds] = useState<Set<number>>(new Set());
+  const [showDupesOnly, setShowDupesOnly] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const url = (baseUrl || "http://127.0.0.1:1307").replace(/\/+$/, "");
@@ -40,6 +42,8 @@ export function AgentMemoryBrowserCard({
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setItems(Array.isArray(data.results) ? data.results : []);
+      setDupIds(new Set());
+      setShowDupesOnly(false);
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "Failed to load memories", "err");
     } finally {
@@ -86,6 +90,33 @@ export function AgentMemoryBrowserCard({
     }
   }
 
+  function findDuplicates() {
+    const groups = new Map<string, number[]>();
+    for (const m of items) {
+      const norm = (m.text || "").trim().toLowerCase().replace(/\s+/g, " ");
+      if (!norm) continue;
+      const arr = groups.get(norm) ?? [];
+      arr.push(m.id);
+      groups.set(norm, arr);
+    }
+    const ids = new Set<number>();
+    let groupCount = 0;
+    for (const arr of groups.values()) {
+      if (arr.length > 1) {
+        groupCount++;
+        for (const id of arr) ids.add(id);
+      }
+    }
+    setDupIds(ids);
+    if (ids.size === 0) {
+      setShowDupesOnly(false);
+      onNotify("No duplicate memories found in current view.");
+    } else {
+      setShowDupesOnly((prev) => !prev);
+      onNotify(`Found ${ids.size} memories across ${groupCount} duplicate group(s).`);
+    }
+  }
+
   async function forget(id: number) {
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -93,6 +124,12 @@ export function AgentMemoryBrowserCard({
       const res = await fetch(`${url}/api/vectors/${id}`, { method: "DELETE", headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       setItems((prev) => prev.filter((x) => x.id !== id));
+      setDupIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       onNotify(`Forgot memory #${id}`);
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "Delete failed", "err");
@@ -123,6 +160,19 @@ export function AgentMemoryBrowserCard({
             placeholder="agent_id..."
             className="w-28 rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
           />
+          <button
+            type="button"
+            onClick={findDuplicates}
+            disabled={items.length < 2}
+            className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold disabled:opacity-50 ${
+              showDupesOnly
+                ? "border-amber-400 bg-amber-50 text-amber-800"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            <CopyCheck className="h-3 w-3" />
+            {showDupesOnly ? `Dupes (${dupIds.size})` : "Dupes"}
+          </button>
           <button
             type="button"
             onClick={exportJsonl}
@@ -169,8 +219,13 @@ export function AgentMemoryBrowserCard({
         </p>
       ) : (
         <div className="space-y-2">
-          {items.map((m) => (
-            <div key={m.id} className="flex items-start justify-between gap-2 rounded border border-slate-200 bg-slate-50 p-2.5">
+          {(showDupesOnly ? items.filter((m) => dupIds.has(m.id)) : items).map((m) => (
+            <div
+              key={m.id}
+              className={`flex items-start justify-between gap-2 rounded border p-2.5 ${
+                dupIds.has(m.id) ? "border-amber-300 bg-amber-50/70" : "border-slate-200 bg-slate-50"
+              }`}
+            >
               <div className="min-w-0 flex-1">
                 <div className="mb-1 flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
                   <span className="rounded bg-[#0b3c78] px-1.5 py-0.5 font-bold text-white">#{m.id}</span>
