@@ -1,12 +1,28 @@
 "use strict";
 
+const fs = require("fs");
+const path = require("path");
 const vscode = require("vscode");
+
+function resolveMcpCommand(rawCmd) {
+  if (rawCmd && rawCmd !== "nbase-mcp") return rawCmd;
+  if (process.platform === "win32") {
+    const candidates = [
+      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "nbase", "bin", "nbase-mcp.exe") : "",
+      process.env.ProgramFiles ? path.join(process.env.ProgramFiles, "nbase", "bin", "nbase-mcp.exe") : "",
+    ].filter(Boolean);
+    for (const c of candidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+  return rawCmd || "nbase-mcp";
+}
 
 function getConfig() {
   const cfg = vscode.workspace.getConfiguration("nbase");
   const url = String(cfg.get("url", "http://127.0.0.1:1307")).replace(/\/+$/, "");
   const apiKey = String(cfg.get("apiKey", "")).trim();
-  const mcpCommand = String(cfg.get("mcpCommand", "nbase-mcp")).trim() || "nbase-mcp";
+  const mcpCommand = resolveMcpCommand(String(cfg.get("mcpCommand", "nbase-mcp")).trim() || "nbase-mcp");
   return { url, apiKey, mcpCommand };
 }
 
