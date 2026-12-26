@@ -1,0 +1,81 @@
+{
+  "name": "nbase-copilot",
+  "displayName": "nbase for GitHub Copilot",
+  "description": "Connect GitHub Copilot (Agent Mode MCP & @nbase Chat) to your local or remote nbase Vector, BM25 & Agent Memory database.",
+  "version": "1.35.0",
+  "publisher": "N2FlowJS",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/N2FlowJS/nbase.git"
+  },
+  "engines": {
+    "vscode": "^1.99.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Data Science"
+  ],
+  "keywords": [
+    "nbase",
+    "mcp",
+    "copilot",
+    "vector",
+    "memory",
+    "bm25",
+    "rag"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "nbase.mcp",
+        "label": "nbase MCP Server"
+      }
+    ],
+    "chatParticipants": [
+      {
+        "id": "nbase.chat",
+        "name": "nbase",
+        "fullName": "nbase Memory & Search",
+        "description": "Query nbase vector DB, BM25 full-text search, and Agent Memory directly from Copilot Chat.",
+        "isSticky": true,
+        "commands": [
+          { "name": "health", "description": "Check nbased server health" },
+          { "name": "stats", "description": "Show vector count, dim, memory, and cache stats" },
+          { "name": "search", "description": "Run BM25 full-text search in nbase" },
+          { "name": "recall", "description": "Recall Agent Memory entries (kind=agent_memory)" }
+        ]
+      }
+    ],
+    "commands": [
+      { "command": "nbase.openStudio", "title": "nbase: Open Studio in Browser" },
+      { "command": "nbase.health", "title": "nbase: Check Server Health" },
+      { "command": "nbase.copyMcpConfig", "title": "nbase: Copy mcp.json Snippet" }
+    ],
+    "configuration": {
+      "title": "nbase",
+      "properties": {
+        "nbase.url": {
+          "type": "string",
+          "default": "http://127.0.0.1:1307",
+          "description": "Base URL of your running nbased server."
+        },
+        "nbase.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Bearer API key for authenticated nbased instances."
+        },
+        "nbase.mcpCommand": {
+          "type": "string",
+          "default": "nbase-mcp",
+          "description": "Path or command name of the pure C11 nbase-mcp stdio server binary."
+        }
+      }
+    }
+  }
+}
