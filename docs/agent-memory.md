@@ -35,10 +35,10 @@ Every memory stored via `nbase_remember` follows a simple convention:
        "text": "nflowd runs on port 8787 and pairs with nbased on port 1307."
      }
      ```
-2. **Recall** — retrieve relevant memories:
-   - `nbase_search_hybrid(vector, query, k)` — **best recall**: combines dense HNSW + BM25 via RRF (`alpha=0.5`, `rrf_k=60`).
-   - `nbase_search_text(query, k)` — fast keyword search when no embedding model is available.
-   - `nbase_search_vector(vector, k)` — pure semantic similarity search.
+2. **Recall** (`nbase_recall`) — **recommended single tool** for retrieving memories:
+   - `nbase_recall(query, vector, k, category, agent_id)` — runs **Hybrid RRF** (`alpha=0.5`, `rrf_k=60`) automatically filtered to `metadata.kind="agent_memory"` (plus optional `category` / `agent_id`).
+   - `nbase_recall(query, k, category, agent_id)` (no `vector`) — runs **BM25 text search** with the same metadata filters.
+   - Or use low-level `nbase_search_hybrid` / `nbase_search_text` / `nbase_search_vector` directly across all records.
 3. **Associate** (`nbase_get_related(id, k)`) — traverse semantically related memories/neighbors via `POST /api/vectors/:id/similar`.
 4. **Persist & Maintain**:
    - `nbase_count` / `nbase_list_vectors(limit, offset)` — inspect stored memory inventory.

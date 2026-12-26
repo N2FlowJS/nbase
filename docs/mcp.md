@@ -79,7 +79,7 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
 | `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
 
-## Available Tools (15)
+## Available Tools (16)
 
 ### Health & Telemetry
 
@@ -94,7 +94,8 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 
 | Tool | Required Args | Optional Args | Purpose |
 | --- | --- | --- | --- |
-| `nbase_remember` | `id`, `vector` | `text`, `meta` | Upsert a vector with optional UTF-8 text and JSON metadata in one call. |
+| `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id` | Upsert a memory (`kind="agent_memory"`). Pass `vector` to create a new ID. |
+| `nbase_recall` | `query` | `vector`, `k`, `category`, `agent_id` | Smart Agent Memory recall (Hybrid RRF with `vector`, or BM25 text-only, auto-filtered to `kind="agent_memory"`). |
 | `nbase_get_vector` | `id` | — | Fetch a single stored vector, text, and metadata by ID. |
 | `nbase_delete_vector` | `id` | — | Delete a vector by ID (`DELETE /api/vectors/:id`). |
 
