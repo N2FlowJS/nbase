@@ -1,4 +1,4 @@
-# C11 Public API Reference (`v1.35.20`)
+# C11 Public API Reference (`v1.35.21`)
 
 > **Auto-generated** from [`include/nbase.h`](../include/nbase.h) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
