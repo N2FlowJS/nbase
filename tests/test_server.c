@@ -4385,6 +4385,32 @@ static void test_http_server_ef_construction_and_rebuild(void) {
   ASSERT_EQ_I64(r.status, 400);
   ASSERT_TRUE(strstr(r.body, "invalid release tag") != NULL);
   free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/admin/update?tag=.", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  ASSERT_TRUE(strstr(r.body, "invalid release tag") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(
+      port,
+      "GET",
+      "/api/admin/update?tag=v12345678901234567890123456789012345678901234567890123456789012345",
+      NULL,
+      NULL,
+      &r));
+  ASSERT_EQ_I64(r.status, 400);
+  ASSERT_TRUE(strstr(r.body, "invalid release tag") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/admin/update?repo=../evil", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 502);
+  ASSERT_TRUE(strstr(r.body, "invalid repository format") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/admin/update?repo=./evil", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 502);
+  ASSERT_TRUE(strstr(r.body, "invalid repository format") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/admin/update?repo=org/.", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 502);
+  ASSERT_TRUE(strstr(r.body, "invalid repository format") != NULL);
+  free(r.body);
   ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "not-json", &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
@@ -4392,6 +4418,18 @@ static void test_http_server_ef_construction_and_rebuild(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
   ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "{\"tag\":\"../evil\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "{\"tag\":\".\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(
+      port,
+      "POST",
+      "/api/admin/update",
+      NULL,
+      "{\"tag\":\"v12345678901234567890123456789012345678901234567890123456789012345\"}",
+      &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
   ASSERT_TRUE(http_req(port, "DELETE", "/api/admin/update", NULL, NULL, &r));

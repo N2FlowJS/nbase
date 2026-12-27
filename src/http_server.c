@@ -7228,9 +7228,14 @@ static void dispatch_request(
       if (query_param_get(query_str, "repo", repo_buf, sizeof(repo_buf)) && repo_buf[0] != '\0') {
         repo = repo_buf;
       }
-      char qtag[65];
+      char qtag[80];
       if (query_param_get(query_str, "tag", qtag, sizeof(qtag)) && qtag[0] != '\0') {
-        snprintf(tag_buf, sizeof(tag_buf), "%s", qtag);
+        size_t qlen = strlen(qtag);
+        if (qlen >= sizeof(tag_buf)) {
+          send_error_json(c, 400, "invalid release tag");
+          return;
+        }
+        memcpy(tag_buf, qtag, qlen + 1U);
       }
     }
     if (strcmp(method, "GET") == 0) {
@@ -7272,7 +7277,7 @@ static void dispatch_request(
         }
         const nbase_json_t *jtag = nbase_json_obj_get(root, "tag");
         if (jtag != NULL) {
-          if (jtag->type != NBASE_JSON_STRING || jtag->str[0] == '\0') {
+          if (jtag->type != NBASE_JSON_STRING || jtag->str[0] == '\0' || strlen(jtag->str) >= sizeof(tag_buf)) {
             nbase_json_free(root);
             send_error_json(c, 400, "invalid release tag");
             return;

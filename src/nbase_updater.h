@@ -39,11 +39,14 @@ typedef struct nbase_update_info {
 } nbase_update_info_t;
 
 static inline bool nbase_upd_valid_repo(const char *repo) {
-  if (!repo || repo[0] == '\0' || strlen(repo) > 120U) {
+  if (!repo || repo[0] == '\0' || strlen(repo) > 120U || strstr(repo, "..") != NULL) {
     return false;
   }
   const char *slash = strchr(repo, '/');
   if (!slash || slash == repo || slash[1] == '\0' || strchr(slash + 1, '/') != NULL) {
+    return false;
+  }
+  if ((slash - repo == 1 && repo[0] == '.') || strcmp(slash + 1, ".") == 0) {
     return false;
   }
   for (const char *p = repo; *p != '\0'; p++) {
@@ -63,7 +66,8 @@ static inline bool nbase_upd_valid_url(const char *url) {
     return false;
   }
   if (strncmp(url, "https://github.com/", 19U) != 0 &&
-      strncmp(url, "https://objects.githubusercontent.com/", 38U) != 0) {
+      strncmp(url, "https://objects.githubusercontent.com/", 38U) != 0 &&
+      strncmp(url, "https://release-assets.githubusercontent.com/", 45U) != 0) {
     return false;
   }
   for (const char *p = url; *p != '\0'; p++) {
@@ -78,7 +82,7 @@ static inline bool nbase_upd_valid_url(const char *url) {
 }
 
 static inline bool nbase_upd_valid_asset(const char *name) {
-  if (!name || name[0] == '\0' || strlen(name) > 120U || strstr(name, "..") != NULL) {
+  if (!name || name[0] == '\0' || strcmp(name, ".") == 0 || strlen(name) > 120U || strstr(name, "..") != NULL) {
     return false;
   }
   for (const char *p = name; *p != '\0'; p++) {
@@ -189,7 +193,7 @@ static inline bool nbase_upd_has_tool(const char *tool) {
 }
 
 static inline bool nbase_upd_valid_tag(const char *tag) {
-  if (!tag || tag[0] == '\0' || strlen(tag) > 64U || strstr(tag, "..") != NULL) {
+  if (!tag || tag[0] == '\0' || strcmp(tag, ".") == 0 || strlen(tag) > 64U || strstr(tag, "..") != NULL) {
     return false;
   }
   for (const char *p = tag; *p != '\0'; p++) {
