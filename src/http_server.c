@@ -77,6 +77,7 @@ typedef struct http_collection {
   bool is_default;
   bool deleting;
   bool transitioning;
+  bool needs_hnsw_rebuild;
   uint64_t refcount;
   uint64_t last_used;
   uint32_t dim;
@@ -139,6 +140,8 @@ struct nbase_http_server {
 
   pthread_t accept_thread;
   bool accept_started;
+  pthread_t bg_rebuild_thread;
+  bool bg_rebuild_started;
   pthread_t *worker_threads;
   uint32_t workers_started;
 };
@@ -6359,12 +6362,14 @@ static void coll_load_existing(nbase_http_server_t *srv) {
       bool need_rb = false;
       if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
         if (need_rb) {
-          fprintf(stderr, "nbase: collection '%s' opened fast (HNSW rebuild recommended via /v1/rebuild)\n", name);
+          fprintf(stderr, "nbase: collection '%s' opened fast; scheduling background HNSW rebuild\n", name);
         }
         pthread_mutex_lock(&srv->coll_lock);
         if (!coll_find_locked(srv, name, NULL)) {
           if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
             nbase_close(cdb);
+          } else {
+            srv->collections[srv->collection_count - 1U].needs_hnsw_rebuild = need_rb;
           }
         } else {
           nbase_close(cdb);
@@ -6400,12 +6405,14 @@ static void coll_load_existing(nbase_http_server_t *srv) {
         bool need_rb = false;
         if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
           if (need_rb) {
-            fprintf(stderr, "nbase: collection '%s' opened fast (HNSW rebuild recommended via /v1/rebuild)\n", name);
+            fprintf(stderr, "nbase: collection '%s' opened fast; scheduling background HNSW rebuild\n", name);
           }
           pthread_mutex_lock(&srv->coll_lock);
           if (!coll_find_locked(srv, name, NULL)) {
             if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
               nbase_close(cdb);
+            } else {
+              srv->collections[srv->collection_count - 1U].needs_hnsw_rebuild = need_rb;
             }
           } else {
             nbase_close(cdb);
@@ -6419,6 +6426,50 @@ static void coll_load_existing(nbase_http_server_t *srv) {
   }
   closedir(d);
 #endif
+}
+
+static void *bg_rebuild_loop(void *arg) {
+  nbase_http_server_t *srv = (nbase_http_server_t *)arg;
+  for (;;) {
+    if (atomic_load_explicit(&srv->stop_flag, memory_order_acquire)) {
+      break;
+    }
+    nbase_db_t *db = NULL;
+    char *col_name = NULL;
+    pthread_mutex_lock(&srv->coll_lock);
+    for (size_t i = 0U; i < srv->collection_count; i++) {
+      http_collection_t *c = &srv->collections[i];
+      if (!c->is_default && c->needs_hnsw_rebuild && !c->deleting && !c->transitioning && c->db != NULL) {
+        c->needs_hnsw_rebuild = false;
+        c->refcount++;
+        db = c->db;
+        col_name = dup_cstr(c->name);
+        break;
+      }
+    }
+    pthread_mutex_unlock(&srv->coll_lock);
+    if (!db) {
+      break;
+    }
+    (void)nbase_rebuild_hnsw_mt(db, 0U);
+    if (!atomic_load_explicit(&srv->stop_flag, memory_order_acquire)) {
+      (void)nbase_wal_checkpoint(db);
+    }
+    pthread_mutex_lock(&srv->coll_lock);
+    if (col_name) {
+      http_collection_t *c = coll_find_locked(srv, col_name, NULL);
+      if (c && c->refcount > 0U) {
+        c->refcount--;
+        pthread_cond_broadcast(&srv->coll_cond);
+      }
+    }
+    pthread_mutex_unlock(&srv->coll_lock);
+    if (col_name) {
+      fprintf(stderr, "nbase: background HNSW rebuild complete for collection '%s'\n", col_name);
+      free(col_name);
+    }
+  }
+  return NULL;
 }
 
 static void append_collection_json(nbase_sbuf_t *sb, const http_collection_t *col) {
@@ -8041,8 +8092,15 @@ nbase_status_t nbase_http_server_start(
     return NBASE_ERR_NOMEM;
   }
   coll_load_existing(srv);
+  bool need_bg_rb = false;
   pthread_mutex_lock(&srv->coll_lock);
   coll_evict_lru_locked(srv, NULL);
+  for (size_t i = 0U; i < srv->collection_count; i++) {
+    if (!srv->collections[i].is_default && srv->collections[i].needs_hnsw_rebuild && srv->collections[i].db != NULL) {
+      need_bg_rb = true;
+      break;
+    }
+  }
   pthread_mutex_unlock(&srv->coll_lock);
 
   for (uint32_t t = 0U; t < workers; t++) {
@@ -8058,6 +8116,12 @@ nbase_status_t nbase_http_server_start(
     return NBASE_ERR_NOMEM;
   }
   srv->accept_started = true;
+
+  if (need_bg_rb) {
+    if (pthread_create(&srv->bg_rebuild_thread, NULL, bg_rebuild_loop, srv) == 0) {
+      srv->bg_rebuild_started = true;
+    }
+  }
 
   *out_srv = srv;
   return NBASE_OK;
@@ -8090,6 +8154,11 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   if (srv->accept_started) {
     pthread_join(srv->accept_thread, NULL);
     srv->accept_started = false;
+  }
+
+  if (srv->bg_rebuild_started) {
+    pthread_join(srv->bg_rebuild_thread, NULL);
+    srv->bg_rebuild_started = false;
   }
 
   for (uint32_t t = 0U; t < srv->workers_started; t++) {
