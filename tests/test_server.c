@@ -4358,7 +4358,22 @@ static void test_http_server_ef_construction_and_rebuild(void) {
   ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"efConstruction\":0}", &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
-  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"threads\":999}", &r));
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"efConstruction\":100001}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"threads\":65}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"ef_construction\":120,\"num_threads\":2}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":120") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/fast/admin/rebuild", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":160") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"snake_ef\",\"dim\":4,\"ef_construction\":100001}", &r));
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
   ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "not-json", &r));
