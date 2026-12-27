@@ -1,5 +1,6 @@
 #include "nbase.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <signal.h>
 #include <stdint.h>
@@ -96,7 +97,7 @@ static bool parse_metric(const char *s, nbase_metric_t *out) {
 }
 
 static bool parse_u32_arg(const char *s, uint32_t *out) {
-  if (!s || s[0] == '\0') {
+  if (!s || !isdigit((unsigned char)s[0])) {
     return false;
   }
   errno = 0;
@@ -226,6 +227,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(argv[i], "--host") == 0) {
       host = argv[++i];
+      if (host[0] == '\0') {
+        fprintf(stderr, "Invalid --host (must not be empty)\n");
+        return 1;
+      }
     } else if (strcmp(argv[i], "--port") == 0) {
       uint32_t tmp = 0U;
       if (!parse_u32_arg(argv[++i], &tmp) || tmp > 65535U) {

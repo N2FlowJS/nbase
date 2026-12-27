@@ -210,6 +210,17 @@ static void test_nbased_invalid_flags(const char *bin) {
   run_expect_fail(bin, "--ef-construction", "Missing value for --ef-construction");
   run_expect_fail(bin, "--port 70000", "Invalid --port");
   run_expect_fail(bin, "--workers 0", "Invalid --workers");
+  run_expect_fail(bin, "--workers 33", "Invalid --workers");
+  run_expect_fail(bin, "--dim 0", "Invalid --dim");
+  run_expect_fail(bin, "--metric unknown_metric", "Invalid --metric");
+  run_expect_fail(bin, "--cache-size -1", "Invalid --cache-size");
+  run_expect_fail(bin, "--rate-limit -5", "Invalid --rate-limit");
+  run_expect_fail(bin, "--max-active-collections -1", "Invalid --max-active-collections");
+  run_expect_fail(bin, "--max-body-bytes 0", "Invalid NBASE_MAX_BODY_BYTES");
+  run_expect_fail(bin, "--max-body-bytes 67108865", "Invalid NBASE_MAX_BODY_BYTES");
+  run_expect_fail(bin, "--max-response-bytes 0", "Invalid NBASE_MAX_RESPONSE_BYTES");
+  run_expect_fail(bin, "--host \"\"", "Invalid --host");
+  run_expect_fail(bin, "--unknown-flag 1", "Unknown option");
 }
 
 int main(void) {
