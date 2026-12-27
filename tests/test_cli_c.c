@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -141,6 +142,98 @@ static void test_cli_full_workflow(const char *cli) {
   rm_rf(dir);
 }
 
+static void test_cli_compact_checkpoint_and_rebuild_lifecycle(const char *cli) {
+  char tpl[] = "/tmp/nbase-cli-lc-XXXXXX";
+  char *dir = mkdtemp(tpl);
+  CHECK(dir != NULL);
+
+  char cmd[1024];
+  char out[8192];
+  int rc = -1;
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 4 --metric euclidean --ef-construction 64", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  for (int i = 1; i <= 6; i++) {
+    snprintf(cmd, sizeof(cmd), "\"%s\" add \"%s\" %d %d,0,0,1", cli, dir, i, i);
+    CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  }
+  snprintf(cmd, sizeof(cmd), "\"%s\" set-meta \"%s\" 2 '{\"tier\":\"gold\",\"rank\":2}'", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" set-text \"%s\" 2 \"checkpoint compact lifecycle doc\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  /* Delete half the vectors to create tombstones */
+  for (int i = 3; i <= 5; i++) {
+    snprintf(cmd, sizeof(cmd), "\"%s\" delete \"%s\" %d", cli, dir, i);
+    CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  }
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"active_vectors\":3") != NULL);
+  CHECK(strstr(out, "\"tombstones\":3") != NULL);
+  CHECK(strstr(out, "\"total_slots\":6") != NULL);
+
+  /* Compact should eliminate tombstones and shrink total_slots while keeping records intact */
+  snprintf(cmd, sizeof(cmd), "\"%s\" compact \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "Compacted") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"active_vectors\":3") != NULL);
+  CHECK(strstr(out, "\"tombstones\":0") != NULL);
+  CHECK(strstr(out, "\"total_slots\":3") != NULL);
+  CHECK(strstr(out, "\"hnsw_active_nodes\":3") != NULL);
+  CHECK(strstr(out, "\"text_docs\":1") != NULL);
+
+  /* Checkpoint should truncate wal.nbw cleanly to its 64-byte header */
+  snprintf(cmd, sizeof(cmd), "\"%s\" checkpoint \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "Checkpointed WAL") != NULL);
+
+  char wal_path[512];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  struct stat st;
+  CHECK(stat(wal_path, &st) == 0);
+  CHECK(st.st_size == 64);
+
+  /* Rebuild with new ef_construction and verify data/meta/text/search integrity */
+  snprintf(cmd, sizeof(cmd), "\"%s\" rebuild \"%s\" --threads 2 --ef-construction 128", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"hnsw_ef_construction\":128") != NULL);
+  CHECK(strstr(out, "\"active_vectors\":3") != NULL);
+  CHECK(strstr(out, "\"tombstones\":0") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" get-meta \"%s\" 2", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "gold") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" get-text \"%s\" 2", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "checkpoint compact lifecycle doc") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" search \"%s\" 2,0,0,1 --k 1 --json", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"id\":2") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" search-text \"%s\" \"lifecycle\" --k 1 --json", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"id\":2") != NULL);
+
+  /* Invalid arg counts should fail cleanly */
+  snprintf(cmd, sizeof(cmd), "\"%s\" compact 2>&1", cli);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" checkpoint 2>&1", cli);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  rm_rf(dir);
+}
+
 static void test_cli_check_update_validation(const char *cli) {
   char cmd[512];
   char out[1024];
@@ -156,6 +249,7 @@ int main(void) {
     cli = "./nbase-cli";
   }
   test_cli_full_workflow(cli);
+  test_cli_compact_checkpoint_and_rebuild_lifecycle(cli);
   test_cli_check_update_validation(cli);
   if (g_failures > 0) {
     fprintf(stderr, "test_cli_c: %d failure(s)\n", g_failures);
