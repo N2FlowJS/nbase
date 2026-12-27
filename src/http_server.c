@@ -7234,6 +7234,10 @@ static void dispatch_request(
       }
     }
     if (strcmp(method, "GET") == 0) {
+      if (strcmp(tag_buf, "latest") != 0 && !nbase_upd_valid_tag(tag_buf)) {
+        send_error_json(c, 400, "invalid release tag");
+        return;
+      }
       nbase_update_info_t info;
       char err_buf[256];
       err_buf[0] = '\0';
@@ -7261,11 +7265,19 @@ static void dispatch_request(
     if (strcmp(method, "POST") == 0) {
       if (body && body_len > 0U) {
         nbase_json_t *root = NULL;
-        if (nbase_json_parse(body, body_len, &root) == NBASE_OK && root && root->type == NBASE_JSON_OBJECT) {
-          const nbase_json_t *jtag = nbase_json_obj_get(root, "tag");
-          if (jtag && jtag->type == NBASE_JSON_STRING && jtag->str[0] != '\0') {
-            snprintf(tag_buf, sizeof(tag_buf), "%s", jtag->str);
+        if (nbase_json_parse(body, body_len, &root) != NBASE_OK || !root || root->type != NBASE_JSON_OBJECT) {
+          nbase_json_free(root);
+          send_error_json(c, 400, "invalid JSON request body");
+          return;
+        }
+        const nbase_json_t *jtag = nbase_json_obj_get(root, "tag");
+        if (jtag != NULL) {
+          if (jtag->type != NBASE_JSON_STRING || jtag->str[0] == '\0') {
+            nbase_json_free(root);
+            send_error_json(c, 400, "invalid release tag");
+            return;
           }
+          snprintf(tag_buf, sizeof(tag_buf), "%s", jtag->str);
         }
         nbase_json_free(root);
       }

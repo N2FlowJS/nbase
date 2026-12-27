@@ -4380,6 +4380,24 @@ static void test_http_server_ef_construction_and_rebuild(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
+  /* Offline /api/admin/update input & method validation */
+  ASSERT_TRUE(http_req(port, "GET", "/api/admin/update?tag=../evil", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  ASSERT_TRUE(strstr(r.body, "invalid release tag") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "not-json", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "{\"tag\":123}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/update", NULL, "{\"tag\":\"../evil\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/admin/update", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
   test_rm_rf(tmpdir);
