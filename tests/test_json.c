@@ -135,8 +135,46 @@ static void test_json_fuzz_deterministic_resilience(void) {
   }
 }
 
+static void test_json_surrogate_and_roundtrip_escapes(void) {
+  /* Valid UTF-16 surrogate pair U+1F680 (rocket) and lone low surrogate rejection */
+  const char *sur_ok = "{\"icon\":\"\\uD83D\\uDE80\",\"lang\":\"Ti\\u1EBFng Vi\\u1EC7t\"}";
+  nbase_json_t *root = NULL;
+  ASSERT_STATUS(nbase_json_parse(sur_ok, strlen(sur_ok), &root), NBASE_OK);
+  const nbase_json_t *jicon = nbase_json_obj_get(root, "icon");
+  ASSERT_TRUE(jicon != NULL && jicon->type == NBASE_JSON_STRING);
+  ASSERT_TRUE(strcmp(jicon->str, "\xF0\x9F\x9A\x80") == 0);
+  const nbase_json_t *jlang = nbase_json_obj_get(root, "lang");
+  ASSERT_TRUE(jlang != NULL && strcmp(jlang->str, "Ti\xE1\xBA\xBFng Vi\xE1\xBB\x87t") == 0);
+  nbase_json_free(root);
+
+  nbase_json_t *bad = NULL;
+  ASSERT_STATUS(nbase_json_parse("\"\\uDC00\"", 8U, &bad), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(nbase_json_parse("\"\\uD800\\u0041\"", 14U, &bad), NBASE_ERR_INVALID_ARG);
+
+  /* Control character & UTF-8 escaping round-trip */
+  const char raw[] = "line1\b\f\n\r\t\"\\/\x01\x1f Ti\xE1\xBA\xBFng Vi\xE1\xBB\x87t";
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append_json_str(&sb, raw);
+  ASSERT_TRUE(!sb.oom);
+  ASSERT_TRUE(strstr(sb.data, "\\b\\f\\n\\r\\t\\\"\\\\/\\u0001\\u001f") != NULL);
+
+  nbase_json_t *rt = NULL;
+  ASSERT_STATUS(nbase_json_parse(sb.data, sb.len, &rt), NBASE_OK);
+  ASSERT_TRUE(rt != NULL && rt->type == NBASE_JSON_STRING);
+  ASSERT_TRUE(strcmp(rt->str, raw) == 0);
+  nbase_json_free(rt);
+  nbase_sbuf_free(&sb);
+
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append_json_str(&sb, NULL);
+  ASSERT_TRUE(!sb.oom && strcmp(sb.data, "\"\"") == 0);
+  nbase_sbuf_free(&sb);
+}
+
 void test_json_run(void) {
   RUN_TEST(test_json_parse_valid_and_escapes);
   RUN_TEST(test_json_rejects_malformed_and_deep_nesting);
   RUN_TEST(test_json_fuzz_deterministic_resilience);
+  RUN_TEST(test_json_surrogate_and_roundtrip_escapes);
 }
