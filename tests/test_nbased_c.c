@@ -188,6 +188,30 @@ static void test_nbased_studio_and_collections(const char *bin, const char *stud
   rm_rf(dir);
 }
 
+static void run_expect_fail(const char *bin, const char *args, const char *expect_substr) {
+  char cmd[512];
+  char out[1024];
+  snprintf(cmd, sizeof(cmd), "\"%s\" %s 2>&1", bin, args);
+  FILE *fp = popen(cmd, "r");
+  CHECK(fp != NULL);
+  if (!fp) return;
+  size_t n = fread(out, 1, sizeof(out) - 1, fp);
+  out[n] = '\0';
+  int st = pclose(fp);
+  int rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+  CHECK(rc != 0);
+  CHECK(strstr(out, expect_substr) != NULL);
+}
+
+static void test_nbased_invalid_flags(const char *bin) {
+  run_expect_fail(bin, "--ef-construction 0", "Invalid --ef-construction");
+  run_expect_fail(bin, "--ef-construction 100001", "Invalid --ef-construction");
+  run_expect_fail(bin, "--ef-construction abc", "Invalid --ef-construction");
+  run_expect_fail(bin, "--ef-construction", "Missing value for --ef-construction");
+  run_expect_fail(bin, "--port 70000", "Invalid --port");
+  run_expect_fail(bin, "--workers 0", "Invalid --workers");
+}
+
 int main(void) {
   const char *bin = getenv("NBASED_BIN");
   if (!bin || bin[0] == '\0') bin = "./nbased";
@@ -195,6 +219,7 @@ int main(void) {
   if (!studio_dir || studio_dir[0] == '\0') studio_dir = "studio";
 
   test_nbased_studio_and_collections(bin, studio_dir);
+  test_nbased_invalid_flags(bin);
   if (g_failures > 0) {
     fprintf(stderr, "test_nbased_c: %d failure(s)\n", g_failures);
     return 1;
