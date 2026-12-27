@@ -325,7 +325,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   )
 
-  if(NBASE_BUILD_DESKTOP)
+  if(NBASE_BUILD_DESKTOP AND NOT ANDROID)
     enable_language(CXX)
     set(NBASE_NUI_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../nui/include" CACHE PATH "Path to N2FlowJS/nui include directory")
     set(NBASE_HAS_NUI FALSE)
@@ -374,6 +374,8 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
         install(FILES assets/fonts/Prompt-Regular.ttf assets/fonts/Prompt-Bold.ttf DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts)
       endif()
     endif()
+  elseif(NBASE_BUILD_DESKTOP AND ANDROID)
+    message(STATUS "nbase-studio: skipped on Android target (desktop GTK3/Win32 only)")
   endif()
 endif()
 
