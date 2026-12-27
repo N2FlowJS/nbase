@@ -14,7 +14,8 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 
 ## Version, Diagnostics & Distance
 
-- `const char *nbase_version(void);` -> `"1.33.0"`
+- `const char *nbase_version(void);` -> `"1.35.52"`
+- `void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx);` — registers a callback invoked with startup/WAL-replay stage messages during DB open.
 - `const char *nbase_strerror(nbase_status_t status);`
 - `const char *nbase_simd_backend(void);` -> `"avx2+fma"`, `"neon"`, or `"scalar"`
 - `nbase_config_t nbase_config_default(uint32_t dim);` (`initial_capacity=64`, `enable_hnsw=true`, `hnsw_m=16`, `hnsw_ef_construction=200`, `hnsw_ef_search=50`, `cache_capacity=0`)
@@ -26,7 +27,8 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 ## Single-Partition Embedded DB (`nbase_db_t`)
 
 - **Lifecycle & WAL**:
-  - `nbase_create`, `nbase_open`, `nbase_open_mmap`, `nbase_open_wal`
+  - `nbase_create`, `nbase_open`, `nbase_open_mmap`, `nbase_open_wal`, `nbase_open_wal_fast`
+  - `nbase_open_wal_fast(dir_path, out_db, out_needs_hnsw_rebuild)` opens a WAL-backed DB without blocking on HNSW rebuild when a large uncheckpointed WAL is replayed, setting `*out_needs_hnsw_rebuild` when a subsequent rebuild is required.
   - `nbase_wal_enable`, `nbase_wal_checkpoint`, `nbase_save`, `nbase_close`
   - `nbase_open` rebuilds a corrupt HNSW index, or one whose node counts disagree with the vector store, from the active vectors and preserves the old file as `hnsw.nbi.corrupt.<pid>.<n>`. An index with an unsupported file version returns `NBASE_ERR_UNSUPPORTED` instead of being overwritten.
   - `nbase_save` writes an atomic per-file snapshot; when called on a non-WAL handle (`nbase_create`/`nbase_open`) targeting a directory with an uncheckpointed `wal.nbw` (`> 64` bytes), it resets that superseded `wal.nbw` to its 64-byte header (preserving `next_seq`) once all snapshot files succeed. For WAL-attached handles, use `nbase_wal_checkpoint` to persist snapshots and truncate the live WAL.
@@ -39,7 +41,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
   - `nbase_search`, `nbase_search_radius`, `nbase_search_radius_batch`, `nbase_find_similar`, `nbase_find_similar_radius`, `nbase_find_similar_radius_batch`, `nbase_find_similar_batch`, `nbase_search_batch`
   - `nbase_set_text`, `nbase_set_text_batch`, `nbase_get_text`, `nbase_get_text_batch`, `nbase_delete_text`, `nbase_delete_text_batch`, `nbase_search_text`, `nbase_search_text_batch`, `nbase_search_hybrid`, `nbase_search_hybrid_batch`
 - **Index Maintenance, Query Cache & Telemetry**:
-  - `nbase_rebuild_hnsw`, `nbase_rebuild_hnsw_mt`, `nbase_compact`
+  - `nbase_rebuild_hnsw`, `nbase_rebuild_hnsw_mt`, `nbase_rebuild_hnsw_ex(db, num_threads, ef_construction)`, `nbase_hnsw_ef_construction(db)`, `nbase_compact`
   - `nbase_cache_configure(db, max_entries)`, `nbase_cache_clear(db)`
   - `nbase_stats(db, &out_stats)` populates `dim`, `metric`, `active_vectors`, `total_slots`, `tombstones`, `mmap_backed`, `hnsw_*`, `text_docs`, `memory_bytes`, `cache_capacity`, `cache_entries`, `cache_hits`, `cache_misses`.
 
