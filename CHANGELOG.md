@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **GitHub Pages Landing & Docs (`docs/index.html`, `docs/docs.html`, `docs/fonts/`)**: Added a zero-dependency Light/Dark landing page matching `nflow v2.0`, rewrote `docs/docs.html` as a zero-dependency inline Markdown viewer (no Docsify, no CDN), and bundled offline `Prompt` fonts.
 
 ### Changed
+- **Shared `nui` Design System Integration (`CMakeLists.txt`, `apps/linux-studio/components/ui.hpp`, `apps/win-studio/components/ui.hpp`)**: Auto-detect sibling `../nui/include` (or `NBASE_NUI_INCLUDE_DIR`) when building `nbase-studio`; reuse `nui::gtk3::register_disk_fonts("nbase")` on Linux GTK3 and `nui_tokens.h` (`nui_palette_light()` / `nui_palette_dark()`) on Win32 while keeping standalone fallbacks intact for isolated CI builds.
 - **Documentation & Version Sync (`README.md`, `CONTRIBUTING.md`, `docs/`)**: Synchronized stale version references (`v1.24.0`, `v1.33.0`, `v1.35.20`) to `v1.35.52` (matching `project.conf`) and documented `nbase_open_wal_fast()`, `nbase_set_startup_stage_cb()`, `nbase_rebuild_hnsw_ex()`, and `nbase_hnsw_ef_construction()` in `README.md` and `docs/api-reference.md`.
 - **Benchmarks Documentation (`docs/benchmarks.md`)**: Recorded live Hugging Face Wikipedia multi-precision Recall@k results (200×384d MiniLM and EN/VI 1024d `qwen3-embedding:0.6b`).
 
