@@ -9,6 +9,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -4196,6 +4197,100 @@ static void test_http_server_embedded_studio(void) {
   nbase_close(db);
 }
 
+static void test_http_server_secondary_collection_fast_wal_bg_rebuild(void) {
+  char tmpdir[256];
+  ASSERT_TRUE(test_make_tmpdir(tmpdir, sizeof(tmpdir)));
+
+  /* Seed default DB and a secondary collection under collections/sec with >= 4 MiB dirty WAL */
+  nbase_config_t def_cfg = nbase_config_default(4U);
+  nbase_db_t *def_db = NULL;
+  ASSERT_STATUS(nbase_create(&def_cfg, &def_db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(def_db, tmpdir), NBASE_OK);
+  nbase_close(def_db);
+  def_db = NULL;
+
+  char cols_dir[300];
+  char sec_dir[320];
+  snprintf(cols_dir, sizeof(cols_dir), "%s/collections", tmpdir);
+  snprintf(sec_dir, sizeof(sec_dir), "%s/sec", cols_dir);
+  ASSERT_TRUE(mkdir(cols_dir, 0755) == 0);
+  ASSERT_TRUE(mkdir(sec_dir, 0755) == 0);
+
+  const uint32_t dim = 1024U;
+  const uint32_t n_unique = 16U;
+  const uint32_t reps = 66U; /* 66 * 16 * 4KiB > 4 MiB WAL */
+  nbase_config_t sec_cfg = nbase_config_default(dim);
+  nbase_db_t *sec_db = NULL;
+  ASSERT_STATUS(nbase_create(&sec_cfg, &sec_db), NBASE_OK);
+  float *vecs = calloc((size_t)n_unique * dim, sizeof(float));
+  uint64_t *ids = calloc(n_unique, sizeof(uint64_t));
+  ASSERT_TRUE(vecs != NULL && ids != NULL);
+  for (uint32_t i = 0U; i < n_unique; i++) {
+    ids[i] = (uint64_t)i + 1ULL;
+    vecs[(size_t)i * dim + (size_t)i] = 1.0f;
+  }
+  ASSERT_STATUS(nbase_wal_enable(sec_db, sec_dir), NBASE_OK);
+  ASSERT_STATUS(nbase_upsert_batch(sec_db, ids, vecs, 4U, dim, 2U), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_checkpoint(sec_db), NBASE_OK);
+  for (uint32_t r_idx = 0U; r_idx < reps; r_idx++) {
+    ASSERT_STATUS(nbase_upsert_batch(sec_db, ids, vecs, n_unique, dim, 2U), NBASE_OK);
+  }
+  nbase_close(sec_db);
+  sec_db = NULL;
+
+  /* Start HTTP server: coll_load_existing opens 'sec' fast & schedules bg_rebuild_loop */
+  nbase_db_t *open_def = NULL;
+  bool dummy_rb = false;
+  ASSERT_STATUS(nbase_open_wal_fast(tmpdir, &open_def, &dummy_rb), NBASE_OK);
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = tmpdir;
+  hcfg.max_active_collections = 4U;
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(open_def, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port != 0U);
+
+  http_resp_t r;
+  bool rebuilt = false;
+  struct timespec nap = {0, 10000000L}; /* 10ms */
+  for (int attempt = 0; attempt < 200; attempt++) {
+    ASSERT_TRUE(http_req(port, "GET", "/api/collections/sec/stats", NULL, NULL, &r));
+    ASSERT_EQ_I64(r.status, 200);
+    ASSERT_TRUE(strstr(r.body, "\"active_vectors\":16") != NULL);
+    if (strstr(r.body, "\"hnsw_active_nodes\":16") != NULL) {
+      free(r.body);
+      rebuilt = true;
+      break;
+    }
+    free(r.body);
+    nanosleep(&nap, NULL);
+  }
+  ASSERT_TRUE(rebuilt);
+
+  /* Search on secondary collection using HNSW returns ID 16 cleanly */
+  size_t qcap = 8192U;
+  char *qjson = malloc(qcap);
+  ASSERT_TRUE(qjson != NULL);
+  size_t off = (size_t)snprintf(qjson, qcap, "{\"query\":[");
+  for (uint32_t d = 0U; d < dim; d++) {
+    off += (size_t)snprintf(qjson + off, qcap - off, "%s%s", d > 0U ? "," : "", d == n_unique - 1U ? "1" : "0");
+  }
+  snprintf(qjson + off, qcap - off, "],\"k\":1,\"mode\":\"hnsw\"}");
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/sec/search", NULL, qjson, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":16") != NULL);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(open_def);
+  free(qjson);
+  free(vecs);
+  free(ids);
+  test_rm_rf(tmpdir);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_embedded_studio);
@@ -4227,4 +4322,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_meta_prefix_suffix_filters);
   RUN_TEST(test_http_server_include_flags_toggles_and_validation);
   RUN_TEST(test_http_server_import_export_edge_cases);
+  RUN_TEST(test_http_server_secondary_collection_fast_wal_bg_rebuild);
 }
