@@ -243,6 +243,41 @@ static void test_cli_check_update_validation(const char *cli) {
   CHECK(strstr(out, "invalid repository") != NULL);
 }
 
+static void test_cli_ef_construction_bounds(const char *cli) {
+  char tpl[] = "/tmp/nbase-cli-ef-XXXXXX";
+  char *dir = mkdtemp(tpl);
+  CHECK(dir != NULL);
+
+  char cmd[1024];
+  char out[2048];
+  int rc = -1;
+
+  const char *bad_vals[] = {"0", "100001", "abc", "-5"};
+  for (size_t i = 0; i < sizeof(bad_vals) / sizeof(bad_vals[0]); i++) {
+    snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --ef-construction %s 2>&1", cli, dir, bad_vals[i]);
+    CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+    CHECK(strstr(out, "Invalid --ef-construction") != NULL);
+  }
+  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --ef-construction 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --ef-construction 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"hnsw_ef_construction\":1") != NULL);
+
+  for (size_t i = 0; i < sizeof(bad_vals) / sizeof(bad_vals[0]); i++) {
+    snprintf(cmd, sizeof(cmd), "\"%s\" rebuild \"%s\" --ef-construction %s 2>&1", cli, dir, bad_vals[i]);
+    CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+    CHECK(strstr(out, "Invalid --ef-construction") != NULL);
+  }
+  snprintf(cmd, sizeof(cmd), "\"%s\" rebuild \"%s\" --ef-construction 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  rm_rf(dir);
+}
+
 int main(void) {
   const char *cli = getenv("NBASE_CLI_BIN");
   if (!cli || cli[0] == '\0') {
@@ -251,6 +286,7 @@ int main(void) {
   test_cli_full_workflow(cli);
   test_cli_compact_checkpoint_and_rebuild_lifecycle(cli);
   test_cli_check_update_validation(cli);
+  test_cli_ef_construction_bounds(cli);
   if (g_failures > 0) {
     fprintf(stderr, "test_cli_c: %d failure(s)\n", g_failures);
     return 1;
