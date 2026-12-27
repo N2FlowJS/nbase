@@ -29,6 +29,7 @@ struct Theme {
   COLORREF bg = RGB(243, 245, 248);
   COLORREF border = RGB(213, 220, 230);
   COLORREF white = RGB(255, 255, 255);
+  COLORREF surface_muted = RGB(248, 250, 252);
   COLORREF text = RGB(30, 41, 59);
   COLORREF muted = RGB(100, 116, 139);
   COLORREF green_bg = RGB(236, 253, 245);
@@ -106,6 +107,7 @@ struct Theme {
     const nui_palette_rgb_t p = dark ? nui_palette_dark() : nui_palette_light();
     bg = RGB(p.bg.r, p.bg.g, p.bg.b);
     white = RGB(p.surface.r, p.surface.g, p.surface.b);
+    surface_muted = RGB(p.surface_muted.r, p.surface_muted.g, p.surface_muted.b);
     border = RGB(p.border.r, p.border.g, p.border.b);
     text = RGB(p.text.r, p.text.g, p.text.b);
     muted = RGB(p.text_muted.r, p.text_muted.g, p.text_muted.b);
@@ -119,6 +121,7 @@ struct Theme {
     if (dark) {
       bg = RGB(11, 17, 32);
       white = RGB(17, 24, 39);
+      surface_muted = RGB(15, 23, 42);
       border = RGB(30, 41, 59);
       text = RGB(226, 232, 240);
       muted = RGB(148, 163, 184);
@@ -131,6 +134,7 @@ struct Theme {
     } else {
       bg = RGB(243, 245, 248);
       white = RGB(255, 255, 255);
+      surface_muted = RGB(248, 250, 252);
       border = RGB(213, 220, 230);
       text = RGB(30, 41, 59);
       muted = RGB(100, 116, 139);

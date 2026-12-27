@@ -126,7 +126,7 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     std::snprintf(slbl, sizeof(slbl), "Slot Utilization (%llu/%llu): %d%%",
                   static_cast<unsigned long long>(st.active_vectors),
                   static_cast<unsigned long long>(st.total_slots), slot_pct);
-    draw_bar(margin + 18, 326, clbl, hit_pct, s.theme.dark ? RGB(56, 189, 248) : s.theme.navy);
+    draw_bar(margin + 18, 326, clbl, hit_pct, s.theme.dark ? s.theme.navy_text : s.theme.primary);
     draw_bar(margin + 36 + bar_w, 326, slbl, slot_pct, RGB(5, 150, 105));
   }
 
