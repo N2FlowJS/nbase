@@ -437,6 +437,8 @@ nbase_status_t nbase_pdb_rerank_weighted(nbase_pdb_t *pdb, const nbase_result_t 
 nbase_status_t nbase_pdb_extract_relationships(nbase_pdb_t *pdb, uint32_t k_neighbors, float max_distance, const nbase_pdb_search_opts_t *opts, nbase_edge_t **out_edges, uint64_t *out_edge_count);
 nbase_status_t nbase_pdb_compact(nbase_pdb_t *pdb);
 nbase_status_t nbase_pdb_rebuild_hnsw_mt(nbase_pdb_t *pdb, uint32_t num_threads);
+nbase_status_t nbase_pdb_rebuild_hnsw_ex(nbase_pdb_t *pdb, uint32_t num_threads, uint32_t ef_construction);
+uint32_t nbase_pdb_hnsw_ef_construction(const nbase_pdb_t *pdb);
 nbase_status_t nbase_pdb_stats(nbase_pdb_t *pdb, nbase_pdb_stats_t *out_stats);
 
 /* --- Dynamic Online Clustered Vector Index (.nbcl) --- */

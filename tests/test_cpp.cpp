@@ -901,6 +901,9 @@ bool test_partitioned_database() {
 
   pdb.compact();
   pdb.rebuild_hnsw_mt(2U);
+  CPP_CHECK(pdb.hnsw_ef_construction() == cfg.hnsw_ef_construction);
+  pdb.rebuild_hnsw_ex(2U, 72U);
+  CPP_CHECK(pdb.hnsw_ef_construction() == 72U);
   pdb.save();
   nbase_pdb_stats_t pstats = pdb.stats();
   CPP_CHECK(pstats.total_vectors == 4ULL && pstats.eviction_count >= 1ULL);
@@ -908,6 +911,7 @@ bool test_partitioned_database() {
 
   nbase::PartitionedDatabase reopened = nbase::PartitionedDatabase::open(tmp.path() + "/pdb", cfg);
   CPP_CHECK(reopened.count() == 4ULL);
+  CPP_CHECK(reopened.hnsw_ef_construction() == 72U);
   return true;
 }
 

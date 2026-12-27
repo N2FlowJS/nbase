@@ -2477,6 +2477,93 @@ static void test_pdb_uint64_boundary_ids_eviction_and_reopen(void) {
   test_rm_rf(dir);
 }
 
+static void test_pdb_rebuild_hnsw_ex_and_ef_construction(void) {
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(NULL), 0ULL);
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(NULL, 2U, 64U), NBASE_ERR_INVALID_ARG);
+
+  char no_hnsw_dir[256];
+  ASSERT_TRUE(test_make_tmpdir(no_hnsw_dir, sizeof(no_hnsw_dir)));
+  nbase_pdb_config_t no_hnsw_cfg = nbase_pdb_config_default(4U);
+  no_hnsw_cfg.enable_hnsw = false;
+  nbase_pdb_t *no_hnsw = NULL;
+  ASSERT_STATUS(nbase_pdb_open(no_hnsw_dir, &no_hnsw_cfg, &no_hnsw), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(no_hnsw), 0ULL);
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(no_hnsw, 2U, 64U), NBASE_ERR_UNSUPPORTED);
+  ASSERT_STATUS(nbase_pdb_close(no_hnsw), NBASE_OK);
+  test_rm_rf(no_hnsw_dir);
+
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_pdb_config_t cfg = nbase_pdb_config_default(dim);
+  cfg.metric = NBASE_METRIC_COSINE;
+  cfg.partition_capacity = 3U;
+  cfg.max_active_partitions = 1U;
+  cfg.hnsw_m = 8U;
+  cfg.hnsw_ef_construction = 48U;
+  cfg.hnsw_ef_search = 24U;
+  cfg.seed = 20261227ULL;
+
+  nbase_pdb_t *pdb = NULL;
+  ASSERT_STATUS(nbase_pdb_open(dir, &cfg, &pdb), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 48ULL);
+
+  for (uint32_t i = 0U; i < 7U; i++) {
+    float v[4] = {(float)(i + 1U), (float)((i * 3U) % 5U), 1.0f, 0.25f * (float)i};
+    ASSERT_STATUS(nbase_pdb_add(pdb, (uint64_t)(i + 1U), v, dim), NBASE_OK);
+  }
+
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(pdb, 2U, 96U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 96ULL);
+
+  /* Rollover into new partition p_3 and verify it inherits ef_construction == 96 */
+  for (uint32_t i = 7U; i < 11U; i++) {
+    float v[4] = {(float)(i + 1U), (float)((i * 3U) % 5U), 1.0f, 0.25f * (float)i};
+    ASSERT_STATUS(nbase_pdb_add(pdb, (uint64_t)(i + 1U), v, dim), NBASE_OK);
+  }
+
+  nbase_pdb_stats_t pstats;
+  ASSERT_STATUS(nbase_pdb_stats(pdb, &pstats), NBASE_OK);
+  ASSERT_EQ_U64(pstats.total_vectors, 11ULL);
+  ASSERT_EQ_U64(pstats.total_partitions, 4ULL);
+  ASSERT_TRUE(pstats.eviction_count >= 1ULL);
+
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  /* Verify underlying partitions (both rebuilt p_0 and rolled-over p_3) persisted ef_construction == 96 */
+  for (uint32_t pid = 0U; pid < 4U; pid++) {
+    char part_dir[320];
+    snprintf(part_dir, sizeof(part_dir), "%s/p_%u", dir, pid);
+    nbase_db_t *part_db = NULL;
+    ASSERT_STATUS(nbase_open(part_dir, &part_db), NBASE_OK);
+    ASSERT_EQ_U64(nbase_hnsw_ef_construction(part_db), 96ULL);
+    nbase_close(part_db);
+  }
+
+  /* Reopen partitioned DB and verify manifest persistence + ef_construction == 0 preservation + search */
+  nbase_pdb_config_t reopen_cfg = nbase_pdb_config_default(dim);
+  ASSERT_STATUS(nbase_pdb_open(dir, &reopen_cfg, &pdb), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 96ULL);
+
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(pdb, 2U, 0U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 96ULL);
+
+  float q[4] = {10.0f, (float)((9U * 3U) % 5U), 1.0f, 0.25f * 9.0f};
+  nbase_pdb_search_opts_t sopts = nbase_pdb_search_opts_default();
+  sopts.search.mode = NBASE_SEARCH_HNSW;
+  sopts.search_all_partitions = true;
+  nbase_result_t hits[3];
+  uint32_t cnt = 0U;
+  ASSERT_STATUS(nbase_pdb_search(pdb, q, dim, 3U, &sopts, hits, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 3ULL);
+  ASSERT_EQ_U64(hits[0].id, 10ULL);
+
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+  test_rm_rf(dir);
+}
+
 void test_partitioned_run(void) {
   RUN_TEST(test_pdb_durable_eviction_and_partition_ids);
   RUN_TEST(test_pdb_batch_text_hybrid_and_cache_stats);
@@ -2500,4 +2587,5 @@ void test_partitioned_run(void) {
   RUN_TEST(test_pdb_meta_text_save_io_fault_and_corrupt_recovery);
   RUN_TEST(test_pdb_empty_partition_shrink_and_lru_eviction);
   RUN_TEST(test_pdb_uint64_boundary_ids_eviction_and_reopen);
+  RUN_TEST(test_pdb_rebuild_hnsw_ex_and_ef_construction);
 }

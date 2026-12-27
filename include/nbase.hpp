@@ -2754,6 +2754,14 @@ class PartitionedDatabase {
     detail::check(nbase_pdb_rebuild_hnsw_mt(pdb_, num_threads));
   }
 
+  void rebuild_hnsw_ex(uint32_t num_threads = 0U, uint32_t ef_construction = 0U) {
+    detail::check(nbase_pdb_rebuild_hnsw_ex(pdb_, num_threads, ef_construction));
+  }
+
+  uint32_t hnsw_ef_construction() const {
+    return nbase_pdb_hnsw_ef_construction(pdb_);
+  }
+
   nbase_pdb_stats_t stats() const {
     nbase_pdb_stats_t s{};
     detail::check(nbase_pdb_stats(pdb_, &s));

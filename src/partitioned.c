@@ -4092,25 +4092,48 @@ nbase_status_t nbase_pdb_compact(nbase_pdb_t *pdb) {
   return st;
 }
 
-nbase_status_t nbase_pdb_rebuild_hnsw_mt(nbase_pdb_t *pdb, uint32_t num_threads) {
+nbase_status_t nbase_pdb_rebuild_hnsw_ex(nbase_pdb_t *pdb, uint32_t num_threads, uint32_t ef_construction) {
   if (!pdb) {
     return NBASE_ERR_INVALID_ARG;
   }
   pthread_mutex_lock(&pdb->mu);
+  if (!pdb->cfg.enable_hnsw) {
+    pthread_mutex_unlock(&pdb->mu);
+    return NBASE_ERR_UNSUPPORTED;
+  }
   nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < pdb->part_count; i++) {
     st = pdb_load_partition(pdb, pdb->parts[i]);
     if (st != NBASE_OK) {
       break;
     }
-    st = nbase_rebuild_hnsw_mt(pdb->parts[i]->db, num_threads);
+    st = nbase_rebuild_hnsw_ex(pdb->parts[i]->db, num_threads, ef_construction);
     if (st != NBASE_OK) {
       break;
     }
     pdb->parts[i]->dirty = true;
   }
+  if (st == NBASE_OK && ef_construction > 0U && pdb->cfg.hnsw_ef_construction != ef_construction) {
+    pdb->cfg.hnsw_ef_construction = ef_construction;
+    pdb->manifest_dirty = true;
+  }
   pthread_mutex_unlock(&pdb->mu);
   return st;
+}
+
+nbase_status_t nbase_pdb_rebuild_hnsw_mt(nbase_pdb_t *pdb, uint32_t num_threads) {
+  return nbase_pdb_rebuild_hnsw_ex(pdb, num_threads, 0U);
+}
+
+uint32_t nbase_pdb_hnsw_ef_construction(const nbase_pdb_t *pdb) {
+  if (!pdb) {
+    return 0U;
+  }
+  nbase_pdb_t *mutable_pdb = (nbase_pdb_t *)(uintptr_t)pdb;
+  pthread_mutex_lock(&mutable_pdb->mu);
+  uint32_t ef = pdb->cfg.enable_hnsw ? pdb->cfg.hnsw_ef_construction : 0U;
+  pthread_mutex_unlock(&mutable_pdb->mu);
+  return ef;
 }
 
 nbase_status_t nbase_pdb_stats(nbase_pdb_t *pdb, nbase_pdb_stats_t *out_stats) {
