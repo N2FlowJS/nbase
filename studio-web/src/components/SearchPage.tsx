@@ -7,6 +7,7 @@ import { Button, MetadataView } from "./ui";
 
 export type SearchMode = "vector" | "text" | "hybrid" | "similar";
 export type SearchEngineMode = "auto" | "exact" | "hnsw";
+export type SearchRerankMethod = "off" | "standard" | "diversity" | "weighted";
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -54,6 +55,9 @@ interface SearchPageProps {
   searchEfSearch: string;
   searchSkipCache: boolean;
   searchRrfK: string;
+  searchRerankMethod: SearchRerankMethod;
+  searchRerankLambda: string;
+  searchRerankWeights: string;
   searchResults: VectorRecord[];
   searchMs: number | null;
   copiedKey: string;
@@ -69,6 +73,9 @@ interface SearchPageProps {
   onEfSearchChange: (v: string) => void;
   onSkipCacheChange: (v: boolean) => void;
   onRrfKChange: (v: string) => void;
+  onRerankMethodChange: (m: SearchRerankMethod) => void;
+  onRerankLambdaChange: (v: string) => void;
+  onRerankWeightsChange: (v: string) => void;
   onSubmit: (e: React.FormEvent) => void;
   onCopy: (key: string, text: string) => void;
   onInspect: (v: VectorRecord) => void;
@@ -97,6 +104,9 @@ export function SearchPage(props: SearchPageProps) {
     searchEfSearch,
     searchSkipCache,
     searchRrfK,
+    searchRerankMethod,
+    searchRerankLambda,
+    searchRerankWeights,
     searchResults,
     searchMs,
     copiedKey,
@@ -112,6 +122,9 @@ export function SearchPage(props: SearchPageProps) {
     onEfSearchChange,
     onSkipCacheChange,
     onRrfKChange,
+    onRerankMethodChange,
+    onRerankLambdaChange,
+    onRerankWeightsChange,
     onSubmit,
     onCopy,
     onInspect,
@@ -343,6 +356,63 @@ export function SearchPage(props: SearchPageProps) {
                   Skip cache
                 </label>
               </div>
+              {searchMode === "vector" && (
+                <div className="mt-3 border-t border-slate-200 pt-3">
+                  <div className="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Reranking (vector search only)
+                  </div>
+                  <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <label className="block min-w-0">
+                      <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                        Method
+                      </span>
+                      <select
+                        value={searchRerankMethod}
+                        onChange={(e) => onRerankMethodChange(e.target.value as SearchRerankMethod)}
+                        title="Reranking method"
+                        className="w-full min-w-0 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                      >
+                        <option value="off">Off</option>
+                        <option value="standard">Standard</option>
+                        <option value="diversity">Diversity (MMR)</option>
+                        <option value="weighted">Weighted</option>
+                      </select>
+                    </label>
+                    {searchRerankMethod === "diversity" && (
+                      <label className="block min-w-0">
+                        <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                          Diversity balance
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={1}
+                          step="0.05"
+                          value={searchRerankLambda}
+                          onChange={(e) => onRerankLambdaChange(e.target.value)}
+                          placeholder="0..1 (default 0.5)"
+                          title="Rerank lambda (0-1)"
+                          className="w-full min-w-0 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                        />
+                      </label>
+                    )}
+                    {searchRerankMethod === "weighted" && (
+                      <label className="block min-w-0 sm:col-span-2">
+                        <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                          Rerank weights JSON
+                        </span>
+                        <input
+                          value={searchRerankWeights}
+                          onChange={(e) => onRerankWeightsChange(e.target.value)}
+                          placeholder='{"priority": 0.5}'
+                          title="Rerank weights JSON"
+                          className="w-full min-w-0 rounded border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

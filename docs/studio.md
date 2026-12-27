@@ -69,7 +69,8 @@ Security defaults are intentionally local-only. Before exposing Studio beyond `1
 - NDJSON export of selected vectors, of every vector matching the current metadata filter, or of the full database, with streamed downloads where the browser supports the File System Access API.
 - Validated NDJSON import with duplicate-ID checks, add/upsert modes, and a configurable worker-thread count (`?threads`, `0` = auto).
 - Vector, BM25 text, hybrid, metadata, and similarity search with server-applied metadata `filters` (JSON object or condition array), with metadata and searchable text shown together in each result row when enabled. Search validates `k` as an integer in 1..10,000 before sending, rejects invalid filter JSON client-side, and includes `maxDistance` only for vector and similarity modes.
-- Advanced search engine options for vector, hybrid, and similarity modes: engine mode (`auto`/`exact`/`hnsw`), optional `efSearch` (integer 1..100,000), `skipCache`, and hybrid `rrfK` (finite number > 0). Blank `efSearch`/`rrfK` fields are omitted from the request, invalid values are rejected client-side before sending, and text search hides and omits these options.
+- Advanced search engine options: engine mode (`auto`/`exact`/`hnsw`), optional `efSearch` (integer 1..100,000), `skipCache`, and hybrid `rrfK` (finite number > 0). Blank `efSearch`/`rrfK` fields are omitted from the request, invalid values are rejected client-side before sending, and text search hides and omits these options.
+- Vector-search-only reranking controls: method `standard`, `diversity` (MMR with optional `rerankLambda` in 0..1, blank omitted), or `weighted` (non-empty `rerankWeights` JSON object mapping fields to finite numbers, at most 1,024 fields). Selecting Off or using text, hybrid, or similarity modes hides and omits all rerank fields; invalid lambda or weights are rejected client-side before sending.
 - Paginated metadata search with offset/page-size controls and a result pager.
 - Find-similar for a single row through `POST /api/vectors/:id/similar` and for up to 1,000 selected IDs through `POST /api/search/similar`, both honouring metadata filters, distance metric, maximum distance, search mode, `efSearch`, `skipCache`, optional metadata (`includeMetadata`) and searchable text (`includeText`) and vectors in results; batch find-similar also forwards the selected worker-thread count (`threads`, `0` = auto).
 - Delete by metadata filter through `POST /api/vectors/delete`, alongside ID-based deletion. The confirmation dialog previews how many vectors match the current filter through `POST /api/vectors/count` and refreshes the count as the filter is edited.
@@ -158,14 +159,14 @@ ctest --test-dir /tmp/nbase-release -R docker_backup_suite --output-on-failure
 
 ## Native Desktop Studios (Linux GTK3 & Windows Win32)
 
-In addition to the embedded **Web Studio** served directly by `nbased` (React + TypeScript + Tailwind SPA embedded in `src/studio_assets.gen.h`), `nbase` ships two pure native desktop applications with **no WebView**:
+In addition to the **Web Studio** served directly by `nbased` from the on-disk `studio/` bundle (React + TypeScript + Tailwind SPA), `nbase` ships two pure native desktop applications with **no WebView**:
 
 - **Linux Native Studio (`apps/linux-studio/`)** — modular C++17 GTK3 app with `Overview`, `Collections`, `Vectors`, `Search`, and `Configuration` tabs.
 - **Windows Native Studio (`apps/win-studio/`)** — modular Win32 GDI Unicode app built with MSVC / MinGW-w64 (`nbase-studio.exe`), using owner-drawn result cards and `CreateFontW`.
 
 ### Shared Desktop Capabilities
 
-- **Offline `Prompt` typography**: `Prompt-Regular.ttf` and `Prompt-Bold.ttf` are bundled locally into Web Studio (`@font-face` + `src/studio_assets.gen.h`) and registered via Fontconfig on Linux (`${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`) with zero CDN dependency.
+- **Offline `Prompt` typography**: `Prompt-Regular.ttf` and `Prompt-Bold.ttf` are bundled locally into Web Studio (`studio/fonts/`, `@font-face`) and registered via Fontconfig on Linux (`${CMAKE_INSTALL_DATAROOTDIR}/nbase/fonts`) with zero CDN dependency.
 - **Light / Dark theme toggle**: Available in the header across Web, Linux GTK3 (`nb-dark` CSS), and Win32 Native (`Theme::set_dark`).
 - **Overview KPIs & index stats**: Matches Web Studio with 4 KPI cards (`Active Vectors`, `Dimensions`, `Memory Footprint`, `Text Documents`), `HNSW Nodes` / `HNSW Deleted` / `Cache Capacity`, plus Cache Hit Rate & Slot Utilization progress bars.
 - **Multi-model OpenAI-compatible `/embeddings`**: Configured via `apps/studio_embeddings.hpp` (`curl` on Linux, `WinHTTP` on Windows) and persisted in `<data_dir>/embeddings.tsv`. Both desktop Search tabs support switching between `BM25 Text` and `Vector (Embed)` modes using any saved model (e.g. Ollama `qwen3-embedding:0.6b` or Docker Model Runner).

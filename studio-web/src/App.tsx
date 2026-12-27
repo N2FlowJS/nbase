@@ -13,7 +13,7 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OverviewPage } from "./components/OverviewPage";
 import { PageHeading } from "./components/PageHeading";
-import { SearchEngineMode, SearchMode, SearchPage } from "./components/SearchPage";
+import { SearchEngineMode, SearchMode, SearchPage, SearchRerankMethod } from "./components/SearchPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { TabBar } from "./components/TabBar";
 import { Toast } from "./components/Toast";
@@ -42,7 +42,9 @@ import {
   pageFromHash,
   parseMaxDistance,
   parseOptionalIntegerInRange,
+  parseOptionalNumberInRange,
   parseOptionalPositiveNumber,
+  parseRerankWeights,
   parseSearchFilters,
   validateSearchK,
 } from "./lib/helpers";
@@ -100,6 +102,9 @@ export default function App() {
   const [searchEfSearch, setSearchEfSearch] = useState("");
   const [searchSkipCache, setSearchSkipCache] = useState(false);
   const [searchRrfK, setSearchRrfK] = useState("");
+  const [searchRerankMethod, setSearchRerankMethod] = useState<SearchRerankMethod>("off");
+  const [searchRerankLambda, setSearchRerankLambda] = useState("0.5");
+  const [searchRerankWeights, setSearchRerankWeights] = useState("");
   const [searchResults, setSearchResults] = useState<VectorRecord[]>([]);
   const [searchMs, setSearchMs] = useState<number | null>(null);
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModelConfig[]>(loadEmbeddingModels);
@@ -421,6 +426,16 @@ export default function App() {
         if (searchMode === "hybrid") {
           const rrfK = parseOptionalPositiveNumber(searchRrfK, "rrfK");
           if (rrfK !== undefined) extra.rrfK = rrfK;
+        }
+      }
+      if (searchMode === "vector" && searchRerankMethod !== "off") {
+        extra.rerank = true;
+        extra.rerankingMethod = searchRerankMethod;
+        if (searchRerankMethod === "diversity") {
+          const lambda = parseOptionalNumberInRange(searchRerankLambda, "rerankLambda", 0, 1);
+          if (lambda !== undefined) extra.rerankLambda = lambda;
+        } else if (searchRerankMethod === "weighted") {
+          extra.rerankWeights = parseRerankWeights(searchRerankWeights);
         }
       }
 
@@ -748,6 +763,9 @@ export default function App() {
             searchEfSearch={searchEfSearch}
             searchSkipCache={searchSkipCache}
             searchRrfK={searchRrfK}
+            searchRerankMethod={searchRerankMethod}
+            searchRerankLambda={searchRerankLambda}
+            searchRerankWeights={searchRerankWeights}
             searchResults={searchResults}
             searchMs={searchMs}
             copiedKey={copiedKey}
@@ -763,6 +781,9 @@ export default function App() {
             onEfSearchChange={setSearchEfSearch}
             onSkipCacheChange={setSearchSkipCache}
             onRrfKChange={setSearchRrfK}
+            onRerankMethodChange={setSearchRerankMethod}
+            onRerankLambdaChange={setSearchRerankLambda}
+            onRerankWeightsChange={setSearchRerankWeights}
             onSubmit={handleSearch}
             onCopy={copyText}
             onInspect={setInspectVec}

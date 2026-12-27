@@ -103,3 +103,50 @@ export function parseOptionalPositiveNumber(text: string, name: string): number 
   }
   return value;
 }
+
+export function parseOptionalNumberInRange(
+  text: string,
+  name: string,
+  min: number,
+  max: number
+): number | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`${name} must be a finite number in ${min}..${max}.`);
+  }
+  return value;
+}
+
+export function parseRerankWeights(text: string): Record<string, number> {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw new Error("Rerank weights must be a non-empty JSON object.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Rerank weights must be valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Rerank weights must be a JSON object.");
+  }
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length === 0) {
+    throw new Error("Rerank weights must be a non-empty JSON object.");
+  }
+  if (entries.length > 1024) {
+    throw new Error("Rerank weights may contain at most 1024 fields.");
+  }
+  for (const [field, weight] of entries) {
+    if (!field) {
+      throw new Error("Rerank weight field names must be non-empty.");
+    }
+    if (typeof weight !== "number" || !Number.isFinite(weight)) {
+      throw new Error("Rerank weights must map field names to finite numbers.");
+    }
+  }
+  return parsed as Record<string, number>;
+}
