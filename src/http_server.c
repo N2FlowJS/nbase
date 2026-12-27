@@ -1150,7 +1150,7 @@ static void handle_stats(const http_conn_t *c) {
       "{\"success\":true,\"dim\":%u,\"metric\":\"%s\","
       "\"active_vectors\":%llu,\"total_slots\":%llu,\"tombstones\":%llu,"
       "\"mmap_backed\":%s,\"hnsw_enabled\":%s,\"hnsw_max_level\":%d,"
-      "\"hnsw_active_nodes\":%llu,\"hnsw_deleted_nodes\":%llu,\"text_docs\":%llu,"
+      "\"hnsw_active_nodes\":%llu,\"hnsw_deleted_nodes\":%llu,\"hnsw_ef_construction\":%u,\"text_docs\":%llu,"
       "\"memory_bytes\":%llu,\"cache_capacity\":%u,\"cache_entries\":%u,"
       "\"cache_hits\":%llu,\"cache_misses\":%llu,"
       "\"search_p50_us\":%llu,\"search_p95_us\":%llu,\"search_p99_us\":%llu}",
@@ -1164,6 +1164,7 @@ static void handle_stats(const http_conn_t *c) {
       st_val.hnsw_max_level,
       (unsigned long long)st_val.hnsw_active_nodes,
       (unsigned long long)st_val.hnsw_deleted_nodes,
+      nbase_hnsw_ef_construction(c->db),
       (unsigned long long)st_val.text_docs,
       (unsigned long long)st_val.memory_bytes,
       st_val.cache_capacity,
@@ -6545,6 +6546,10 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
   if (!jcache) {
     jcache = nbase_json_obj_get(root, "cache_size");
   }
+  const nbase_json_t *jefcon = nbase_json_obj_get(root, "efConstruction");
+  if (!jefcon) {
+    jefcon = nbase_json_obj_get(root, "ef_construction");
+  }
 
   if (!jname || jname->type != NBASE_JSON_STRING || !coll_name_valid(jname->str)) {
     nbase_json_free(root);
@@ -6577,6 +6582,15 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
     }
   }
 
+  uint64_t ef_con = 0ULL;
+  if (jefcon) {
+    if (!parse_json_u64(jefcon, &ef_con) || ef_con == 0ULL || ef_con > 100000ULL) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid efConstruction (must be 1..100000)");
+      return;
+    }
+  }
+
   char name_buf[65];
   snprintf(name_buf, sizeof(name_buf), "%s", jname->str);
   nbase_json_free(root);
@@ -6591,6 +6605,9 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
 
   nbase_config_t cfg = nbase_config_default((uint32_t)dim64);
   cfg.metric = metric;
+  if (ef_con > 0ULL) {
+    cfg.hnsw_ef_construction = (uint32_t)ef_con;
+  }
   nbase_db_t *cdb = NULL;
   nbase_status_t st = nbase_create(&cfg, &cdb);
   if (st != NBASE_OK) {
@@ -7081,11 +7098,52 @@ static void dispatch_request(
     return;
   }
   if (strcmp(method, "POST") == 0 && strcmp(path, "/api/admin/rebuild") == 0) {
-    nbase_status_t st = nbase_rebuild_hnsw_mt(c->db, srv->num_workers);
+    uint32_t threads = srv->num_workers;
+    uint32_t ef_con = 0U;
+    if (body && body_len > 0U) {
+      nbase_json_t *root = NULL;
+      if (nbase_json_parse(body, body_len, &root) != NBASE_OK || !root || root->type != NBASE_JSON_OBJECT) {
+        nbase_json_free(root);
+        send_error_json(c, 400, "invalid JSON request body");
+        return;
+      }
+      const nbase_json_t *jef = nbase_json_obj_get(root, "efConstruction");
+      if (!jef) {
+        jef = nbase_json_obj_get(root, "ef_construction");
+      }
+      if (jef != NULL) {
+        uint64_t v = 0ULL;
+        if (!parse_json_u64(jef, &v) || v == 0ULL || v > 100000ULL) {
+          nbase_json_free(root);
+          send_error_json(c, 400, "invalid efConstruction (must be 1..100000)");
+          return;
+        }
+        ef_con = (uint32_t)v;
+      }
+      const nbase_json_t *jthr = nbase_json_obj_get(root, "threads");
+      if (!jthr) {
+        jthr = nbase_json_obj_get(root, "num_threads");
+      }
+      if (jthr != NULL) {
+        uint64_t v = 0ULL;
+        if (!parse_json_u64(jthr, &v) || v == 0ULL || v > 64ULL) {
+          nbase_json_free(root);
+          send_error_json(c, 400, "invalid threads (must be 1..64)");
+          return;
+        }
+        threads = (uint32_t)v;
+      }
+      nbase_json_free(root);
+    }
+    nbase_status_t st = nbase_rebuild_hnsw_ex(c->db, threads, ef_con);
     if (st != NBASE_OK) {
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
     } else {
-      send_json_response(c, 200, "{\"success\":true}", 16U);
+      char resp_buf[96];
+      int rlen = snprintf(resp_buf, sizeof(resp_buf),
+                          "{\"success\":true,\"hnsw_ef_construction\":%u}",
+                          nbase_hnsw_ef_construction(c->db));
+      send_json_response(c, 200, resp_buf, (rlen > 0) ? (size_t)rlen : 16U);
     }
     return;
   }

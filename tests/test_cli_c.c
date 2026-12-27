@@ -57,8 +57,12 @@ static void test_cli_full_workflow(const char *cli) {
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
   CHECK(strstr(out, "nbase-cli") != NULL);
 
-  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --metric cosine", cli, dir);
+  snprintf(cmd, sizeof(cmd), "\"%s\" init \"%s\" --dim 3 --metric cosine --ef-construction 100", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"hnsw_ef_construction\":100") != NULL);
 
   snprintf(cmd, sizeof(cmd), "\"%s\" add \"%s\" 1 1,0,0", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
@@ -123,9 +127,16 @@ static void test_cli_full_workflow(const char *cli) {
   snprintf(cmd, sizeof(cmd), "\"%s\" delete-meta \"%s\" 1", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
 
+  snprintf(cmd, sizeof(cmd), "\"%s\" rebuild \"%s\" --threads 2 --ef-construction 160", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
   snprintf(cmd, sizeof(cmd), "\"%s\" info \"%s\"", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"hnsw_ef_construction\":160") != NULL);
   CHECK(strstr(out, "3") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" rebuild \"%s\" --ef-construction 0 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
 
   rm_rf(dir);
 }

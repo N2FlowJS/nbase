@@ -4291,6 +4291,85 @@ static void test_http_server_secondary_collection_fast_wal_bg_rebuild(void) {
   test_rm_rf(tmpdir);
 }
 
+static void test_http_server_ef_construction_and_rebuild(void) {
+  char tmpdir[256];
+  ASSERT_TRUE(test_make_tmpdir(tmpdir, sizeof(tmpdir)));
+
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.metric = NBASE_METRIC_COSINE;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, tmpdir), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = tmpdir;
+
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  http_resp_t r;
+  ASSERT_TRUE(http_req(port, "GET", "/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":200") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"fast\",\"dim\":4,\"metric\":\"cosine\",\"efConstruction\":80}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/fast/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":80") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"bad_ef\",\"dim\":4,\"efConstruction\":0}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/fast/vectors", NULL,
+                       "{\"vectors\":[{\"id\":1,\"vector\":[1,0,0,0]},{\"id\":2,\"vector\":[0,1,0,0]}]}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/fast/admin/rebuild", NULL,
+                       "{\"efConstruction\":160,\"threads\":2}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":160") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/fast/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hnsw_ef_construction\":160") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/fast/search", NULL,
+                       "{\"query\":[1,0,0,0],\"k\":1,\"mode\":\"hnsw\"}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"id\":1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"efConstruction\":0}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "{\"threads\":999}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/admin/rebuild", NULL, "not-json", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+  test_rm_rf(tmpdir);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_embedded_studio);
@@ -4323,4 +4402,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_include_flags_toggles_and_validation);
   RUN_TEST(test_http_server_import_export_edge_cases);
   RUN_TEST(test_http_server_secondary_collection_fast_wal_bg_rebuild);
+  RUN_TEST(test_http_server_ef_construction_and_rebuild);
 }

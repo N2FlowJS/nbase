@@ -72,7 +72,7 @@ static void print_usage(const char *prog) {
       "  version\n"
       "  check-update [--json] [--repo <owner/name>]\n"
       "  update [--check] [--yes] [--repo <owner/name>]\n"
-      "  init <dir> --dim <D> [--metric <M>] [--no-hnsw]\n"
+      "  init <dir> --dim <D> [--metric <M>] [--ef-construction <EF>] [--no-hnsw]\n"
       "  info <dir>\n"
       "  add <dir> <id> <v0,v1,...>\n"
       "  upsert <dir> <id> <v0,v1,...>\n"
@@ -111,7 +111,7 @@ static void print_usage(const char *prog) {
       "  search-text-batch <dir> <file.ndjson|-> [--k <K>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
       "  search-hybrid <dir> <q0,q1,...|-> <query_text> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]\n"
       "  search-hybrid-batch <dir> <file.ndjson|-> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]\n"
-      "  rebuild <dir> [--threads <T>]\n"
+      "  rebuild <dir> [--threads <T>] [--ef-construction <EF>]\n"
       "  compact <dir>\n"
       "  checkpoint <dir>\n"
       "  import <dir> <file.ndjson|-> [--upsert] [--threads <T>]\n"
@@ -1097,6 +1097,7 @@ int main(int argc, char **argv) {
     uint32_t dim = 0U;
     nbase_metric_t metric = NBASE_METRIC_EUCLIDEAN;
     bool enable_hnsw = true;
+    uint32_t ef_construction = 200U;
 
     for (int i = 3; i < argc; i++) {
       if (strcmp(argv[i], "--no-hnsw") == 0) {
@@ -1109,6 +1110,11 @@ int main(int argc, char **argv) {
       } else if (strcmp(argv[i], "--metric") == 0 && i + 1 < argc) {
         if (!parse_metric(argv[++i], &metric)) {
           fprintf(stderr, "Invalid --metric\n");
+          return 1;
+        }
+      } else if (strcmp(argv[i], "--ef-construction") == 0 && i + 1 < argc) {
+        if (!parse_u32(argv[++i], &ef_construction) || ef_construction == 0U || ef_construction > 100000U) {
+          fprintf(stderr, "Invalid --ef-construction (must be 1..100000)\n");
           return 1;
         }
       } else {
@@ -1125,6 +1131,7 @@ int main(int argc, char **argv) {
     nbase_config_t cfg = nbase_config_default(dim);
     cfg.metric = metric;
     cfg.enable_hnsw = enable_hnsw;
+    cfg.hnsw_ef_construction = ef_construction;
     nbase_db_t *db = NULL;
     nbase_status_t st = nbase_create(&cfg, &db);
     if (st == NBASE_OK) {
@@ -1152,6 +1159,7 @@ int main(int argc, char **argv) {
     }
     nbase_stats_t s;
     st = nbase_stats(db, &s);
+    uint32_t ef_con = nbase_hnsw_ef_construction(db);
     nbase_close(db);
     if (st != NBASE_OK) {
       fprintf(stderr, "stats failed: %s\n", nbase_strerror(st));
@@ -1159,7 +1167,7 @@ int main(int argc, char **argv) {
     }
     printf(
         "{\"dim\":%u,\"metric\":\"%s\",\"active_vectors\":%llu,\"total_slots\":%llu,"
-        "\"tombstones\":%llu,\"hnsw_enabled\":%s,\"hnsw_max_level\":%d,\"hnsw_active_nodes\":%llu,"
+        "\"tombstones\":%llu,\"hnsw_enabled\":%s,\"hnsw_max_level\":%d,\"hnsw_active_nodes\":%llu,\"hnsw_ef_construction\":%u,"
         "\"text_docs\":%llu,\"memory_bytes\":%llu,"
         "\"cache_capacity\":%u,\"cache_entries\":%u,\"cache_hits\":%llu,\"cache_misses\":%llu}\n",
         s.dim,
@@ -1170,6 +1178,7 @@ int main(int argc, char **argv) {
         s.hnsw_enabled ? "true" : "false",
         s.hnsw_max_level,
         (unsigned long long)s.hnsw_active_nodes,
+        ef_con,
         (unsigned long long)s.text_docs,
         (unsigned long long)s.memory_bytes,
         s.cache_capacity,
@@ -4391,10 +4400,16 @@ int main(int argc, char **argv) {
       return 1;
     }
     uint32_t threads = 0U;
+    uint32_t ef_construction = 0U;
     for (int i = 3; i < argc; i++) {
       if (strcmp(argv[i], "--threads") == 0 && i + 1 < argc) {
         if (!parse_u32(argv[++i], &threads) || threads > 64U) {
           fprintf(stderr, "Invalid --threads\n");
+          return 1;
+        }
+      } else if (strcmp(argv[i], "--ef-construction") == 0 && i + 1 < argc) {
+        if (!parse_u32(argv[++i], &ef_construction) || ef_construction == 0U || ef_construction > 100000U) {
+          fprintf(stderr, "Invalid --ef-construction (must be 1..100000)\n");
           return 1;
         }
       } else {
@@ -4405,7 +4420,7 @@ int main(int argc, char **argv) {
     nbase_db_t *db = NULL;
     nbase_status_t st = nbase_open(argv[2], &db);
     if (st == NBASE_OK) {
-      st = nbase_rebuild_hnsw_mt(db, threads);
+      st = nbase_rebuild_hnsw_ex(db, threads, ef_construction);
     }
     if (st == NBASE_OK) {
       st = nbase_save(db, argv[2]);

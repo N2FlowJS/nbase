@@ -447,6 +447,72 @@ static void test_hnsw_batched_cosine_and_metric_override_recall(void) {
   free(live_ids);
 }
 
+static void test_hnsw_ef_construction_config_and_rebuild_ex(void) {
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(NULL), 0ULL);
+  ASSERT_STATUS(nbase_rebuild_hnsw_ex(NULL, 2U, 100U), NBASE_ERR_INVALID_ARG);
+
+  nbase_config_t no_hnsw_cfg = nbase_config_default(8U);
+  no_hnsw_cfg.enable_hnsw = false;
+  nbase_db_t *no_hnsw = NULL;
+  ASSERT_STATUS(nbase_create(&no_hnsw_cfg, &no_hnsw), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(no_hnsw), 0ULL);
+  ASSERT_STATUS(nbase_rebuild_hnsw_ex(no_hnsw, 2U, 100U), NBASE_ERR_UNSUPPORTED);
+  nbase_close(no_hnsw);
+
+  const uint32_t count = 400U;
+  const uint32_t dim = 16U;
+  const uint32_t k = 10U;
+  float *vecs = malloc((size_t)count * (size_t)dim * sizeof(float));
+  uint64_t *ids = malloc((size_t)count * sizeof(uint64_t));
+  ASSERT_TRUE(vecs != NULL && ids != NULL);
+  test_fill_vectors(vecs, count, dim, 7711ULL);
+
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.seed = 909ULL;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(db), 200ULL);
+
+  for (uint32_t i = 0U; i < count; i++) {
+    ids[i] = 1000ULL + (uint64_t)i;
+  }
+  ASSERT_STATUS(nbase_add_batch(db, ids, vecs, count, dim, 2U), NBASE_OK);
+
+  ASSERT_STATUS(nbase_rebuild_hnsw_ex(db, 2U, 100U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(db), 100ULL);
+
+  /* ef_construction == 0 preserves existing ef_construction */
+  ASSERT_STATUS(nbase_rebuild_hnsw_ex(db, 0U, 0U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(db), 100ULL);
+
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+  nbase_close(db);
+
+  nbase_db_t *reopened = NULL;
+  ASSERT_STATUS(nbase_open(dir, &reopened), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(reopened), 100ULL);
+
+  ASSERT_STATUS(nbase_rebuild_hnsw_ex(reopened, 2U, 240U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_hnsw_ef_construction(reopened), 240ULL);
+
+  float query[16];
+  test_fill_vectors(query, 1U, dim, 8822ULL);
+  nbase_result_t actual[10];
+  nbase_result_t expected[10];
+  uint32_t act_n = 0U;
+  uint32_t exp_n = 0U;
+  ASSERT_STATUS(nbase_search(reopened, query, dim, k, NULL, actual, &act_n), NBASE_OK);
+  test_brute_force(ids, vecs, NULL, count, dim, query, k, NBASE_METRIC_EUCLIDEAN, NULL, NULL, expected, &exp_n);
+  ASSERT_TRUE(test_recall_at(actual, act_n, expected, exp_n, k) >= 0.95);
+
+  nbase_close(reopened);
+  test_rm_rf(dir);
+  free(vecs);
+  free(ids);
+}
+
 void test_hnsw_run(void) {
   RUN_TEST(test_hnsw_recall_500x16);
   RUN_TEST(test_hnsw_recall_2000x64);
@@ -454,4 +520,5 @@ void test_hnsw_run(void) {
   RUN_TEST(test_hnsw_metric_override_and_id_zero);
   RUN_TEST(test_hnsw_tombstones_rebuild_filter_and_seed);
   RUN_TEST(test_hnsw_batched_cosine_and_metric_override_recall);
+  RUN_TEST(test_hnsw_ef_construction_config_and_rebuild_ex);
 }

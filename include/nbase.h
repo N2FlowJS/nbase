@@ -281,6 +281,8 @@ nbase_status_t nbase_search_hybrid_batch(const nbase_db_t *db, const float *quer
 
 nbase_status_t nbase_rebuild_hnsw(nbase_db_t *db);
 nbase_status_t nbase_rebuild_hnsw_mt(nbase_db_t *db, uint32_t num_threads);
+nbase_status_t nbase_rebuild_hnsw_ex(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction);
+uint32_t nbase_hnsw_ef_construction(const nbase_db_t *db);
 nbase_status_t nbase_compact(nbase_db_t *db);
 nbase_status_t nbase_cache_configure(nbase_db_t *db, uint32_t max_entries);
 nbase_status_t nbase_cache_clear(nbase_db_t *db);

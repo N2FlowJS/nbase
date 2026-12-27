@@ -1006,6 +1006,14 @@ class Database {
     detail::check(nbase_rebuild_hnsw_mt(db_, num_threads));
   }
 
+  void rebuild_hnsw_ex(uint32_t num_threads = 0U, uint32_t ef_construction = 0U) {
+    detail::check(nbase_rebuild_hnsw_ex(db_, num_threads, ef_construction));
+  }
+
+  uint32_t hnsw_ef_construction() const {
+    return nbase_hnsw_ef_construction(db_);
+  }
+
   void cache_configure(uint32_t max_entries) {
     detail::check(nbase_cache_configure(db_, max_entries));
   }

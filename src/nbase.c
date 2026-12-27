@@ -306,7 +306,7 @@ static int cmp_u64(const void *pa, const void *pb) {
   return 0;
 }
 
-static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads);
+static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction);
 
 static uint32_t default_worker_count(uint32_t requested) {
   if (requested > 0U) {
@@ -718,7 +718,7 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
         *out_needs_hnsw_rebuild = true;
       } else {
         report_startup_stage("3/4 Rebuilding HNSW index (multi-threaded)...");
-        st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U));
+        st = db_rebuild_hnsw_unlocked(db, default_worker_count(0U), 0U);
         if (st != NBASE_OK) {
           nbase_wal_close(wal);
           nbase_close(db);
@@ -1150,7 +1150,7 @@ static nbase_status_t db_add_unlocked(nbase_db_t *db, uint64_t id, const float *
   return NBASE_OK;
 }
 
-static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads);
+static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction);
 
 static void db_disable_hnsw_unlocked(nbase_db_t *db) {
   nbase_hnsw_destroy(db->hnsw);
@@ -1338,7 +1338,7 @@ nbase_status_t nbase_add_batch_ex(
     uint32_t workers = default_worker_count(num_threads);
     st = nbase_hnsw_insert_batch_mt(db->hnsw, db->store, slots, count, workers);
     if (st != NBASE_OK) {
-      nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers);
+      nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers, 0U);
       if (rebuild_st == NBASE_OK) {
         st = NBASE_OK;
       } else {
@@ -1496,7 +1496,7 @@ nbase_status_t nbase_upsert_batch_ex(
   if (db->hnsw != NULL && (applied > 0U || hnsw_needs_rebuild) && (st != NBASE_OK || hnsw_failed)) {
     nbase_status_t operation_st = st;
     uint32_t workers = default_worker_count(num_threads);
-    nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers);
+    nbase_status_t rebuild_st = db_rebuild_hnsw_unlocked(db, workers, 0U);
     if (rebuild_st == NBASE_OK) {
       if (hnsw_failed && operation_st == hnsw_error) {
         st = NBASE_OK;
@@ -3689,13 +3689,14 @@ nbase_status_t nbase_search_batch(
   return st;
 }
 
-static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads) {
+static nbase_status_t db_rebuild_hnsw_unlocked(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction) {
   if (db->store->mmap_backed || !db->enable_hnsw || db->hnsw == NULL) {
     return NBASE_ERR_UNSUPPORTED;
   }
 
+  uint32_t ef_con = (ef_construction > 0U) ? ef_construction : db->hnsw->ef_construction;
   nbase_hnsw_t *fresh = NULL;
-  nbase_status_t st = nbase_hnsw_create(db->hnsw->m, db->hnsw->ef_construction, db->hnsw->ef_search, db->seed, &fresh);
+  nbase_status_t st = nbase_hnsw_create(db->hnsw->m, ef_con, db->hnsw->ef_search, db->seed, &fresh);
   if (st != NBASE_OK) {
     return st;
   }
@@ -3738,20 +3739,35 @@ nbase_status_t nbase_rebuild_hnsw(nbase_db_t *db) {
     return NBASE_ERR_INVALID_ARG;
   }
   pthread_rwlock_wrlock(&db->rwlock);
-  nbase_status_t st = db_rebuild_hnsw_unlocked(db, 1U);
+  nbase_status_t st = db_rebuild_hnsw_unlocked(db, 1U, 0U);
   pthread_rwlock_unlock(&db->rwlock);
   return st;
 }
 
 nbase_status_t nbase_rebuild_hnsw_mt(nbase_db_t *db, uint32_t num_threads) {
+  return nbase_rebuild_hnsw_ex(db, num_threads, 0U);
+}
+
+nbase_status_t nbase_rebuild_hnsw_ex(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction) {
   if (!db) {
     return NBASE_ERR_INVALID_ARG;
   }
   uint32_t workers = default_worker_count(num_threads);
   pthread_rwlock_wrlock(&db->rwlock);
-  nbase_status_t st = db_rebuild_hnsw_unlocked(db, workers);
+  nbase_status_t st = db_rebuild_hnsw_unlocked(db, workers, ef_construction);
   pthread_rwlock_unlock(&db->rwlock);
   return st;
+}
+
+uint32_t nbase_hnsw_ef_construction(const nbase_db_t *db) {
+  if (!db) {
+    return 0U;
+  }
+  nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
+  pthread_rwlock_rdlock(&mutable_db->rwlock);
+  uint32_t ef = (db->hnsw != NULL) ? db->hnsw->ef_construction : 0U;
+  pthread_rwlock_unlock(&mutable_db->rwlock);
+  return ef;
 }
 
 nbase_status_t nbase_compact(nbase_db_t *db) {
@@ -3761,7 +3777,7 @@ nbase_status_t nbase_compact(nbase_db_t *db) {
   pthread_rwlock_wrlock(&db->rwlock);
   nbase_status_t st = nbase_store_compact(db->store);
   if (st == NBASE_OK && db->hnsw != NULL) {
-    st = db_rebuild_hnsw_unlocked(db, 1U);
+    st = db_rebuild_hnsw_unlocked(db, 1U, 0U);
   }
   if (st == NBASE_OK) {
     db_cache_invalidate(db);
@@ -3881,7 +3897,7 @@ nbase_status_t nbase_db_replay_text(nbase_db_t *db, nbase_wal_op_t op, uint64_t 
 nbase_status_t nbase_db_replay_compact(nbase_db_t *db) {
   nbase_status_t st = nbase_store_compact(db->store);
   if (st == NBASE_OK && db->hnsw != NULL) {
-    st = db_rebuild_hnsw_unlocked(db, 1U);
+    st = db_rebuild_hnsw_unlocked(db, 1U, 0U);
   }
   return st;
 }

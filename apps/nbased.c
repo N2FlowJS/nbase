@@ -46,6 +46,7 @@ static void print_usage(const char *prog) {
       "  --dim <dim>          Vector dimension for new DB (env NBASE_DIM / NBASE_VECTOR_SIZE, default 128)\n"
       "  --metric <name>      Distance metric (env NBASE_METRIC, default euclidean)\n"
       "  --workers <n>        Worker threads (env NBASE_WORKERS, default 4)\n"
+      "  --ef-construction <n> HNSW build ef_construction for new DB (env NBASE_HNSW_EF_CONSTRUCTION, default 200)\n"
       "  --cache-size <n>     LRU query cache entries (env NBASE_CACHE_SIZE, default 0=off)\n"
       "  --max-body-bytes <n> Max HTTP request body bytes (env NBASE_MAX_BODY_BYTES, default 8 MiB, max 64 MiB)\n"
       "  --max-response-bytes <n> Max NDJSON export response bytes (env NBASE_MAX_RESPONSE_BYTES, default 64 MiB)\n"
@@ -129,6 +130,7 @@ int main(int argc, char **argv) {
   const char *dim_env = getenv_nonempty("NBASE_DIM", "NBASE_VECTOR_SIZE");
   const char *metric_env = getenv_nonempty("NBASE_METRIC", NULL);
   const char *workers_env = getenv_nonempty("NBASE_WORKERS", NULL);
+  const char *ef_con_env = getenv_nonempty("NBASE_HNSW_EF_CONSTRUCTION", "NBASE_EF_CONSTRUCTION");
   const char *cache_env = getenv_nonempty("NBASE_CACHE_SIZE", NULL);
   const char *body_env = getenv_nonempty("NBASE_MAX_BODY_BYTES", NULL);
   const char *response_env = getenv_nonempty("NBASE_MAX_RESPONSE_BYTES", NULL);
@@ -171,6 +173,14 @@ int main(int argc, char **argv) {
   if (workers_env && workers_env[0] != '\0') {
     if (!parse_u32_arg(workers_env, &workers) || workers == 0U || workers > 32U) {
       fprintf(stderr, "Invalid NBASE_WORKERS: %s\n", workers_env);
+      return 1;
+    }
+  }
+
+  uint32_t ef_construction = 200U;
+  if (ef_con_env && ef_con_env[0] != '\0') {
+    if (!parse_u32_arg(ef_con_env, &ef_construction) || ef_construction == 0U || ef_construction > 100000U) {
+      fprintf(stderr, "Invalid NBASE_HNSW_EF_CONSTRUCTION: %s\n", ef_con_env);
       return 1;
     }
   }
@@ -238,6 +248,11 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--workers") == 0) {
       if (!parse_u32_arg(argv[++i], &workers) || workers == 0U || workers > 32U) {
         fprintf(stderr, "Invalid --workers\n");
+        return 1;
+      }
+    } else if (strcmp(argv[i], "--ef-construction") == 0) {
+      if (!parse_u32_arg(argv[++i], &ef_construction) || ef_construction == 0U || ef_construction > 100000U) {
+        fprintf(stderr, "Invalid --ef-construction (must be 1..100000)\n");
         return 1;
       }
     } else if (strcmp(argv[i], "--cache-size") == 0) {
@@ -333,6 +348,7 @@ int main(int argc, char **argv) {
     } else {
       nbase_config_t cfg = nbase_config_default(dim);
       cfg.metric = metric;
+      cfg.hnsw_ef_construction = ef_construction;
       nbase_status_t st = nbase_create(&cfg, &db);
       if (st == NBASE_OK) {
         st = nbase_wal_enable(db, data_dir);
@@ -349,6 +365,7 @@ int main(int argc, char **argv) {
   } else {
     nbase_config_t cfg = nbase_config_default(dim);
     cfg.metric = metric;
+    cfg.hnsw_ef_construction = ef_construction;
     nbase_status_t st = nbase_create(&cfg, &db);
     if (st != NBASE_OK) {
       fprintf(stderr, "Failed to create DB: %s\n", nbase_strerror(st));

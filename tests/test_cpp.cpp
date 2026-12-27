@@ -573,7 +573,11 @@ bool test_database_raii_crud_search_meta_text_and_wal() {
   CPP_CHECK(assigned_db.delete_by_filter(beta_filter) == 1U);
 
   assigned_db.compact();
+  CPP_CHECK(assigned_db.hnsw_ef_construction() == 200U);
   assigned_db.rebuild_hnsw_mt(2U);
+  CPP_CHECK(assigned_db.hnsw_ef_construction() == 200U);
+  assigned_db.rebuild_hnsw_ex(2U, 120U);
+  CPP_CHECK(assigned_db.hnsw_ef_construction() == 120U);
   assigned_db.wal_checkpoint();
 
   const std::string saved_dir = tmp.path() + "/saved_db";

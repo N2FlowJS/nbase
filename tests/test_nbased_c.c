@@ -136,8 +136,8 @@ static void test_nbased_studio_and_collections(const char *bin, const char *stud
 
   uint16_t port = 0U;
   char *argv1[] = {
-      (char *)bin, "--port", "0", "--dim", "3", "--data-dir", dir,
-      "--api-key", "secret", "--studio-dir", (char *)studio_dir,
+      (char *)bin, "--port", "0", "--dim", "3", "--ef-construction", "120",
+      "--data-dir", dir, "--api-key", "secret", "--studio-dir", (char *)studio_dir,
       "--max-active-collections", "1", NULL};
   pid_t pid = spawn_nbased(bin, argv1, &port);
   CHECK(pid > 0 && port > 0U);
@@ -145,6 +145,9 @@ static void test_nbased_studio_and_collections(const char *bin, const char *stud
   resp_t r;
   /* Public /health and Studio assets */
   CHECK(http_do(port, "GET", "/health", NULL, NULL, &r) && r.status == 200);
+  free(r.body);
+  CHECK(http_do(port, "GET", "/stats", "secret", NULL, &r) && r.status == 200);
+  CHECK(strstr(r.body, "\"hnsw_ef_construction\":120") != NULL);
   free(r.body);
   CHECK(http_do(port, "GET", "/", NULL, NULL, &r) && r.status == 200);
   free(r.body);

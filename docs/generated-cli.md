@@ -12,6 +12,7 @@ Usage: nbased [options]
   --dim <dim>          Vector dimension for new DB (env NBASE_DIM / NBASE_VECTOR_SIZE, default 128)
   --metric <name>      Distance metric (env NBASE_METRIC, default euclidean)
   --workers <n>        Worker threads (env NBASE_WORKERS, default 4)
+  --ef-construction <n> HNSW build ef_construction for new DB (env NBASE_HNSW_EF_CONSTRUCTION, default 200)
   --cache-size <n>     LRU query cache entries (env NBASE_CACHE_SIZE, default 0=off)
   --max-body-bytes <n> Max HTTP request body bytes (env NBASE_MAX_BODY_BYTES, default 8 MiB, max 64 MiB)
   --max-response-bytes <n> Max NDJSON export response bytes (env NBASE_MAX_RESPONSE_BYTES, default 64 MiB)
@@ -32,7 +33,7 @@ Commands:
   version
   check-update [--json] [--repo <owner/name>]
   update [--check] [--yes] [--repo <owner/name>]
-  init <dir> --dim <D> [--metric <M>] [--no-hnsw]
+  init <dir> --dim <D> [--metric <M>] [--ef-construction <EF>] [--no-hnsw]
   info <dir>
   add <dir> <id> <v0,v1,...>
   upsert <dir> <id> <v0,v1,...>
@@ -71,7 +72,7 @@ Commands:
   search-text-batch <dir> <file.ndjson|-> [--k <K>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]
   search-hybrid <dir> <q0,q1,...|-> <query_text> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--filter <json>] [--json] [--include-vectors] [--include-meta] [--include-text]
   search-hybrid-batch <dir> <file.ndjson|-> [--k <K>] [--alpha <A>] [--rrf-k <R>] [--metric <M>] [--threads <T>] [--filter <json>] [--include-vectors] [--include-meta] [--include-text]
-  rebuild <dir> [--threads <T>]
+  rebuild <dir> [--threads <T>] [--ef-construction <EF>]
   compact <dir>
   checkpoint <dir>
   import <dir> <file.ndjson|-> [--upsert] [--threads <T>]

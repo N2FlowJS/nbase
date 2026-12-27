@@ -2,7 +2,7 @@
 
 > **Auto-generated** from [`include/nbase.h`](../include/nbase.h) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
-Total public C11 declarations: **268**
+Total public C11 declarations: **270**
 
 ```c
 const char *nbase_version(void);
@@ -67,6 +67,8 @@ nbase_status_t nbase_search_hybrid(const nbase_db_t *db, const float *query_vec,
 nbase_status_t nbase_search_hybrid_batch(const nbase_db_t *db, const float *query_vectors, uint32_t dim, const char *const *query_texts, uint32_t query_count, uint32_t k, float alpha, float rrf_k, const nbase_search_opts_t *opts, nbase_scored_id_t *out_results, uint32_t *out_counts);
 nbase_status_t nbase_rebuild_hnsw(nbase_db_t *db);
 nbase_status_t nbase_rebuild_hnsw_mt(nbase_db_t *db, uint32_t num_threads);
+nbase_status_t nbase_rebuild_hnsw_ex(nbase_db_t *db, uint32_t num_threads, uint32_t ef_construction);
+uint32_t nbase_hnsw_ef_construction(const nbase_db_t *db);
 nbase_status_t nbase_compact(nbase_db_t *db);
 nbase_status_t nbase_cache_configure(nbase_db_t *db, uint32_t max_entries);
 nbase_status_t nbase_cache_clear(nbase_db_t *db);
