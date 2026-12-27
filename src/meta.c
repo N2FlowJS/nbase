@@ -479,7 +479,7 @@ static bool eval_condition(const meta_entry_t *entry, const nbase_meta_cond_t *c
   if ((entry->type == NBASE_META_INT64 || entry->type == NBASE_META_DOUBLE) && (cond->value.type == NBASE_META_INT64 || cond->value.type == NBASE_META_DOUBLE)) {
     double a = (entry->type == NBASE_META_INT64) ? (double)entry->as.i64 : entry->as.f64;
     double b = (cond->value.type == NBASE_META_INT64) ? (double)cond->value.as.i64 : cond->value.as.f64;
-    if (!isfinite(b)) {
+    if (!isfinite(a) || !isfinite(b)) {
       return false;
     }
     switch (cond->op) {

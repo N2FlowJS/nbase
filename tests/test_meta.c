@@ -586,6 +586,82 @@ static void test_meta_prefix_and_suffix_filters(void) {
   nbase_close(db);
 }
 
+static void test_meta_cross_type_numeric_string_and_bool_ops(void) {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.enable_hnsw = false;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  const float v[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 2ULL, v, 4U), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 3ULL, v, 4U), NBASE_OK);
+
+  nbase_meta_field_t m1[3] = {
+      {"val", {.type = NBASE_META_INT64, .as = {.i64 = 42}}},
+      {"flag", {.type = NBASE_META_BOOL, .as = {.b = true}}},
+      {"code", {.type = NBASE_META_STRING, .as = {.str = "alpha"}}},
+  };
+  nbase_meta_field_t m2[3] = {
+      {"val", {.type = NBASE_META_DOUBLE, .as = {.f64 = 42.5}}},
+      {"flag", {.type = NBASE_META_BOOL, .as = {.b = false}}},
+      {"code", {.type = NBASE_META_STRING, .as = {.str = "gamma"}}},
+  };
+  nbase_meta_field_t m3[1] = {
+      {"val", {.type = NBASE_META_STRING, .as = {.str = "42"}}},
+  };
+  ASSERT_STATUS(nbase_set_meta(db, 1ULL, m1, 3U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_meta(db, 2ULL, m2, 3U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_meta(db, 3ULL, m3, 1U), NBASE_OK);
+
+  uint64_t ids[4] = {0ULL};
+  uint32_t cnt = 0U;
+
+  /* INT64(42) matches DOUBLE(42.0) EQ, while STRING("42") is rejected */
+  nbase_meta_cond_t c_eq = {"val", NBASE_OP_EQ, {.type = NBASE_META_DOUBLE, .as = {.f64 = 42.0}}};
+  nbase_meta_filter_t f_eq = {&c_eq, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_eq, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(ids[0], 1ULL);
+
+  /* DOUBLE(42.5) matches GT INT64(42) */
+  nbase_meta_cond_t c_gt = {"val", NBASE_OP_GT, {.type = NBASE_META_INT64, .as = {.i64 = 42}}};
+  nbase_meta_filter_t f_gt = {&c_gt, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_gt, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(ids[0], 2ULL);
+
+  /* Non-finite NaN query target returns 0 results even for NE */
+  nbase_meta_cond_t c_nan = {"val", NBASE_OP_NE, {.type = NBASE_META_DOUBLE, .as = {.f64 = NAN}}};
+  nbase_meta_filter_t f_nan = {&c_nan, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_nan, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  /* Bool NE vs unsupported GT */
+  nbase_meta_cond_t c_bne = {"flag", NBASE_OP_NE, {.type = NBASE_META_BOOL, .as = {.b = true}}};
+  nbase_meta_filter_t f_bne = {&c_bne, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_bne, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(ids[0], 2ULL);
+
+  nbase_meta_cond_t c_bgt = {"flag", NBASE_OP_GT, {.type = NBASE_META_BOOL, .as = {.b = false}}};
+  nbase_meta_filter_t f_bgt = {&c_bgt, 1U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_bgt, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 0ULL);
+
+  /* String lexicographic GT/LT bounds */
+  nbase_meta_cond_t c_slt[2] = {
+      {"code", NBASE_OP_GT, {.type = NBASE_META_STRING, .as = {.str = "alpha"}}},
+      {"code", NBASE_OP_LT, {.type = NBASE_META_STRING, .as = {.str = "zeta"}}},
+  };
+  nbase_meta_filter_t f_slt = {c_slt, 2U};
+  ASSERT_STATUS(nbase_query_meta(db, &f_slt, 4U, ids, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, 1ULL);
+  ASSERT_EQ_U64(ids[0], 2ULL);
+
+  nbase_close(db);
+}
+
 void test_meta_run(void) {
   RUN_TEST(test_meta_crud_and_upsert_preservation);
   RUN_TEST(test_meta_filtering_operators_and_persistence);
@@ -594,4 +670,5 @@ void test_meta_run(void) {
   RUN_TEST(test_db_text_and_hybrid_batch_search_and_delete);
   RUN_TEST(test_db_delete_meta_batch_cache_and_wal);
   RUN_TEST(test_meta_prefix_and_suffix_filters);
+  RUN_TEST(test_meta_cross_type_numeric_string_and_bool_ops);
 }
