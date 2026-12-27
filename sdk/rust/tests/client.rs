@@ -507,6 +507,27 @@ fn multi_collection_crud_and_scoping() {
     );
     assert!(client.get_collection("../bad").is_err());
     assert!(client.create_collection("ok", 0, "cosine", None).is_err());
+    assert!(client.create_collection("ok", 4, "invalid_metric", None).is_err());
+    assert!(client.delete_collection("default").is_err());
+
+    let exists_srv = self::server(|req| {
+        if req.method == "GET" && req.path == "/api/collections/qwen3" {
+            (200, r#"{"name":"qwen3","dim":128}"#.to_string())
+        } else if req.method == "GET" && req.path == "/api/collections/missing" {
+            (404, r#"{"error":"not found"}"#.to_string())
+        } else if req.method == "POST" && req.path == "/api/collections" {
+            (201, r#"{"name":"missing","dim":64}"#.to_string())
+        } else {
+            (404, r#"{"error":"not found"}"#.to_string())
+        }
+    });
+    let c2 = NBaseClient::new(&exists_srv.url).with_api_key("secret");
+    assert_eq!(c2.collection_exists("qwen3").unwrap(), true);
+    assert_eq!(c2.collection_exists("missing").unwrap(), false);
+    assert_eq!(
+        c2.ensure_collection("missing", 64, "cosine", None).unwrap()["name"],
+        "missing"
+    );
 }
 
 #[test]

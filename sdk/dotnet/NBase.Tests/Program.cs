@@ -371,6 +371,45 @@ static async Task MultiCollectionCrudAndScoping()
     {
         throw new InvalidOperationException($"Unexpected paths: {string.Join(", ", actual)}");
     }
+
+    static void ExpectThrows<T>(Action fn) where T : Exception
+    {
+        try { fn(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}");
+    }
+    ExpectThrows<ArgumentException>(() => client.WithCollection("../bad"));
+    ExpectThrows<ArgumentException>(() => client.CreateCollectionAsync("bad name", 4));
+    ExpectThrows<ArgumentException>(() => client.CreateCollectionAsync("ok", 4, "invalid_metric"));
+    ExpectThrows<ArgumentOutOfRangeException>(() => client.CreateCollectionAsync("ok", 4, "cosine", -1));
+    ExpectThrows<ArgumentException>(() => client.DeleteCollectionAsync("default"));
+
+    var existing = new HashSet<string>(StringComparer.Ordinal) { "qwen3" };
+    var existsHandler = new FakeHandler(req =>
+    {
+        if (req.Method == "GET" && req.PathAndQuery.StartsWith("/api/collections/", StringComparison.Ordinal))
+        {
+            var name = Uri.UnescapeDataString(req.PathAndQuery["/api/collections/".Length..]);
+            return existing.Contains(name)
+                ? (HttpStatusCode.OK, $"{{\"name\":\"{name}\",\"dim\":128}}")
+                : (HttpStatusCode.NotFound, "{\"error\":\"not found\"}");
+        }
+        if (req.Method == "POST" && req.PathAndQuery == "/api/collections")
+        {
+            existing.Add("new_col");
+            return (HttpStatusCode.Created, "{\"name\":\"new_col\",\"dim\":64}");
+        }
+        return (HttpStatusCode.OK, "{\"success\":true}");
+    });
+    using var c2 = new NBaseClient("http://127.0.0.1:1307", "secret", handler: existsHandler);
+    if (!await c2.CollectionExistsAsync("qwen3")) throw new InvalidOperationException("Expected qwen3 to exist");
+    if (await c2.CollectionExistsAsync("new_col")) throw new InvalidOperationException("Expected new_col missing");
+    var created = await c2.EnsureCollectionAsync("new_col", 64, "cosine");
+    var fetched = await c2.EnsureCollectionAsync("new_col", 64, "cosine");
+    if (created?["name"]?.GetValue<string>() != "new_col" || fetched?["name"]?.GetValue<string>() != "new_col")
+        throw new InvalidOperationException("EnsureCollectionAsync mismatch");
+    if (existsHandler.Requests.Count(r => r.Method == "POST") != 1)
+        throw new InvalidOperationException("EnsureCollectionAsync should POST once");
 }
 
 internal sealed record CapturedRequest(

@@ -357,7 +357,12 @@ export class NBaseClient {
       throw new TypeError(`Invalid metric: ${metric}`);
     }
     const body = { name, dim, metric };
-    if (cacheSize !== undefined) body.cacheSize = cacheSize;
+    if (cacheSize !== undefined) {
+      if (!Number.isInteger(cacheSize) || cacheSize < 0) {
+        throw new RangeError("cacheSize must be a non-negative integer.");
+      }
+      body.cacheSize = cacheSize;
+    }
     return this.request("POST", "/api/collections", body);
   }
 
@@ -365,7 +370,31 @@ export class NBaseClient {
     if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
       throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
     }
+    if (name === "default") {
+      throw new TypeError("Cannot delete the default collection.");
+    }
     return this.request("DELETE", `/api/collections/${encodeURIComponent(name)}`);
+  }
+
+  async collectionExists(name) {
+    try {
+      await this.getCollection(name);
+      return true;
+    } catch (err) {
+      if (err instanceof NBaseError && err.status === 404) return false;
+      throw err;
+    }
+  }
+
+  async ensureCollection({ name, dim, metric = "cosine", cacheSize } = {}) {
+    try {
+      return await this.getCollection(name);
+    } catch (err) {
+      if (err instanceof NBaseError && err.status === 404) {
+        return this.createCollection({ name, dim, metric, cacheSize });
+      }
+      throw err;
+    }
   }
 
   health() { return this.request("GET", "/health"); }

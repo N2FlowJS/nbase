@@ -283,6 +283,39 @@ test("Node.js SDK supports multi-collection CRUD and path scoping", async () => 
     assert.throws(() => client.collection("../bad"), TypeError);
     assert.throws(() => client.createCollection({ name: "bad name", dim: 4 }), TypeError);
     assert.throws(() => client.createCollection({ name: "valid", dim: 0 }), RangeError);
+    assert.throws(() => client.createCollection({ name: "valid", dim: 4, cacheSize: -1 }), RangeError);
+    assert.throws(() => client.deleteCollection("default"), TypeError);
+  });
+
+  const existing = new Set(["qwen3"]);
+  await withMockServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "GET" && req.url.startsWith("/api/collections/")) {
+      const name = decodeURIComponent(req.url.slice("/api/collections/".length));
+      if (existing.has(name)) {
+        res.end(JSON.stringify({ name, dim: 128 }));
+      } else {
+        res.statusCode = 404;
+        res.end(JSON.stringify({ error: "not found" }));
+      }
+      return;
+    }
+    if (req.method === "POST" && req.url === "/api/collections") {
+      existing.add("new_col");
+      res.statusCode = 201;
+      res.end(JSON.stringify({ name: "new_col", dim: 64 }));
+      return;
+    }
+    res.end(JSON.stringify({ ok: true }));
+  }, async ({ baseUrl, requests }) => {
+    const client = new NBaseClient({ url: baseUrl, apiKey: "secret" });
+    assert.equal(await client.collectionExists("qwen3"), true);
+    assert.equal(await client.collectionExists("new_col"), false);
+    const created = await client.ensureCollection({ name: "new_col", dim: 64, metric: "cosine" });
+    assert.equal(created.name, "new_col");
+    const fetched = await client.ensureCollection({ name: "new_col", dim: 64, metric: "cosine" });
+    assert.equal(fetched.name, "new_col");
+    assert.equal(requests.filter((r) => r.method === "POST").length, 1);
   });
 });
 

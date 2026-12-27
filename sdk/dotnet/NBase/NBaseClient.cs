@@ -45,13 +45,32 @@ public sealed class NBaseClient : IDisposable
         _collection = string.IsNullOrEmpty(collection) || collection == "default" ? null : collection;
     }
 
+    private static readonly HashSet<string> ValidMetrics = new(StringComparer.Ordinal)
+    {
+        "euclidean", "squared_euclidean", "cosine", "inner_product", "dot", "manhattan", "chebyshev", "hamming",
+    };
+
+    private static void ValidateCollectionName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 64)
+        {
+            throw new ArgumentException("Collection name must match [A-Za-z0-9_-]{1,64}.", nameof(name));
+        }
+        foreach (char c in name)
+        {
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_' || c == '-';
+            if (!ok)
+            {
+                throw new ArgumentException("Collection name must match [A-Za-z0-9_-]{1,64}.", nameof(name));
+            }
+        }
+    }
+
     /// <summary>Return a client view scoped to the given collection name.</summary>
     public NBaseClient WithCollection(string name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
-        {
-            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
-        }
+        ValidateCollectionName(name);
         return new NBaseClient(_http, _baseUrl, _apiKey, name);
     }
 
@@ -1163,10 +1182,7 @@ public sealed class NBaseClient : IDisposable
 
     public Task<JsonNode?> GetCollectionAsync(string name, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
-        {
-            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
-        }
+        ValidateCollectionName(name);
         return SendJsonAsync(HttpMethod.Get, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
     }
 
@@ -1177,13 +1193,14 @@ public sealed class NBaseClient : IDisposable
         long? cacheSize = null,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
-        {
-            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
-        }
+        ValidateCollectionName(name);
         if (dim < 1 || dim > 65536)
         {
             throw new ArgumentOutOfRangeException(nameof(dim), "Dimension must be in 1..65536.");
+        }
+        if (!ValidMetrics.Contains(metric))
+        {
+            throw new ArgumentException($"Unsupported metric: {metric}", nameof(metric));
         }
         var body = new JsonObject
         {
@@ -1193,6 +1210,10 @@ public sealed class NBaseClient : IDisposable
         };
         if (cacheSize is not null)
         {
+            if (cacheSize.Value < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(cacheSize), "cacheSize must be non-negative.");
+            }
             body["cacheSize"] = cacheSize.Value;
         }
         return SendJsonAsync(HttpMethod.Post, "/api/collections", body, cancellationToken);
@@ -1200,11 +1221,42 @@ public sealed class NBaseClient : IDisposable
 
     public Task<JsonNode?> DeleteCollectionAsync(string name, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(name) || name.Length > 64)
+        ValidateCollectionName(name);
+        if (name == "default")
         {
-            throw new ArgumentException("Collection name must be 1..64 characters.", nameof(name));
+            throw new ArgumentException("Cannot delete the default collection.", nameof(name));
         }
         return SendJsonAsync(HttpMethod.Delete, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
+    }
+
+    public async Task<bool> CollectionExistsAsync(string name, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await GetCollectionAsync(name, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+        catch (NBaseException ex) when (ex.Status == 404)
+        {
+            return false;
+        }
+    }
+
+    public async Task<JsonNode?> EnsureCollectionAsync(
+        string name,
+        int dim,
+        string metric = "cosine",
+        long? cacheSize = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await GetCollectionAsync(name, cancellationToken).ConfigureAwait(false);
+        }
+        catch (NBaseException ex) when (ex.Status == 404)
+        {
+            return await CreateCollectionAsync(name, dim, metric, cacheSize, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     // -- agent memory & MCP ------------------------------------------------

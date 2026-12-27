@@ -121,6 +121,7 @@ impl NBaseClient {
         if dim == 0 || dim > 65536 {
             return Err(NBaseError::validation("dim must be in 1..=65536"));
         }
+        validate_metric(metric)?;
         let mut body = Map::new();
         body.insert("name".to_string(), Value::from(name));
         body.insert("dim".to_string(), Value::from(dim));
@@ -134,7 +135,36 @@ impl NBaseClient {
     /// Delete a non-default collection (`DELETE /api/collections/:name`).
     pub fn delete_collection(&self, name: &str) -> Result<Value, NBaseError> {
         validate_collection_name(name)?;
+        if name == "default" {
+            return Err(NBaseError::validation("Cannot delete the default collection."));
+        }
         self.request_json("DELETE", &format!("/api/collections/{name}"), None)
+    }
+
+    /// Return `true` if a collection exists on the server, `false` on HTTP 404.
+    pub fn collection_exists(&self, name: &str) -> Result<bool, NBaseError> {
+        match self.get_collection(name) {
+            Ok(_) => Ok(true),
+            Err(err) if err.status() == Some(404) => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Get an existing collection, or create it if it returns HTTP 404.
+    pub fn ensure_collection(
+        &self,
+        name: &str,
+        dim: u32,
+        metric: &str,
+        cache_size: Option<u64>,
+    ) -> Result<Value, NBaseError> {
+        match self.get_collection(name) {
+            Ok(val) => Ok(val),
+            Err(err) if err.status() == Some(404) => {
+                self.create_collection(name, dim, metric, cache_size)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     // -- agent memory & MCP ------------------------------------------------
@@ -1323,6 +1353,14 @@ fn validate_collection_name(name: &str) -> Result<(), NBaseError> {
         ));
     }
     Ok(())
+}
+
+fn validate_metric(metric: &str) -> Result<(), NBaseError> {
+    match metric {
+        "euclidean" | "squared_euclidean" | "cosine" | "inner_product" | "dot" | "manhattan"
+        | "chebyshev" | "hamming" => Ok(()),
+        _ => Err(NBaseError::validation(format!("Unsupported metric: {metric}"))),
+    }
 }
 
 fn validate_search_options(options: &SearchOptions) -> Result<(), NBaseError> {

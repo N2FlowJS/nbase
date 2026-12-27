@@ -303,9 +303,36 @@ class NBaseClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.collection("")
             with self.assertRaises(ValueError):
+                client.collection("../bad")
+            with self.assertRaises(ValueError):
                 client.create_collection("valid", 0)
             with self.assertRaises(ValueError):
                 client.create_collection("valid", 8, metric="invalid")
+            with self.assertRaises(ValueError):
+                client.create_collection("valid", 8, cache_size=-1)
+            with self.assertRaises(ValueError):
+                client.delete_collection("default")
+
+        existing = {"qwen3"}
+
+        def responder_exists(method, path, _body):
+            if method == "GET" and path.startswith("/api/collections/"):
+                name = path.split("/", 3)[3]
+                if name in existing:
+                    return 200, {"Content-Type": "application/json"}, json.dumps({"name": name, "dim": 128})
+                return 404, {"Content-Type": "application/json"}, json.dumps({"error": "not found"})
+            if method == "POST" and path == "/api/collections":
+                existing.add("new_col")
+                return 201, {"Content-Type": "application/json"}, json.dumps({"name": "new_col", "dim": 64})
+            return 200, {"Content-Type": "application/json"}, json.dumps({"ok": True})
+
+        with _MockServer(responder_exists) as srv:
+            client = NBaseClient(srv.base_url, api_key="secret")
+            self.assertTrue(client.collection_exists("qwen3"))
+            self.assertFalse(client.collection_exists("new_col"))
+            self.assertEqual(client.ensure_collection("new_col", 64)["name"], "new_col")
+            self.assertEqual(client.ensure_collection("new_col", 64)["name"], "new_col")
+            self.assertEqual(sum(1 for r in srv.requests if r["method"] == "POST"), 1)
 
     def test_agent_memory_and_mcp_config(self):
         def responder(method, path, _body):

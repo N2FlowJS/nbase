@@ -2,12 +2,19 @@
 
 import json
 import math
+import re
 from urllib.parse import quote, urlencode
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 _UNSET = object()
+_COLLECTION_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _VALID_METRICS = {"euclidean", "squared_euclidean", "cosine", "inner_product", "dot", "manhattan", "chebyshev", "hamming"}
+
+
+def _validate_collection_name(name):
+    if not isinstance(name, str) or not _COLLECTION_NAME_RE.match(name):
+        raise ValueError("Collection name must match [A-Za-z0-9_-]{1,64}.")
 
 
 class _NoRedirectHandler(HTTPRedirectHandler):
@@ -53,8 +60,7 @@ class NBaseClient:
 
     def collection(self, name):
         """Return a new client scoped to the specified collection name."""
-        if not isinstance(name, str) or not name or len(name) > 64:
-            raise ValueError("Collection name must be a non-empty string (max 64 chars).")
+        _validate_collection_name(name)
         return NBaseClient(self.url, api_key=self.api_key, timeout=self.timeout, collection=name)
 
     def _request(self, method, path, body=None, raw_response=False, raw_body=False):
@@ -699,26 +705,44 @@ class NBaseClient:
         return self._request("GET", "/api/collections")
 
     def get_collection(self, name):
-        if not isinstance(name, str) or not name:
-            raise ValueError("Collection name must be a non-empty string.")
+        _validate_collection_name(name)
         return self._request("GET", f"/api/collections/{quote(name, safe='')}")
 
     def create_collection(self, name, dim, metric="cosine", cache_size=None):
-        if not isinstance(name, str) or not name or len(name) > 64:
-            raise ValueError("Collection name must be a non-empty string (max 64 chars).")
+        _validate_collection_name(name)
         if isinstance(dim, bool) or not isinstance(dim, int) or not 1 <= dim <= 65536:
             raise ValueError("dim must be an integer in 1..65536.")
         if metric not in _VALID_METRICS:
             raise ValueError(f"Unsupported metric: {metric!r}")
         body = {"name": name, "dim": dim, "metric": metric}
         if cache_size is not None:
+            if isinstance(cache_size, bool) or not isinstance(cache_size, int) or cache_size < 0:
+                raise ValueError("cache_size must be a non-negative integer.")
             body["cacheSize"] = cache_size
         return self._request("POST", "/api/collections", body)
 
     def delete_collection(self, name):
-        if not isinstance(name, str) or not name:
-            raise ValueError("Collection name must be a non-empty string.")
+        _validate_collection_name(name)
+        if name == "default":
+            raise ValueError("Cannot delete the default collection.")
         return self._request("DELETE", f"/api/collections/{quote(name, safe='')}")
+
+    def collection_exists(self, name):
+        try:
+            self.get_collection(name)
+            return True
+        except NBaseError as exc:
+            if exc.status == 404:
+                return False
+            raise
+
+    def ensure_collection(self, name, dim, metric="cosine", cache_size=None):
+        try:
+            return self.get_collection(name)
+        except NBaseError as exc:
+            if exc.status == 404:
+                return self.create_collection(name, dim, metric=metric, cache_size=cache_size)
+            raise
 
     # -- agent memory & MCP ------------------------------------------------
 
