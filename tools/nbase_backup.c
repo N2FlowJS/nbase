@@ -173,8 +173,28 @@ typedef struct nb_http_resp {
   size_t body_len;
 } nb_http_resp_t;
 
-static bool parse_base_url(const char *url, char host[128], char port[16]) {
-  if (!url) return false;
+static bool valid_header_value(const char *s) {
+  if (!s) return false;
+  for (size_t i = 0U; s[i] != '\0'; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x20U || c == 0x7fU) return false;
+  }
+  return true;
+}
+
+static bool valid_port_str(const char *s, size_t len) {
+  if (len == 0U || len > 5U) return false;
+  unsigned long v = 0UL;
+  for (size_t i = 0U; i < len; i++) {
+    if (!isdigit((unsigned char)s[i])) return false;
+    v = v * 10UL + (unsigned long)(s[i] - '0');
+  }
+  return v >= 1UL && v <= 65535UL;
+}
+
+static bool parse_base_url(const char *url, char host[128], char port[16], bool *out_is_ipv6) {
+  if (!url || !host || !port) return false;
+  if (out_is_ipv6) *out_is_ipv6 = false;
   const char *p = url;
   if (strncmp(p, "http://", 7U) == 0) {
     p += 7;
@@ -183,22 +203,53 @@ static bool parse_base_url(const char *url, char host[128], char port[16]) {
     return false;
   }
   const char *slash = strchr(p, '/');
+  if (slash && slash[1] != '\0') {
+    fprintf(stderr, "Base URL must not include a path suffix: %s\n", url);
+    return false;
+  }
   size_t hplen = slash ? (size_t)(slash - p) : strlen(p);
   if (hplen == 0U || hplen >= 140U) return false;
-  char hp[127];
-  if (hplen >= sizeof(hp)) return false;
-  memcpy(hp, p, hplen);
-  hp[hplen] = '\0';
-  char *colon = strchr(hp, ':');
-  if (colon) {
-    *colon = '\0';
-    snprintf(host, 128U, "%s", hp);
-    snprintf(port, 16U, "%s", colon + 1);
+
+  const char *host_start = p;
+  size_t host_len = 0U;
+  const char *port_start = "80";
+  size_t port_len = 2U;
+
+  if (p[0] == '[') {
+    const char *rb = (const char *)memchr(p + 1, ']', hplen - 1U);
+    if (!rb || rb == p + 1) return false;
+    host_start = p + 1;
+    host_len = (size_t)(rb - host_start);
+    if (out_is_ipv6) *out_is_ipv6 = true;
+    size_t consumed = (size_t)(rb - p) + 1U;
+    if (consumed < hplen) {
+      if (p[consumed] != ':') return false;
+      port_start = p + consumed + 1U;
+      port_len = hplen - consumed - 1U;
+      if (!valid_port_str(port_start, port_len)) return false;
+    }
   } else {
-    snprintf(host, 128U, "%s", hp);
-    snprintf(port, 16U, "80");
+    const char *colon = (const char *)memchr(p, ':', hplen);
+    if (colon) {
+      host_len = (size_t)(colon - p);
+      port_start = colon + 1;
+      port_len = hplen - host_len - 1U;
+      if (!valid_port_str(port_start, port_len)) return false;
+    } else {
+      host_len = hplen;
+    }
   }
-  return host[0] != '\0' && port[0] != '\0';
+
+  if (host_len == 0U || host_len >= 128U || port_len >= 16U) return false;
+  for (size_t i = 0U; i < host_len; i++) {
+    unsigned char c = (unsigned char)host_start[i];
+    if (c <= 0x20U || c == 0x7fU || c == '@') return false;
+  }
+  memcpy(host, host_start, host_len);
+  host[host_len] = '\0';
+  memcpy(port, port_start, port_len);
+  port[port_len] = '\0';
+  return true;
 }
 
 static bool nb_http_request(
@@ -210,8 +261,10 @@ static bool nb_http_request(
     size_t body_len,
     nb_http_resp_t *out) {
   memset(out, 0, sizeof(*out));
+  if (api_key && api_key[0] != '\0' && !valid_header_value(api_key)) return false;
   char host[128], port[16];
-  if (!parse_base_url(base_url, host, port)) return false;
+  bool is_ipv6 = false;
+  if (!parse_base_url(base_url, host, port, &is_ipv6)) return false;
 
   struct addrinfo hints, *res = NULL;
   memset(&hints, 0, sizeof(hints));
@@ -234,22 +287,29 @@ static bool nb_http_request(
   freeaddrinfo(res);
   if (fd == NB_INVALID_SOCK) return false;
 
+  char host_hdr[148];
+  if (is_ipv6) {
+    snprintf(host_hdr, sizeof(host_hdr), "[%s]:%s", host, port);
+  } else {
+    snprintf(host_hdr, sizeof(host_hdr), "%s:%s", host, port);
+  }
+
   char hdr[1024];
   int hlen;
   if (api_key && api_key[0] != '\0') {
     hlen = snprintf(
         hdr,
         sizeof(hdr),
-        "%s %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n"
+        "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
         "Authorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %llu\r\n\r\n",
-        method, path, host, port, api_key, (unsigned long long)body_len);
+        method, path, host_hdr, api_key, (unsigned long long)body_len);
   } else {
     hlen = snprintf(
         hdr,
         sizeof(hdr),
-        "%s %s HTTP/1.1\r\nHost: %s:%s\r\nConnection: close\r\n"
+        "%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n"
         "Content-Type: application/json\r\nContent-Length: %llu\r\n\r\n",
-        method, path, host, port, (unsigned long long)body_len);
+        method, path, host_hdr, (unsigned long long)body_len);
   }
   if (hlen <= 0 || (size_t)hlen >= sizeof(hdr)) {
     nb_close_sock(fd);
@@ -593,27 +653,48 @@ int main(int argc, char **argv) {
   (void)WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
   const char *api_key = getenv("NBASE_API_KEY");
-  int rc = EXIT_USAGE;
-
-  if (argc >= 2 && strcmp(argv[1], "backup") == 0 && argc == 4) {
-    rc = cmd_backup(argv[2], argv[3], api_key);
-  } else if (argc >= 2 && strcmp(argv[1], "verify") == 0 && argc == 3) {
-    rc = cmd_verify(argv[2]);
-  } else if (argc >= 2 && strcmp(argv[1], "restore") == 0 && (argc == 4 || argc == 5)) {
-    bool upsert = (argc == 5 && strcmp(argv[4], "--upsert") == 0);
-    if (argc == 5 && !upsert) {
-      fprintf(stderr, "Unknown option: %s\n", argv[4]);
-      rc = EXIT_USAGE;
+  const char *pos[8];
+  int npos = 0;
+  bool upsert = false;
+  bool usage_err = false;
+  for (int i = 1; i < argc; i++) {
+    if (strcmp(argv[i], "--api-key") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "Missing value for --api-key\n");
+        usage_err = true;
+        break;
+      }
+      api_key = argv[++i];
+    } else if (strncmp(argv[i], "--api-key=", 10U) == 0) {
+      api_key = argv[i] + 10;
+    } else if (strcmp(argv[i], "--upsert") == 0) {
+      upsert = true;
+    } else if (argv[i][0] == '-') {
+      fprintf(stderr, "Unknown option: %s\n", argv[i]);
+      usage_err = true;
+      break;
+    } else if (npos < 8) {
+      pos[npos++] = argv[i];
     } else {
-      rc = cmd_restore(argv[2], argv[3], upsert, api_key);
+      usage_err = true;
+      break;
     }
-  } else {
+  }
+
+  int rc = EXIT_USAGE;
+  if (!usage_err && npos == 3 && strcmp(pos[0], "backup") == 0 && !upsert) {
+    rc = cmd_backup(pos[1], pos[2], api_key);
+  } else if (!usage_err && npos == 2 && strcmp(pos[0], "verify") == 0 && !upsert) {
+    rc = cmd_verify(pos[1]);
+  } else if (!usage_err && npos == 3 && strcmp(pos[0], "restore") == 0) {
+    rc = cmd_restore(pos[1], pos[2], upsert, api_key);
+  } else if (!usage_err) {
     fprintf(
         stderr,
         "Usage:\n"
-        "  %s backup <base_url> <backup_dir>\n"
+        "  %s backup <base_url> <backup_dir> [--api-key <key>]\n"
         "  %s verify <file.ndjson>\n"
-        "  %s restore <base_url> <file.ndjson> [--upsert]\n",
+        "  %s restore <base_url> <file.ndjson> [--upsert] [--api-key <key>]\n",
         argv[0], argv[0], argv[0]);
   }
 

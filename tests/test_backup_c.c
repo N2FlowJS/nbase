@@ -152,6 +152,76 @@ static void test_verify_invalid_and_legacy(const char *backup_bin) {
   rm_rf(dir);
 }
 
+static void test_backup_auth_and_url_validation(const char *backup_bin) {
+  char bdir_tpl[] = "/tmp/nbase-bkp-auth-XXXXXX";
+  char *bdir = mkdtemp(bdir_tpl);
+  CHECK(bdir != NULL);
+
+  nbase_config_t cfg = nbase_config_default(3U);
+  nbase_db_t *src = NULL;
+  CHECK(nbase_create(&cfg, &src) == NBASE_OK);
+  float v1[3] = {0.25f, 0.5f, 0.75f};
+  CHECK(nbase_add(src, 10ULL, v1, 3U) == NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 1U;
+  hcfg.api_key = "nbase-bkp-secret";
+  nbase_http_server_t *srv_src = NULL;
+  CHECK(nbase_http_server_start(src, &hcfg, &srv_src) == NBASE_OK);
+  uint16_t src_port = nbase_http_server_port(srv_src);
+
+  char cmd[1024];
+  /* Unauthenticated backup fails (EXIT_SERVER_ERR=4) */
+  snprintf(cmd, sizeof(cmd), "NBASE_API_KEY= \"%s\" backup http://127.0.0.1:%u \"%s\" >/dev/null 2>&1", backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 4);
+
+  /* Dangling --api-key exits EXIT_USAGE=2 */
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:%u \"%s\" --api-key >/dev/null 2>&1", backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 2);
+
+  /* Invalid scheme / out-of-range IPv6/IPv4 ports / suffix paths rejected cleanly (EXIT_SERVER_ERR=4) */
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup https://127.0.0.1:%u \"%s\" >/dev/null 2>&1", backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 4);
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://[::1]:0 \"%s\" >/dev/null 2>&1", backup_bin, bdir);
+  CHECK(run_prog(cmd) == 4);
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:70000 \"%s\" >/dev/null 2>&1", backup_bin, bdir);
+  CHECK(run_prog(cmd) == 4);
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:%u/extra \"%s\" >/dev/null 2>&1", backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 4);
+
+  /* Authenticated backup via --api-key= with trailing slash succeeds (0) */
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:%u/ \"%s\" --api-key=nbase-bkp-secret >/dev/null", backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 0);
+
+  char ndjson_path[512];
+  CHECK(find_ndjson_file(bdir, ndjson_path));
+
+  /* Restore onto auth-protected server: wrong key -> HTTP 401 (EXIT_PARTIAL=7), valid key -> 0 */
+  nbase_db_t *dst = NULL;
+  CHECK(nbase_create(&cfg, &dst) == NBASE_OK);
+  nbase_http_server_t *srv_dst = NULL;
+  CHECK(nbase_http_server_start(dst, &hcfg, &srv_dst) == NBASE_OK);
+  uint16_t dst_port = nbase_http_server_port(srv_dst);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" restore http://127.0.0.1:%u \"%s\" --api-key wrong-key >/dev/null 2>&1", backup_bin, dst_port, ndjson_path);
+  CHECK(run_prog(cmd) == 7);
+
+  snprintf(cmd, sizeof(cmd), "NBASE_API_KEY=nbase-bkp-secret \"%s\" restore http://127.0.0.1:%u \"%s\" >/dev/null", backup_bin, dst_port, ndjson_path);
+  CHECK(run_prog(cmd) == 0);
+
+  uint64_t cnt = 0ULL;
+  CHECK(nbase_count(dst, NULL, &cnt) == NBASE_OK);
+  CHECK(cnt == 1ULL);
+  CHECK(nbase_contains(dst, 10ULL));
+
+  nbase_http_server_stop(srv_dst);
+  nbase_close(dst);
+  nbase_http_server_stop(srv_src);
+  nbase_close(src);
+  rm_rf(bdir);
+}
+
 int main(void) {
   const char *backup_bin = getenv("NBASE_BACKUP_BIN");
   if (!backup_bin || backup_bin[0] == '\0') {
@@ -159,6 +229,7 @@ int main(void) {
   }
   test_backup_verify_restore_roundtrip(backup_bin);
   test_verify_invalid_and_legacy(backup_bin);
+  test_backup_auth_and_url_validation(backup_bin);
   if (g_failures > 0) {
     fprintf(stderr, "test_backup_c: %d failure(s)\n", g_failures);
     return 1;
