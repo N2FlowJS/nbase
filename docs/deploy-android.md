@@ -22,7 +22,7 @@ Guide to cross-compiling and running **`nbased` (Pure C11 Vector DB)** directly 
 
 ## 2. ARM64 NEON Guard Note (`v1.35.52`)
 
-In `v1.35.52`, `cosine_batch_scalar(...)` in `src/distance.c` is guarded by `#if !NBASE_HAS_ARM_NEON`, while the fallback block at the bottom of `nbase_distance_batch(...)` sits outside that guard. If cross-compiling with NEON fails with `-Wimplicit-function-declaration: cosine_batch_scalar`, wrap the fallback block in `#if !NBASE_HAS_ARM_NEON ... #endif`:
+*(Fixed on `main` after `v1.35.52`.)* In `v1.35.52`, `cosine_batch_scalar(...)` in `src/distance.c` is guarded by `#if !NBASE_HAS_ARM_NEON`, while the fallback block at the bottom of `nbase_distance_batch(...)` sits outside that guard. If cross-compiling with NEON fails with `-Wimplicit-function-declaration: cosine_batch_scalar`, wrap the fallback block in `#if !NBASE_HAS_ARM_NEON ... #endif`:
 
 ```c
 #elif NBASE_HAS_ARM_NEON

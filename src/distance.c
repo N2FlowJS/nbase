@@ -1720,6 +1720,7 @@ nbase_status_t nbase_distance_batch(
   return NBASE_OK;
 #endif
 
+#if !NBASE_HAS_ARM_NEON
   if (metric == NBASE_METRIC_COSINE) {
     cosine_batch_scalar(query, vectors, count, dim, out_distances);
     return NBASE_OK;
@@ -1729,6 +1730,7 @@ nbase_status_t nbase_distance_batch(
     out_distances[n] = fn(query, vectors + (size_t)n * (size_t)dim, dim);
   }
   return NBASE_OK;
+#endif
 }
 
 void nbase_distance_indexed_batch(
