@@ -101,6 +101,8 @@ if [ -x /data/nbase/start.sh ]; then
 fi
 ```
 
+> **Security & Embedded Tuning**: When binding `--host 0.0.0.0` over LAN, pass `--api-key <key>` (or set `NBASE_API_KEY`) to require Bearer authentication on API endpoints. For local-only Android apps/WebViews, bind `--host 127.0.0.1` instead. On memory- or battery-constrained devices, add `--threads 2` to limit worker overhead.
+
 ---
 
 ## 5. Verify Over LAN
