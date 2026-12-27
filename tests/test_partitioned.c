@@ -2550,6 +2550,25 @@ static void test_pdb_rebuild_hnsw_ex_and_ef_construction(void) {
   ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(pdb, 2U, 0U), NBASE_OK);
   ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 96ULL);
 
+  /* Switch ef_construction across single-threaded and 4-threaded rebuilds, then verify persistence */
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(pdb, 1U, 128U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 128ULL);
+  ASSERT_STATUS(nbase_pdb_rebuild_hnsw_ex(pdb, 4U, 64U), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 64ULL);
+  ASSERT_STATUS(nbase_pdb_save(pdb), NBASE_OK);
+  ASSERT_STATUS(nbase_pdb_close(pdb), NBASE_OK);
+
+  ASSERT_STATUS(nbase_pdb_open(dir, &reopen_cfg, &pdb), NBASE_OK);
+  ASSERT_EQ_U64(nbase_pdb_hnsw_ef_construction(pdb), 64ULL);
+  for (uint32_t pid = 0U; pid < 4U; pid++) {
+    char part_dir[320];
+    snprintf(part_dir, sizeof(part_dir), "%s/p_%u", dir, pid);
+    nbase_db_t *part_db = NULL;
+    ASSERT_STATUS(nbase_open(part_dir, &part_db), NBASE_OK);
+    ASSERT_EQ_U64(nbase_hnsw_ef_construction(part_db), 64ULL);
+    nbase_close(part_db);
+  }
+
   float q[4] = {10.0f, (float)((9U * 3U) % 5U), 1.0f, 0.25f * 9.0f};
   nbase_pdb_search_opts_t sopts = nbase_pdb_search_opts_default();
   sopts.search.mode = NBASE_SEARCH_HNSW;
