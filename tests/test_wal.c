@@ -751,6 +751,126 @@ static void test_wal_save_io_fault_preserves_uncheckpointed_wal(void) {
   test_rm_rf(dir);
 }
 
+typedef struct wal_stage_ctx {
+  uint32_t calls;
+  bool saw_stage1;
+  bool saw_stage2;
+} wal_stage_ctx_t;
+
+static void wal_test_stage_cb(const char *stage, void *ctx) {
+  wal_stage_ctx_t *s = (wal_stage_ctx_t *)ctx;
+  if (!s || !stage) {
+    return;
+  }
+  s->calls++;
+  if (strstr(stage, "1/4") != NULL) {
+    s->saw_stage1 = true;
+  }
+  if (strstr(stage, "2/4") != NULL) {
+    s->saw_stage2 = true;
+  }
+}
+
+static void test_wal_open_fast_deferred_hnsw_and_stage_cb(void) {
+  const char *dir = "/tmp/nbase_test_wal_fast";
+  test_rm_rf(dir);
+  const uint32_t dim = 1024U;
+  const uint32_t n_unique = 16U;
+  const uint32_t reps = 66U; /* 66 * 16 * 4KiB > 4 MiB WAL */
+
+  nbase_config_t cfg = nbase_config_default(dim);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  float *vecs = calloc((size_t)n_unique * dim, sizeof(float));
+  uint64_t *ids = calloc(n_unique, sizeof(uint64_t));
+  ASSERT_TRUE(vecs != NULL && ids != NULL);
+  for (uint32_t i = 0U; i < n_unique; i++) {
+    ids[i] = (uint64_t)i + 1ULL;
+    vecs[(size_t)i * dim + (size_t)i] = 1.0f;
+  }
+
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+  /* Checkpoint 4 base vectors so snapshot hnsw.nbi exists cleanly, then add < 4 MiB WAL */
+  ASSERT_STATUS(nbase_upsert_batch(db, ids, vecs, 4U, dim, 2U), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_OK);
+  ASSERT_STATUS(nbase_upsert_batch(db, ids, vecs, 8U, dim, 2U), NBASE_OK);
+  nbase_close(db);
+  db = NULL;
+
+  bool needs_rebuild = true;
+  ASSERT_STATUS(nbase_open_wal_fast(dir, &db, &needs_rebuild), NBASE_OK);
+  ASSERT_TRUE(!needs_rebuild);
+
+  /* 2. Append >= 4 MiB of uncheckpointed WAL frames across the 16 unique IDs */
+  for (uint32_t r = 0U; r < reps; r++) {
+    ASSERT_STATUS(nbase_upsert_batch(db, ids, vecs, n_unique, dim, 2U), NBASE_OK);
+  }
+  nbase_close(db);
+  db = NULL;
+
+  char wal_path[128];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  struct stat st_wal;
+  ASSERT_TRUE(stat(wal_path, &st_wal) == 0);
+  ASSERT_TRUE(st_wal.st_size >= (off_t)(4U * 1024U * 1024U));
+
+  /* 3. Verify nbase_open_wal_fast invokes startup stage callback & defers HNSW rebuild */
+  wal_stage_ctx_t sctx = {0U, false, false};
+  nbase_set_startup_stage_cb(wal_test_stage_cb, &sctx);
+  needs_rebuild = false;
+  ASSERT_STATUS(nbase_open_wal_fast(dir, &db, &needs_rebuild), NBASE_OK);
+  nbase_set_startup_stage_cb(NULL, NULL);
+
+  ASSERT_TRUE(sctx.calls >= 1U && sctx.saw_stage2 && !sctx.saw_stage1);
+  ASSERT_TRUE(needs_rebuild);
+  uint64_t cnt = 0ULL;
+  ASSERT_STATUS(nbase_count(db, NULL, &cnt), NBASE_OK);
+  ASSERT_EQ_U64(cnt, (uint64_t)n_unique);
+
+  nbase_stats_t st_before;
+  ASSERT_STATUS(nbase_stats(db, &st_before), NBASE_OK);
+  ASSERT_EQ_U64(st_before.active_vectors, (uint64_t)n_unique);
+  ASSERT_TRUE(st_before.hnsw_active_nodes < n_unique);
+
+  /* Exact search still works immediately before HNSW rebuild completes */
+  float *q = calloc(dim, sizeof(float));
+  ASSERT_TRUE(q != NULL);
+  q[n_unique - 1U] = 1.0f;
+  nbase_search_opts_t opts = nbase_search_opts_default();
+  opts.mode = NBASE_SEARCH_EXACT;
+  nbase_result_t hits[4];
+  uint32_t hcount = 0U;
+  ASSERT_STATUS(nbase_search(db, q, dim, 1U, &opts, hits, &hcount), NBASE_OK);
+  ASSERT_EQ_U64(hcount, 1ULL);
+  ASSERT_EQ_U64(hits[0].id, (uint64_t)n_unique);
+
+  /* 4. Background-style HNSW rebuild + checkpoint clears deferred state on reopen */
+  ASSERT_STATUS(nbase_rebuild_hnsw_mt(db, 2U), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_OK);
+  nbase_close(db);
+  db = NULL;
+
+  needs_rebuild = true;
+  ASSERT_STATUS(nbase_open_wal_fast(dir, &db, &needs_rebuild), NBASE_OK);
+  ASSERT_TRUE(!needs_rebuild);
+  nbase_stats_t st_after;
+  ASSERT_STATUS(nbase_stats(db, &st_after), NBASE_OK);
+  ASSERT_EQ_U64(st_after.hnsw_active_nodes, (uint64_t)n_unique);
+
+  opts.mode = NBASE_SEARCH_HNSW;
+  hcount = 0U;
+  ASSERT_STATUS(nbase_search(db, q, dim, 1U, &opts, hits, &hcount), NBASE_OK);
+  ASSERT_EQ_U64(hcount, 1ULL);
+  ASSERT_EQ_U64(hits[0].id, (uint64_t)n_unique);
+
+  nbase_close(db);
+  free(q);
+  free(vecs);
+  free(ids);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
@@ -760,4 +880,5 @@ void test_wal_run(void) {
   RUN_TEST(test_wal_checkpoint_io_fault_preserves_wal_and_recovers);
   RUN_TEST(test_wal_save_without_handle_resets_superseded_wal);
   RUN_TEST(test_wal_save_io_fault_preserves_uncheckpointed_wal);
+  RUN_TEST(test_wal_open_fast_deferred_hnsw_and_stage_cb);
 }
