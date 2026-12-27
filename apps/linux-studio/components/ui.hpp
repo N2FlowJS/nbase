@@ -111,7 +111,7 @@ inline void apply_theme_css() {
       "window.nb-dark .nb-score-badge { background: #0c4a6e; border-color: #0369a1; color: #e0f2fe; }"
       "window.nb-dark .nb-tab, window.nb-dark .nb-btn { background: #1e293b; background-image: none; border-color: #334155; color: #e2e8f0; }"
       "window.nb-dark .nb-btn label, window.nb-dark .nb-tab label { color: #f1f5f9; }"
-      "window.nb-dark .nb-btn-primary { background: #0284c7; background-image: none; border-color: #0284c7; color: #ffffff; }"
+      "window.nb-dark .nb-btn-primary { background: #0369a1; background-image: none; border-color: #0369a1; color: #ffffff; }"
       "window.nb-dark .nb-btn-primary label, window.nb-dark .nb-tab-active label { color: #ffffff; }"
       "window.nb-dark .nb-badge { background: #064e3b; border-color: #059669; color: #6ee7b7; }"
       "window.nb-dark label { color: #e2e8f0; }"
