@@ -24,22 +24,60 @@ static char g_host[256] = "127.0.0.1";
 static uint16_t g_port = 1307;
 static char g_api_key[256] = "";
 
+static bool parse_strict_port(const char *s, uint16_t *out) {
+  if (!s || *s == '\0') return false;
+  unsigned long val = 0UL;
+  for (const char *p = s; *p != '\0'; p++) {
+    if (*p < '0' || *p > '9') return false;
+    val = val * 10UL + (unsigned long)(*p - '0');
+    if (val > 65535UL) return false;
+  }
+  if (val == 0UL) return false;
+  *out = (uint16_t)val;
+  return true;
+}
+
 static bool parse_url(const char *url) {
+  if (!url) return false;
   const char *p = url;
-  if (strncmp(p, "http://", 7) == 0) p += 7;
+  uint16_t def_port = 1307;
+  if (strncmp(p, "http://", 7) == 0) {
+    p += 7;
+  } else if (strncmp(p, "https://", 8) == 0) {
+    p += 8;
+    def_port = 443;
+  }
   const char *slash = strchr(p, '/');
   size_t len = slash ? (size_t)(slash - p) : strlen(p);
   if (len == 0 || len >= 180) return false;
   char hp[180];
   memcpy(hp, p, len);
   hp[len] = '\0';
-  char *colon = strrchr(hp, ':');
-  if (colon) {
-    *colon = '\0';
-    int pv = atoi(colon + 1);
-    g_port = (pv > 0 && pv <= 65535) ? (uint16_t)pv : 1307;
+
+  const char *host_src = hp;
+  if (hp[0] == '[') {
+    char *rb = strchr(hp + 1, ']');
+    if (!rb || rb == hp + 1) return false;
+    *rb = '\0';
+    host_src = hp + 1;
+    if (rb[1] == ':') {
+      if (!parse_strict_port(rb + 2, &g_port)) return false;
+    } else if (rb[1] == '\0') {
+      g_port = def_port;
+    } else {
+      return false;
+    }
+  } else {
+    char *colon = strrchr(hp, ':');
+    if (colon) {
+      *colon = '\0';
+      if (!parse_strict_port(colon + 1, &g_port)) return false;
+    } else {
+      g_port = def_port;
+    }
   }
-  snprintf(g_host, sizeof(g_host), "%s", hp);
+  if (host_src[0] == '\0') return false;
+  snprintf(g_host, sizeof(g_host), "%s", host_src);
   return true;
 }
 
@@ -48,6 +86,8 @@ static size_t json_esc(const char *src, char *dst, size_t cap) {
   for (size_t i = 0; src && src[i] != '\0' && j + 6 < cap; i++) {
     unsigned char c = (unsigned char)src[i];
     if (c == '"' || c == '\\') { dst[j++] = '\\'; dst[j++] = (char)c; }
+    else if (c == '\b') { dst[j++] = '\\'; dst[j++] = 'b'; }
+    else if (c == '\f') { dst[j++] = '\\'; dst[j++] = 'f'; }
     else if (c == '\n') { dst[j++] = '\\'; dst[j++] = 'n'; }
     else if (c == '\r') { dst[j++] = '\\'; dst[j++] = 'r'; }
     else if (c == '\t') { dst[j++] = '\\'; dst[j++] = 't'; }
@@ -56,6 +96,24 @@ static size_t json_esc(const char *src, char *dst, size_t cap) {
   }
   dst[j] = '\0';
   return j;
+}
+
+static bool json_esc_exact(const char *src, char *dst, size_t cap) {
+  if (!src || !dst || cap <= 7U) return false;
+  size_t need = 0U;
+  for (const unsigned char *p = (const unsigned char *)src; *p != '\0'; p++) {
+    unsigned char c = *p;
+    if (c == '"' || c == '\\' || c == '\b' || c == '\f' || c == '\n' || c == '\r' || c == '\t') {
+      need += 2U;
+    } else if (c < 0x20U) {
+      need += 6U;
+    } else {
+      need += 1U;
+    }
+    if (need + 6U >= cap) return false;
+  }
+  (void)json_esc(src, dst, cap);
+  return true;
 }
 
 static bool json_str(const char *json, const char *key, char *out, size_t cap) {
@@ -155,7 +213,7 @@ static char *http_call(const char *method, const char *path, const char *body, i
       g_host,
       (unsigned int)g_port,
       blen,
-      g_api_key[0] ? "X-API-Key: " : "",
+      g_api_key[0] ? "Authorization: Bearer " : "",
       g_api_key[0] ? g_api_key : "",
       g_api_key[0] ? "\r\n" : "");
   (void)send(fd, hdr, (size_t)hlen, 0);
@@ -320,9 +378,12 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     (void)json_u64(args, "importance", &importance);
     (void)json_u64(args, "ttl_sec", &ttl_sec);
     if (importance == 0 || importance > 5) importance = 3;
-    json_esc(text, etext, sizeof(etext));
-    json_esc(cat, ecat, sizeof(ecat));
-    json_esc(aid, eaid, sizeof(eaid));
+    if (text[0] == '\0' || !json_esc_exact(text, etext, sizeof(etext)) ||
+        !json_esc_exact(cat, ecat, sizeof(ecat)) ||
+        !json_esc_exact(aid, eaid, sizeof(eaid))) {
+      write_result(id_raw, "Invalid or too-large text/metadata", true);
+      return;
+    }
     char *vec_raw = (char *)malloc(32768);
     char *body = (char *)malloc(49152);
     if (!vec_raw || !body) {
@@ -356,7 +417,10 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     char text[4096] = {0}, etext[8192];
     (void)json_u64(args, "id", &id);
     (void)json_str(args, "text", text, sizeof(text));
-    json_esc(text, etext, sizeof(etext));
+    if (text[0] == '\0' || !json_esc_exact(text, etext, sizeof(etext))) {
+      write_result(id_raw, "Invalid or too-large text", true);
+      return;
+    }
     char body[10240];
     snprintf(body, sizeof(body), "{\"items\":[{\"id\":%llu,\"text\":\"%s\"}]}", (unsigned long long)id, etext);
     dispatch_http(id_raw, "POST", "/api/vectors/text", body);
@@ -370,9 +434,12 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     (void)json_u64(args, "rrf_k", &rrf_k);
     if (k == 0 || k > 100) k = 5;
     if (rrf_k == 0 || rrf_k > 1000) rrf_k = 60;
-    json_esc(q, eq, sizeof(eq));
-    json_esc(cat, ecat, sizeof(ecat));
-    json_esc(aid, eaid, sizeof(eaid));
+    if (!json_esc_exact(q, eq, sizeof(eq)) ||
+        !json_esc_exact(cat, ecat, sizeof(ecat)) ||
+        !json_esc_exact(aid, eaid, sizeof(eaid))) {
+      write_result(id_raw, "Query or metadata filter too large", true);
+      return;
+    }
     char filter[640];
     build_memory_filter(ecat, eaid, filter, sizeof(filter));
     char *vec_raw = (char *)malloc(32768);
@@ -414,8 +481,11 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     (void)json_str(args, "category", cat, sizeof(cat));
     (void)json_str(args, "agent_id", aid, sizeof(aid));
     if (limit == 0 || limit > 200) limit = 20;
-    json_esc(cat, ecat, sizeof(ecat));
-    json_esc(aid, eaid, sizeof(eaid));
+    if (!json_esc_exact(cat, ecat, sizeof(ecat)) ||
+        !json_esc_exact(aid, eaid, sizeof(eaid))) {
+      write_result(id_raw, "Metadata filter too large", true);
+      return;
+    }
     build_memory_filter(ecat, eaid, filter, sizeof(filter));
     snprintf(
         body,
@@ -430,7 +500,10 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     uint64_t k = 10;
     (void)json_str(args, "query", q, sizeof(q));
     (void)json_u64(args, "k", &k);
-    json_esc(q, eq, sizeof(eq));
+    if (q[0] == '\0' || !json_esc_exact(q, eq, sizeof(eq))) {
+      write_result(id_raw, "Invalid or too-large search query", true);
+      return;
+    }
     snprintf(body, sizeof(body), "{\"query\":\"%s\",\"k\":%llu,\"include_meta\":true,\"include_text\":true}", eq, (unsigned long long)(k > 0 ? k : 10));
     dispatch_http(id_raw, "POST", "/api/search/text", body);
   } else if (strcmp(name, "nbase_search_vector") == 0) {
@@ -459,7 +532,10 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     uint64_t k = 10;
     (void)json_str(args, "query", q, sizeof(q));
     (void)json_u64(args, "k", &k);
-    json_esc(q, eq, sizeof(eq));
+    if (q[0] == '\0' || !json_esc_exact(q, eq, sizeof(eq))) {
+      write_result(id_raw, "Invalid or too-large hybrid query", true);
+      return;
+    }
     char *vec_raw = (char *)malloc(32768);
     char *body = (char *)malloc(40960);
     if (!vec_raw || !body) {
@@ -517,13 +593,28 @@ int main(int argc, char **argv) {
   (void)WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
   const char *eu = getenv("NBASE_URL");
-  if (eu && eu[0]) (void)parse_url(eu);
+  if (eu && eu[0]) {
+    if (!parse_url(eu)) {
+      fprintf(stderr, "Invalid NBASE_URL: %s\n", eu);
+      return 1;
+    }
+  }
   const char *ek = getenv("NBASE_API_KEY");
   if (ek && ek[0]) snprintf(g_api_key, sizeof(g_api_key), "%s", ek);
   for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "--url") == 0 && i + 1 < argc) (void)parse_url(argv[++i]);
-    else if (strcmp(argv[i], "--api-key") == 0 && i + 1 < argc) snprintf(g_api_key, sizeof(g_api_key), "%s", argv[++i]);
-    else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
+    if (strcmp(argv[i], "--url") == 0) {
+      if (i + 1 >= argc || !parse_url(argv[i + 1])) {
+        fprintf(stderr, "Invalid --url: %s\n", (i + 1 < argc) ? argv[i + 1] : "");
+        return 1;
+      }
+      i++;
+    } else if (strcmp(argv[i], "--api-key") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "Missing value for --api-key\n");
+        return 1;
+      }
+      snprintf(g_api_key, sizeof(g_api_key), "%s", argv[++i]);
+    } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
       printf("nbase-mcp %d.%d.%d\n", NBASE_VERSION_MAJOR, NBASE_VERSION_MINOR, NBASE_VERSION_PATCH);
       return 0;
     } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
