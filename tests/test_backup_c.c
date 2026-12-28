@@ -334,7 +334,7 @@ static int http_req_simple(uint16_t port, const char *method, const char *path,
 }
 
 static void test_backup_multi_collection_and_cli(const char *backup_bin) {
-  char cmd[1024];
+  char cmd[2048];
   snprintf(cmd, sizeof(cmd), "\"%s\" --version >/dev/null", backup_bin);
   CHECK(run_prog(cmd) == 0);
   snprintf(cmd, sizeof(cmd), "\"%s\" --help >/dev/null", backup_bin);
@@ -415,10 +415,75 @@ static void test_backup_multi_collection_and_cli(const char *backup_bin) {
   CHECK(http_req_simple(dst_port, "POST", "/api/collections",
                         "{\"name\":\"docs\",\"dim\":3,\"metric\":\"cosine\"}",
                         body, sizeof(body)) == 201);
+  char out_log[512];
+  snprintf(out_log, sizeof(out_log), "%s/restore.out", bdir);
   snprintf(cmd, sizeof(cmd),
-           "\"%s\" restore http://127.0.0.1:%u \"%s\" --collection docs >/dev/null",
-           backup_bin, dst_port, ndjson_path);
+           "\"%s\" restore http://127.0.0.1:%u \"%s\" --collection docs >\"%s\"",
+           backup_bin, dst_port, ndjson_path, out_log);
   CHECK(run_prog(cmd) == 0);
+  FILE *rfp = fopen(out_log, "rb");
+  CHECK(rfp != NULL);
+  char rbuf[512] = {0};
+  size_t rread = fread(rbuf, 1U, sizeof(rbuf) - 1U, rfp);
+  fclose(rfp);
+  rbuf[rread] = '\0';
+  CHECK(strstr(rbuf, "(collection=docs)") != NULL);
+
+  /* --json parity on verify and restore --upsert */
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" --json >\"%s\"", backup_bin, ndjson_path, out_log);
+  CHECK(run_prog(cmd) == 0);
+  rfp = fopen(out_log, "rb");
+  CHECK(rfp != NULL);
+  rread = fread(rbuf, 1U, sizeof(rbuf) - 1U, rfp);
+  fclose(rfp);
+  rbuf[rread] = '\0';
+  CHECK(strstr(rbuf, "\"status\":\"ok\"") != NULL && strstr(rbuf, "\"records\":1") != NULL &&
+        strstr(rbuf, "\"dim\":3") != NULL);
+
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" restore http://127.0.0.1:%u \"%s\" --collection docs --upsert --json >\"%s\"",
+           backup_bin, dst_port, ndjson_path, out_log);
+  CHECK(run_prog(cmd) == 0);
+  rfp = fopen(out_log, "rb");
+  CHECK(rfp != NULL);
+  rread = fread(rbuf, 1U, sizeof(rbuf) - 1U, rfp);
+  fclose(rfp);
+  rbuf[rread] = '\0';
+  CHECK(strstr(rbuf, "\"status\":\"ok\"") != NULL && strstr(rbuf, "\"collection\":\"docs\"") != NULL &&
+        strstr(rbuf, "\"records\":1") != NULL);
+
+  /* Empty vector collection (0 records, dim=5): backup --json, verify, and restore must succeed */
+  CHECK(http_req_simple(src_port, "POST", "/api/collections",
+                        "{\"name\":\"empty_vec\",\"dim\":5,\"metric\":\"cosine\"}",
+                        body, sizeof(body)) == 201);
+  char ebdir_tpl[] = "/tmp/nbase-bkp-empty-XXXXXX";
+  char *ebdir = mkdtemp(ebdir_tpl);
+  CHECK(ebdir != NULL);
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" backup http://127.0.0.1:%u \"%s\" --collection empty_vec --json >\"%s\"",
+           backup_bin, src_port, ebdir, out_log);
+  CHECK(run_prog(cmd) == 0);
+  char endjson[512];
+  CHECK(find_ndjson_file(ebdir, endjson));
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" --json >\"%s\"", backup_bin, endjson, out_log);
+  CHECK(run_prog(cmd) == 0);
+  rfp = fopen(out_log, "rb");
+  CHECK(rfp != NULL);
+  rread = fread(rbuf, 1U, sizeof(rbuf) - 1U, rfp);
+  fclose(rfp);
+  rbuf[rread] = '\0';
+  CHECK(strstr(rbuf, "\"records\":0") != NULL && strstr(rbuf, "\"dim\":5") != NULL);
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" restore http://127.0.0.1:%u \"%s\" --collection empty_vec --json >\"%s\"",
+           backup_bin, dst_port, endjson, out_log);
+  CHECK(run_prog(cmd) == 0);
+  rm_rf(ebdir);
+
+  /* Empty --api-key and directory verify rejections */
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:1 \"%s\" --api-key \"\" >/dev/null 2>&1", backup_bin, bdir);
+  CHECK(run_prog(cmd) == 2);
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, bdir);
+  CHECK(run_prog(cmd) == 3);
 
   CHECK(http_req_simple(dst_port, "GET", "/api/collections/docs/vectors/77?includeText=true",
                         NULL, body, sizeof(body)) == 200);

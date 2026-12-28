@@ -11,6 +11,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <direct.h>
+#include <sys/stat.h>
 #ifdef _MSC_VER
 #include <stddef.h>
 #ifndef NBASE_SSIZE_T_DEFINED
@@ -400,11 +401,48 @@ static bool nb_http_request(
   return true;
 }
 
+static bool is_regular_file_path(const char *path) {
+  if (!path || path[0] == '\0') return false;
+#ifdef _WIN32
+  struct _stat sb;
+  return (_stat(path, &sb) == 0) && ((sb.st_mode & _S_IFMT) == _S_IFREG);
+#else
+  struct stat sb;
+  return (stat(path, &sb) == 0) && S_ISREG(sb.st_mode);
+#endif
+}
+
+static void print_json_escaped(const char *s) {
+  putchar('"');
+  if (s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
+      switch (*p) {
+        case '"': fputs("\\\"", stdout); break;
+        case '\\': fputs("\\\\", stdout); break;
+        case '\b': fputs("\\b", stdout); break;
+        case '\f': fputs("\\f", stdout); break;
+        case '\n': fputs("\\n", stdout); break;
+        case '\r': fputs("\\r", stdout); break;
+        case '\t': fputs("\\t", stdout); break;
+        default:
+          if (*p < 0x20U) printf("\\u%04x", (unsigned int)*p);
+          else putchar((int)*p);
+          break;
+      }
+    }
+  }
+  putchar('"');
+}
+
 static bool verify_ndjson_file(
     const char *ndjson_path,
     uint64_t *out_count,
     uint32_t *out_dim,
     char out_sha[65]) {
+  if (!is_regular_file_path(ndjson_path)) {
+    fprintf(stderr, "Not a regular backup file: %s\n", ndjson_path ? ndjson_path : "(null)");
+    return false;
+  }
   FILE *fp = fopen(ndjson_path, "rb");
   if (!fp) {
     fprintf(stderr, "Cannot open backup file: %s\n", ndjson_path);
@@ -549,7 +587,14 @@ static bool verify_ndjson_file(
         fprintf(stderr, "Invalid manifest dim: %s\n", mpath);
         goto manifest_done;
       }
-      if ((uint32_t)mdim->num != dim) {
+      uint32_t manifest_dim = (uint32_t)mdim->num;
+      if (count == 0ULL) {
+        if (manifest_dim == 0U) {
+          fprintf(stderr, "Manifest dim must be > 0 for vector backup: %s\n", mpath);
+          goto manifest_done;
+        }
+        dim = manifest_dim;
+      } else if (manifest_dim != dim) {
         fprintf(stderr, "Manifest dim mismatch\n");
         goto manifest_done;
       }
@@ -567,7 +612,8 @@ manifest_done:
   return true;
 }
 
-static int cmd_backup(const char *base_url, const char *backup_dir, const char *collection, const char *api_key) {
+static int cmd_backup(const char *base_url, const char *backup_dir, const char *collection,
+                      const char *api_key, bool json_mode) {
   const char *eff_coll = (collection && collection[0] != '\0') ? collection : "default";
   (void)nb_mkdir(backup_dir);
   nb_http_resp_t hr;
@@ -708,25 +754,43 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
     (void)remove(ndjson_path);
     return EXIT_IO_ERR;
   }
-  printf("Backup created: %s (collection=%s, %llu records, dim=%u, sha256=%s)\n",
-         ndjson_path, eff_coll, (unsigned long long)count, dim, sha);
+  if (json_mode) {
+    fputs("{\"status\":\"ok\",\"file\":", stdout);
+    print_json_escaped(ndjson_path);
+    fputs(",\"collection\":", stdout);
+    print_json_escaped(eff_coll);
+    printf(",\"dim\":%u,\"records\":%llu,\"sha256\":", dim, (unsigned long long)count);
+    print_json_escaped(sha);
+    fputs("}\n", stdout);
+  } else {
+    printf("Backup created: %s (collection=%s, %llu records, dim=%u, sha256=%s)\n",
+           ndjson_path, eff_coll, (unsigned long long)count, dim, sha);
+  }
   return EXIT_OK;
 }
 
-static int cmd_verify(const char *ndjson_path) {
+static int cmd_verify(const char *ndjson_path, bool json_mode) {
   uint64_t count = 0ULL;
   uint32_t dim = 0U;
   char sha[65];
   if (!verify_ndjson_file(ndjson_path, &count, &dim, sha)) {
     return EXIT_INVALID_DATA;
   }
-  printf("Verified OK: %s (%llu records, dim=%u, sha256=%s)\n",
-         ndjson_path, (unsigned long long)count, dim, sha);
+  if (json_mode) {
+    fputs("{\"status\":\"ok\",\"file\":", stdout);
+    print_json_escaped(ndjson_path);
+    printf(",\"records\":%llu,\"dim\":%u,\"sha256\":", (unsigned long long)count, dim);
+    print_json_escaped(sha);
+    fputs("}\n", stdout);
+  } else {
+    printf("Verified OK: %s (%llu records, dim=%u, sha256=%s)\n",
+           ndjson_path, (unsigned long long)count, dim, sha);
+  }
   return EXIT_OK;
 }
 
 static int cmd_restore(const char *base_url, const char *ndjson_path, bool upsert,
-                       const char *collection, const char *api_key) {
+                       const char *collection, const char *api_key, bool json_mode) {
   uint64_t count = 0ULL;
   uint32_t dim = 0U;
   char sha[65];
@@ -746,9 +810,18 @@ static int cmd_restore(const char *base_url, const char *ndjson_path, bool upser
   if (nread != (size_t)sz) { free(buf); return EXIT_IO_ERR; }
   buf[sz] = '\0';
 
+  const char *eff_coll = (collection && collection[0] != '\0') ? collection : "default";
   if (count == 0ULL) {
     free(buf);
-    printf("Restore OK: 0 records\n");
+    if (json_mode) {
+      fputs("{\"status\":\"ok\",\"url\":", stdout);
+      print_json_escaped(base_url);
+      fputs(",\"collection\":", stdout);
+      print_json_escaped(eff_coll);
+      fputs(",\"records\":0}\n", stdout);
+    } else {
+      printf("Restore OK: 0 records\n");
+    }
     return EXIT_OK;
   }
 
@@ -777,10 +850,20 @@ static int cmd_restore(const char *base_url, const char *ndjson_path, bool upser
     return EXIT_PARTIAL;
   }
   free(ir.body);
-  printf("Restore OK: %llu records restored to %s%s%s\n",
-         (unsigned long long)count, base_url,
-         (collection && collection[0] != '\0') ? " (collection=" : "",
-         (collection && collection[0] != '\0') ? collection : "");
+  if (json_mode) {
+    fputs("{\"status\":\"ok\",\"url\":", stdout);
+    print_json_escaped(base_url);
+    fputs(",\"collection\":", stdout);
+    print_json_escaped(eff_coll);
+    printf(",\"records\":%llu}\n", (unsigned long long)count);
+  } else {
+    bool has_col = (collection && collection[0] != '\0');
+    printf("Restore OK: %llu records restored to %s%s%s%s\n",
+           (unsigned long long)count, base_url,
+           has_col ? " (collection=" : "",
+           has_col ? collection : "",
+           has_col ? ")" : "");
+  }
   return EXIT_OK;
 }
 
@@ -788,9 +871,9 @@ static void print_backup_usage(const char *prog) {
   fprintf(
       stderr,
       "Usage:\n"
-      "  %s backup <base_url> <backup_dir> [--collection <name>] [--api-key <key>]\n"
-      "  %s verify <file.ndjson>\n"
-      "  %s restore <base_url> <file.ndjson> [--collection <name>] [--upsert] [--api-key <key>]\n"
+      "  %s backup <base_url> <backup_dir> [--collection <name>] [--api-key <key>] [--json]\n"
+      "  %s verify <file.ndjson> [--json]\n"
+      "  %s restore <base_url> <file.ndjson> [--collection <name>] [--upsert] [--api-key <key>] [--json]\n"
       "  %s --version\n",
       prog, prog, prog, prog);
 }
@@ -805,6 +888,7 @@ int main(int argc, char **argv) {
   const char *pos[8];
   int npos = 0;
   bool upsert = false;
+  bool json_mode = false;
   bool usage_err = false;
   bool show_help = false;
   bool show_version = false;
@@ -813,14 +897,21 @@ int main(int argc, char **argv) {
       show_help = true;
     } else if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
       show_version = true;
+    } else if (strcmp(argv[i], "--json") == 0) {
+      json_mode = true;
     } else if (strcmp(argv[i], "--api-key") == 0) {
-      if (i + 1 >= argc) {
-        fprintf(stderr, "Missing value for --api-key\n");
+      if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+        fprintf(stderr, "Missing or empty value for --api-key\n");
         usage_err = true;
         break;
       }
       api_key = argv[++i];
     } else if (strncmp(argv[i], "--api-key=", 10U) == 0) {
+      if (argv[i][10] == '\0') {
+        fprintf(stderr, "Empty value for --api-key=\n");
+        usage_err = true;
+        break;
+      }
       api_key = argv[i] + 10;
     } else if (strcmp(argv[i], "--collection") == 0) {
       if (i + 1 >= argc) {
@@ -863,11 +954,11 @@ int main(int argc, char **argv) {
     print_backup_usage(argv[0]);
     rc = EXIT_OK;
   } else if (!usage_err && npos == 3 && strcmp(pos[0], "backup") == 0 && !upsert) {
-    rc = cmd_backup(pos[1], pos[2], collection, api_key);
+    rc = cmd_backup(pos[1], pos[2], collection, api_key, json_mode);
   } else if (!usage_err && npos == 2 && strcmp(pos[0], "verify") == 0 && !upsert && !collection) {
-    rc = cmd_verify(pos[1]);
+    rc = cmd_verify(pos[1], json_mode);
   } else if (!usage_err && npos == 3 && strcmp(pos[0], "restore") == 0) {
-    rc = cmd_restore(pos[1], pos[2], upsert, collection, api_key);
+    rc = cmd_restore(pos[1], pos[2], upsert, collection, api_key, json_mode);
   } else if (!usage_err) {
     print_backup_usage(argv[0]);
   }
