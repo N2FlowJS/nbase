@@ -304,9 +304,12 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     char prompt[160];
     std::snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname);
     if (MessageBoxA(hwnd, prompt, "nbase Studio - Delete Collection", MB_YESNO | MB_ICONWARNING) == IDYES) {
-      engine::rm_dir_recursive(s.data_dir + "\\collections\\" + cname);
-      refresh(s);
-      s.set_status("Deleted collection directory.");
+      std::string dmsg;
+      if (nbase_studio_cli::delete_collection_ui(
+              s.data_dir, cname, s.active_collection, s.srv, dmsg)) {
+        refresh(s);
+      }
+      s.set_status(dmsg.c_str());
     }
     return true;
   }

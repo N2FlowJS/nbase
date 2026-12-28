@@ -278,9 +278,12 @@ inline void on_delete(GtkWidget *, gpointer data) {
   gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
   gtk_widget_destroy(dlg);
   if (resp == GTK_RESPONSE_YES) {
-    engine::rm_dir_recursive(s->data_dir + "/collections/" + cname);
-    refresh(*s);
-    s->set_status("Deleted collection directory.");
+    std::string dmsg;
+    if (nbase_studio_cli::delete_collection_ui(
+            s->data_dir, cname, s->active_collection, s->srv, dmsg)) {
+      refresh(*s);
+    }
+    s->set_status(dmsg.c_str());
   }
 }
 

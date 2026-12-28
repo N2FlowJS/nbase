@@ -7420,19 +7420,16 @@ static void handle_collection_get(const http_conn_t *c, const char *name) {
   nbase_sbuf_free(&sb);
 }
 
-static void handle_collection_delete(const http_conn_t *c, const char *name) {
-  if (strcmp(name, "default") == 0) {
-    send_error_json(c, 400, "cannot delete default collection");
-    return;
+int nbase_http_server_delete_collection(nbase_http_server_t *srv, const char *name) {
+  if (!srv || !name || !coll_name_valid(name) || strcmp(name, "default") == 0) {
+    return -1;
   }
-  nbase_http_server_t *srv = c->srv;
   pthread_mutex_lock(&srv->coll_lock);
   size_t idx = 0U;
   http_collection_t *col = coll_find_locked(srv, name, &idx);
   if (!col || col->deleting) {
     pthread_mutex_unlock(&srv->coll_lock);
-    send_error_json(c, 404, "collection not found");
-    return;
+    return 0;
   }
   col->deleting = true;
   while (col->refcount > 0ULL || col->transitioning) {
@@ -7440,8 +7437,7 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
     col = coll_find_locked(srv, name, &idx);
     if (!col) {
       pthread_mutex_unlock(&srv->coll_lock);
-      send_error_json(c, 404, "collection not found");
-      return;
+      return 0;
     }
   }
   char *old_name = col->name;
@@ -7465,6 +7461,23 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
     free(old_dir);
   }
   free(old_name);
+  return 1;
+}
+
+static void handle_collection_delete(const http_conn_t *c, const char *name) {
+  if (strcmp(name, "default") == 0) {
+    send_error_json(c, 400, "cannot delete default collection");
+    return;
+  }
+  int rc = nbase_http_server_delete_collection(c->srv, name);
+  if (rc < 0) {
+    send_error_json(c, 400, "invalid collection name");
+    return;
+  }
+  if (rc == 0) {
+    send_error_json(c, 404, "collection not found");
+    return;
+  }
   send_json_response(c, 200, "{\"success\":true}", 16U);
 }
 

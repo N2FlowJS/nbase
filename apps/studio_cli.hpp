@@ -7,6 +7,8 @@ extern "C" {
 void nbase_http_server_maintain(nbase_http_server_t *srv,
                                 uint64_t wal_threshold_bytes,
                                 uint32_t compact_tombstones);
+int nbase_http_server_delete_collection(nbase_http_server_t *srv,
+                                        const char *name);
 }
 
 #include <algorithm>
@@ -821,6 +823,94 @@ inline bool inspect_collection_ui(
   }
   err_out = "Selected collection has no initialized table or vector snapshot.";
   return false;
+}
+
+inline bool remove_dir_recursive(const std::string &dir) {
+  if (dir.empty()) return false;
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(dir.c_str());
+  if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+    return false;
+  }
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA((dir + "\\*").c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if (std::strcmp(fd.cFileName, ".") == 0 || std::strcmp(fd.cFileName, "..") == 0) continue;
+      std::string child = dir + "\\" + fd.cFileName;
+      if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        (void)remove_dir_recursive(child);
+      } else {
+        (void)DeleteFileA(child.c_str());
+      }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+  return RemoveDirectoryA(dir.c_str()) != FALSE;
+#else
+  struct stat st;
+  if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+    return false;
+  }
+  DIR *d = opendir(dir.c_str());
+  if (!d) return false;
+  struct dirent *ent;
+  while ((ent = readdir(d)) != nullptr) {
+    if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+    std::string child = dir + "/" + ent->d_name;
+    struct stat cst;
+    if (lstat(child.c_str(), &cst) == 0 && S_ISDIR(cst.st_mode)) {
+      (void)remove_dir_recursive(child);
+    } else {
+      (void)unlink(child.c_str());
+    }
+  }
+  closedir(d);
+  return rmdir(dir.c_str()) == 0;
+#endif
+}
+
+inline bool delete_collection_ui(
+    const std::string &data_dir,
+    const std::string &cname,
+    const std::string &active_collection,
+    nbase_http_server_t *srv,
+    std::string &out_msg) {
+  out_msg.clear();
+  if (cname.empty() || cname == "default") {
+    out_msg = "Select a non-default collection to delete.";
+    return false;
+  }
+  if (!is_valid_collection_name(cname.c_str())) {
+    out_msg = "Invalid collection name.";
+    return false;
+  }
+  if (cname == active_collection) {
+    out_msg = "Cannot delete the active collection. Switch to 'default' first.";
+    return false;
+  }
+  if (srv != nullptr) {
+    int rc = nbase_http_server_delete_collection(srv, cname.c_str());
+    if (rc < 0) {
+      out_msg = "Invalid or protected collection name.";
+      return false;
+    }
+    if (rc == 1) {
+      out_msg = "Deleted collection '" + cname + "'.";
+      return true;
+    }
+  }
+#ifdef _WIN32
+  const std::string target_dir = data_dir + "\\collections\\" + cname;
+#else
+  const std::string target_dir = data_dir + "/collections/" + cname;
+#endif
+  if (!remove_dir_recursive(target_dir)) {
+    out_msg = "Failed to remove collection directory '" + cname + "'.";
+    return false;
+  }
+  out_msg = "Deleted collection '" + cname + "'.";
+  return true;
 }
 
 inline int dump_status(const StudioCliOptions &opts) {

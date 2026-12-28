@@ -4774,6 +4774,20 @@ static void test_http_server_maintenance_collections_and_tables(void) {
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);
 
+  ASSERT_EQ_I64(nbase_http_server_delete_collection(srv, "default"), -1);
+  ASSERT_EQ_I64(nbase_http_server_delete_collection(srv, "../bad"), -1);
+  ASSERT_EQ_I64(nbase_http_server_delete_collection(srv, "not_loaded"), 0);
+  ASSERT_EQ_I64(nbase_http_server_delete_collection(srv, "tbl_maint"), 1);
+  ASSERT_EQ_I64(nbase_http_server_delete_collection(srv, "vec_maint"), 1);
+  ASSERT_TRUE(stat(tbl_wal, &st_tbl_after) != 0);
+  ASSERT_TRUE(stat(vec_wal, &st_vec_after) != 0);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/tbl_maint/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/vec_maint/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
   nbase_http_server_stop(srv);
   nbase_close(db);
   test_rm_rf(tmpdir);

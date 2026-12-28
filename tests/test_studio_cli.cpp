@@ -384,12 +384,16 @@ static void test_preview_table_and_inspect_collection() {
   CHECK(!nbase_studio_cli::inspect_collection_ui(base, "nonexistent", "default", nullptr, 20U, title, body, err) && !err.empty());
   CHECK(!nbase_studio_cli::preview_table_collection_dir(vdir, 20U, body, err) && !err.empty());
 
-  std::remove((tdir + sep + "table.nbwt").c_str());
-  std::remove((vdir + sep + "vectors.nbv").c_str());
-  std::remove((vdir + sep + "hnsw.nbi").c_str());
-  std::remove((vdir + sep + "meta.nbm").c_str());
-  std::remove((vdir + sep + "bm25.nbbm").c_str());
-  std::remove((vdir + sep + "snapshot.man").c_str());
+  std::string dmsg;
+  CHECK(!nbase_studio_cli::delete_collection_ui(base, "default", "default", nullptr, dmsg));
+  CHECK(!nbase_studio_cli::delete_collection_ui(base, "insp_tbl", "insp_tbl", nullptr, dmsg));
+  CHECK(!nbase_studio_cli::delete_collection_ui(base, "../bad", "default", nullptr, dmsg));
+  CHECK(!nbase_studio_cli::delete_collection_ui(base, "missing_col", "default", nullptr, dmsg));
+  CHECK(nbase_studio_cli::delete_collection_ui(base, "insp_tbl", "default", nullptr, dmsg));
+  CHECK(!nbase_studio_cli::inspect_collection_ui(base, "insp_tbl", "default", nullptr, 20U, title, body, err));
+  CHECK(nbase_studio_cli::delete_collection_ui(base, "insp_vec", "default", nullptr, dmsg));
+  CHECK(!nbase_studio_cli::inspect_collection_ui(base, "insp_vec", "default", nullptr, 20U, title, body, err));
+  (void)nbase_studio_cli::remove_dir_recursive(base);
 }
 
 int main() {
