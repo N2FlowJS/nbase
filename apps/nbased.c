@@ -1,4 +1,5 @@
 #include "nbase.h"
+#include "nbase_internal.h"
 #include "nbase_mem.h"
 
 #include <ctype.h>
@@ -645,6 +646,9 @@ int main(int argc, char **argv) {
                    (long long)wst.st_size, nbase_strerror(ck));
             fflush(stdout);
           }
+        }
+        if (eff_wal_bytes > 0ULL || eff_compact > 0U) {
+          nbase_http_server_maintain(srv, eff_wal_bytes, eff_compact);
         }
       }
     }

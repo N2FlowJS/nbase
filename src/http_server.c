@@ -9041,3 +9041,103 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   free(srv->studio_dir);
   free(srv);
 }
+
+void nbase_http_server_maintain(
+    nbase_http_server_t *srv,
+    uint64_t wal_threshold_bytes,
+    uint32_t compact_tombstones) {
+  if (!srv || atomic_load_explicit(&srv->stop_flag, memory_order_acquire)) {
+    return;
+  }
+
+  pthread_mutex_lock(&srv->coll_lock);
+  size_t cap = srv->collection_count;
+  char **names = cap > 0U ? (char **)calloc(cap, sizeof(char *)) : NULL;
+  size_t ncnt = 0U;
+  if (names) {
+    for (size_t idx = 0U; idx < srv->collection_count; idx++) {
+      const http_collection_t *col = &srv->collections[idx];
+      if (col->is_default || col->deleting) {
+        continue;
+      }
+      if (col->is_table ? (col->table == NULL) : (col->db == NULL)) {
+        continue;
+      }
+      char *dup = dup_cstr(col->name);
+      if (!dup) {
+        break;
+      }
+      names[ncnt++] = dup;
+    }
+  }
+  pthread_mutex_unlock(&srv->coll_lock);
+
+  int64_t now_ms = nbase_rel_now_ms();
+  for (size_t idx = 0U; idx < ncnt; idx++) {
+    if (atomic_load_explicit(&srv->stop_flag, memory_order_acquire)) {
+      break;
+    }
+    nbase_db_t *cdb = NULL;
+    nbase_rel_table_t *ctbl = NULL;
+    bool is_table = false;
+    const char *cdir = NULL;
+    if (!coll_acquire(srv, names[idx], &cdb, &ctbl, &is_table, &cdir)) {
+      continue;
+    }
+
+    if (is_table && ctbl != NULL) {
+      (void)nbase_rel_table_sweep_expired(ctbl, now_ms, 1024U);
+      nbase_rel_table_stats_t tst;
+      nbase_rel_table_stats(ctbl, now_ms, &tst);
+      bool compacted = false;
+      if (compact_tombstones > 0U && tst.tombstones >= (uint64_t)compact_tombstones) {
+        if (nbase_rel_table_compact(ctbl, now_ms) == NBASE_OK) {
+          compacted = true;
+        }
+      }
+      if (!compacted && wal_threshold_bytes > 0ULL && cdir != NULL) {
+        char *wpath = coll_path_join(cdir, "table.nbwt");
+        if (wpath) {
+          struct stat wst;
+          if (stat(wpath, &wst) == 0 && wst.st_size >= 0 &&
+              (uint64_t)wst.st_size >= wal_threshold_bytes) {
+            (void)nbase_rel_table_checkpoint(ctbl);
+          }
+          free(wpath);
+        }
+      }
+    } else if (!is_table && cdb != NULL) {
+      bool compacted = false;
+      if (compact_tombstones > 0U) {
+        nbase_stats_t vst;
+        if (nbase_stats(cdb, &vst) == NBASE_OK &&
+            vst.tombstones >= (uint64_t)compact_tombstones) {
+          if (nbase_compact(cdb) == NBASE_OK) {
+            compacted = true;
+            if (cdir != NULL) {
+              (void)nbase_wal_checkpoint(cdb);
+            }
+          }
+        }
+      }
+      if (!compacted && wal_threshold_bytes > 0ULL && cdir != NULL) {
+        char *wpath = coll_path_join(cdir, "wal.nbw");
+        if (wpath) {
+          struct stat wst;
+          if (stat(wpath, &wst) == 0 && wst.st_size >= 0 &&
+              (uint64_t)wst.st_size >= wal_threshold_bytes) {
+            (void)nbase_wal_checkpoint(cdb);
+          }
+          free(wpath);
+        }
+      }
+    }
+
+    coll_release(srv, names[idx]);
+  }
+
+  for (size_t idx = 0U; idx < ncnt; idx++) {
+    free(names[idx]);
+  }
+  free(names);
+}

@@ -1,4 +1,5 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -4611,6 +4612,108 @@ static void test_http_server_table_collections(void) {
   test_rm_rf(tmpdir);
 }
 
+static void test_http_server_maintenance_collections_and_tables(void) {
+  char tmpdir[256];
+  ASSERT_TRUE(test_make_tmpdir(tmpdir, sizeof(tmpdir)));
+
+  nbase_config_t cfg = nbase_config_default(4U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, tmpdir), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = tmpdir;
+
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  http_resp_t r;
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"tbl_maint\",\"dim\":0}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"vec_maint\",\"dim\":4}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/tbl_maint/rows/upsert", NULL,
+                       "{\"pk\":\"k1\",\"fields\":{\"v\":1}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/tbl_maint/rows/upsert", NULL,
+                       "{\"pk\":\"k2\",\"fields\":{\"v\":2}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/tbl_maint/rows/upsert", NULL,
+                       "{\"pk\":\"k3\",\"fields\":{\"v\":3}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/tbl_maint/rows/k1", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/tbl_maint/rows/k2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/vec_maint/vectors", NULL,
+                       "{\"vectors\":[{\"id\":1,\"vector\":[1,0,0,0]},{\"id\":2,\"vector\":[0,1,0,0]},{\"id\":3,\"vector\":[0,0,1,0]}]}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/vec_maint/vectors/1", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/vec_maint/vectors/2", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  char tbl_wal[320], tbl_snap[320], vec_wal[320];
+  snprintf(tbl_wal, sizeof(tbl_wal), "%s/collections/tbl_maint/table.nbwt", tmpdir);
+  snprintf(tbl_snap, sizeof(tbl_snap), "%s/collections/tbl_maint/table.nbt", tmpdir);
+  snprintf(vec_wal, sizeof(vec_wal), "%s/collections/vec_maint/wal.nbw", tmpdir);
+  struct stat st_tbl_before, st_vec_before;
+  ASSERT_EQ_I64(stat(tbl_wal, &st_tbl_before), 0);
+  ASSERT_EQ_I64(stat(vec_wal, &st_vec_before), 0);
+
+  nbase_http_server_maintain(srv, 64ULL, 2U);
+
+  struct stat st_tbl_after, st_tbl_snap, st_vec_after;
+  ASSERT_EQ_I64(stat(tbl_wal, &st_tbl_after), 0);
+  ASSERT_EQ_I64(stat(tbl_snap, &st_tbl_snap), 0);
+  ASSERT_EQ_I64(stat(vec_wal, &st_vec_after), 0);
+  ASSERT_TRUE(st_tbl_after.st_size < st_tbl_before.st_size);
+  ASSERT_TRUE(st_vec_after.st_size < st_vec_before.st_size);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/tbl_maint/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"active_rows\":1") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"tombstones\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/vec_maint/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"active_vectors\":1") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"tombstones\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/tbl_maint/rows/k3", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/vec_maint/vectors/3", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+  test_rm_rf(tmpdir);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_embedded_studio);
@@ -4645,4 +4748,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_secondary_collection_fast_wal_bg_rebuild);
   RUN_TEST(test_http_server_ef_construction_and_rebuild);
   RUN_TEST(test_http_server_table_collections);
+  RUN_TEST(test_http_server_maintenance_collections_and_tables);
 }

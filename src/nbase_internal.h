@@ -652,4 +652,10 @@ nbase_status_t nbase_db_replay_meta(nbase_db_t *db, nbase_wal_op_t op, uint64_t 
 nbase_status_t nbase_db_replay_text(nbase_db_t *db, nbase_wal_op_t op, uint64_t id, const char *text);
 nbase_status_t nbase_db_replay_compact(nbase_db_t *db);
 
+/* http_server.c internal maintenance hook */
+void nbase_http_server_maintain(
+    nbase_http_server_t *srv,
+    uint64_t wal_threshold_bytes,
+    uint32_t compact_tombstones);
+
 #endif /* NBASE_INTERNAL_H */
