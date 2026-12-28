@@ -79,7 +79,7 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
 | `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
 
-## Available Tools (27)
+## Available Tools (29)
 
 ### Health & Telemetry
 
@@ -114,6 +114,8 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `nbase_query_rows` | `table` | `filter`, `sort_by`, `sort_desc`, `limit`, `offset` | Query/sort paginated table rows (`POST /api/collections/<table>/rows/query`). |
 | `nbase_table_stats` | `table` | — | Get row, slot, tombstone, and memory statistics (`GET /api/collections/<table>/stats`). |
 | `nbase_sweep_rows` | `table` | — | Sweep expired TTL rows and persist tombstones (`POST /api/collections/<table>/admin/sweep`). |
+| `nbase_table_checkpoint` | `table` | — | Checkpoint `table.nbwt` WAL into `table.nbt` snapshot (`POST /api/collections/<table>/admin/checkpoint`). |
+| `nbase_table_compact` | `table` | — | Compact tombstones and reclaim slots (`POST /api/collections/<table>/admin/compact`). |
 
 ### Retrieval & Graph
 

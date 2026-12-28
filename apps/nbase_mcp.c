@@ -556,16 +556,34 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_compact\",\"description\":\"Compact tombstones and reclaim memory/storage\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_checkpoint\",\"description\":\"Checkpoint WAL log into durable snapshot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_rebuild_hnsw\",\"description\":\"Rebuild the HNSW vector index to restore optimal recall/latency\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      ,
+      stdout);
+  fputs(
       "{\"name\":\"nbase_create_table\",\"description\":\"Create a dim=0 relational/key-value table collection with O(1) primary-key lookup and WAL+snapshot durability\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}},"
       "{\"name\":\"nbase_upsert_row\",\"description\":\"Upsert a row in a dim=0 table collection by primary key pk (supports fields, ttl_sec, if_absent, if_match, atomic_inc, replace_all)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"},\"fields\":{\"type\":\"object\"},\"ttl_sec\":{\"type\":\"integer\"},\"if_absent\":{\"type\":\"boolean\"},\"if_match\":{\"type\":\"object\"},\"atomic_inc\":{\"type\":\"object\"},\"replace_all\":{\"type\":\"boolean\"}},\"required\":[\"table\",\"pk\"]}},"
       "{\"name\":\"nbase_get_row\",\"description\":\"Fetch a single row from a dim=0 table collection by primary key pk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"}},\"required\":[\"table\",\"pk\"]}},"
       "{\"name\":\"nbase_delete_row\",\"description\":\"Delete a row from a dim=0 table collection by primary key pk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"}},\"required\":[\"table\",\"pk\"]}},"
       "{\"name\":\"nbase_query_rows\",\"description\":\"Query or list rows in a dim=0 table collection with optional structured filter, sort_by, sort_desc, limit (1..1000), and offset\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"filter\":{\"type\":\"object\"},\"sort_by\":{\"type\":\"string\"},\"sort_desc\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}},\"required\":[\"table\"]}},"
       "{\"name\":\"nbase_table_stats\",\"description\":\"Get active_rows, total_slots, tombstones, and memory_bytes for a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
-      "{\"name\":\"nbase_sweep_rows\",\"description\":\"Sweep expired TTL rows in a dim=0 table collection and persist tombstones to table.nbwt\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}}"
+      "{\"name\":\"nbase_sweep_rows\",\"description\":\"Sweep expired TTL rows in a dim=0 table collection and persist tombstones to table.nbwt\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
+      "{\"name\":\"nbase_table_checkpoint\",\"description\":\"Checkpoint a dim=0 table collection WAL (table.nbwt) into a compact snapshot (table.nbt)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
+      "{\"name\":\"nbase_table_compact\",\"description\":\"Compact tombstones and reclaim row slots in a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}}"
       "]}}\n",
       stdout);
   fflush(stdout);
+}
+
+static void dispatch_table_action(const char *id_raw, const char *args, const char *method,
+                                  const char *suffix, const char *body) {
+  char tbl[128] = {0};
+  (void)json_top_str(args, "table", tbl, sizeof(tbl));
+  if (!is_valid_collection_name(tbl)) {
+    write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+    return;
+  }
+  char path[160];
+  snprintf(path, sizeof(path), "/api/collections/%s%s", tbl, suffix);
+  dispatch_http(id_raw, method, path, body);
 }
 
 static void handle_tools_call(const char *id_raw, const char *line) {
@@ -954,25 +972,13 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "POST", path, body);
     free(body);
   } else if (strcmp(name, "nbase_table_stats") == 0) {
-    char tbl[128] = {0};
-    (void)json_top_str(args, "table", tbl, sizeof(tbl));
-    if (!is_valid_collection_name(tbl)) {
-      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
-      return;
-    }
-    char path[160];
-    snprintf(path, sizeof(path), "/api/collections/%s/stats", tbl);
-    dispatch_http(id_raw, "GET", path, NULL);
+    dispatch_table_action(id_raw, args, "GET", "/stats", NULL);
   } else if (strcmp(name, "nbase_sweep_rows") == 0) {
-    char tbl[128] = {0};
-    (void)json_top_str(args, "table", tbl, sizeof(tbl));
-    if (!is_valid_collection_name(tbl)) {
-      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
-      return;
-    }
-    char path[160];
-    snprintf(path, sizeof(path), "/api/collections/%s/admin/sweep", tbl);
-    dispatch_http(id_raw, "POST", path, "{}");
+    dispatch_table_action(id_raw, args, "POST", "/admin/sweep", "{}");
+  } else if (strcmp(name, "nbase_table_checkpoint") == 0) {
+    dispatch_table_action(id_raw, args, "POST", "/admin/checkpoint", "{}");
+  } else if (strcmp(name, "nbase_table_compact") == 0) {
+    dispatch_table_action(id_raw, args, "POST", "/admin/compact", "{}");
   } else {
     write_result(id_raw, "Unknown tool", true);
   }

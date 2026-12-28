@@ -64,12 +64,14 @@ OUT="$(printf '%s\n' \
   '{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"nbase_table_stats","arguments":{"table":"mcp_kv"}}}' \
   '{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"nbase_sweep_rows","arguments":{"table":"mcp_kv"}}}' \
   '{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"nbase_delete_row","arguments":{"table":"mcp_kv","pk":"user:alice/role"}}}' \
+  '{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"nbase_table_checkpoint","arguments":{"table":"mcp_kv"}}}' \
+  '{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"nbase_table_compact","arguments":{"table":"mcp_kv"}}}' \
   | "$MCP_BIN" --url "http://127.0.0.1:$PORT/")"
 
 ERR_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":true' || true)"
 OK_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":false' || true)"
-if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 30 ]]; then
-  echo "Expected 30 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
+if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 32 ]]; then
+  echo "Expected 32 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
   echo "$OUT" >&2
   exit 1
 fi
@@ -106,4 +108,4 @@ if [[ "$UNAUTH_OUT" != *'"isError":true'* ]]; then
   echo "Expected missing --api-key call to fail on protected nbased: $UNAUTH_OUT" >&2
   exit 1
 fi
-echo "nbase-mcp live integration test passed (32/32 calls)"
+echo "nbase-mcp live integration test passed (34/34 calls)"
