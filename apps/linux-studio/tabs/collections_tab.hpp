@@ -130,6 +130,14 @@ inline void on_switch(GtkWidget *, gpointer data) {
     return;
   }
   std::string target_dir = (cname == "default") ? s->data_dir : (s->data_dir + "/collections/" + cname);
+  nbase_studio_cli::RelTableHeaderInfo rel;
+  if (cname != "default" && nbase_studio_cli::inspect_rel_table_dir(target_dir, rel)) {
+    std::string tmsg = "Table collection '" + cname + "' (dim: 0, " +
+                       std::to_string(static_cast<unsigned long long>(rel.active_rows)) +
+                       " rows) is served via /api/collections/" + cname + "/rows*.";
+    s->set_status(tmsg.c_str());
+    return;
+  }
   nbase_db_t *new_db = nullptr;
   bool dummy_rebuild = false;
   if (nbase_open_wal_fast(target_dir.c_str(), &new_db, &dummy_rebuild) != NBASE_OK || !new_db) {
@@ -174,28 +182,21 @@ inline void on_create(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   const char *name = gtk_entry_get_text(GTK_ENTRY(s->col_name_entry));
   const char *dim_s = gtk_entry_get_text(GTK_ENTRY(s->col_dim_entry));
-  uint32_t dim = static_cast<uint32_t>(std::strtoul(dim_s ? dim_s : "0", nullptr, 10));
-  int midx = gtk_combo_box_get_active(GTK_COMBO_BOX(s->col_metric_combo));
-  if (!engine::is_valid_collection_name(name) || dim == 0U) {
-    s->set_status("Collection name must match [A-Za-z0-9_-] (not 'default') and dim > 0.");
+  unsigned long parsed_dim = 0;
+  if (!nbase_studio_cli::parse_uint_range(dim_s, 0UL, 65536UL, &parsed_dim)) {
+    s->set_status("Dimension must be 0 (table) or 1..65536 (vector).");
     return;
   }
-  std::string cols_root = s->data_dir + "/collections";
-  mkdir(cols_root.c_str(), 0755);
-  std::string cdir = cols_root + "/" + name;
-  mkdir(cdir.c_str(), 0755);
-
-  nbase_config_t cfg = nbase_config_default(dim);
-  cfg.metric = engine::metric_from_idx(midx);
-  nbase_db_t *tmp = nullptr;
-  if (nbase_create(&cfg, &tmp) == NBASE_OK) {
-    (void)nbase_save(tmp, cdir.c_str());
-    nbase_close(tmp);
+  const uint32_t dim = static_cast<uint32_t>(parsed_dim);
+  const int midx = gtk_combo_box_get_active(GTK_COMBO_BOX(s->col_metric_combo));
+  std::string cerr;
+  if (nbase_studio_cli::create_collection_dir(
+          s->data_dir, name, dim, engine::metric_from_idx(midx), cerr)) {
     gtk_entry_set_text(GTK_ENTRY(s->col_name_entry), "");
     refresh(*s);
-    s->set_status("Created new collection on disk.");
+    s->set_status(dim == 0U ? "Created dim=0 table collection on disk." : "Created vector collection on disk.");
   } else {
-    s->set_status("Failed to create collection.");
+    s->set_status(cerr.empty() ? "Failed to create collection." : cerr.c_str());
   }
 }
 

@@ -2,6 +2,9 @@
 #define NBASE_APPS_STUDIO_CLI_HPP
 
 #include "nbase.h"
+extern "C" {
+#include "rel_table.h"
+}
 
 #include <cerrno>
 #include <cstdint>
@@ -370,6 +373,83 @@ inline std::string build_status_json(const StudioCliOptions &opts) {
       static_cast<unsigned long long>(sum.default_vectors.slot_count),
       static_cast<unsigned long long>(sum.default_vectors.size_bytes));
   return std::string(buf);
+}
+
+inline bool is_valid_collection_name(const char *name) {
+  if (!name || name[0] == '\0' || std::strcmp(name, "default") == 0) return false;
+  size_t len = 0U;
+  for (const char *p = name; *p != '\0'; ++p) {
+    char c = *p;
+    if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+          (c >= '0' && c <= '9') || c == '_' || c == '-')) {
+      return false;
+    }
+    if (++len > 64U) return false;
+  }
+  return true;
+}
+
+inline bool create_collection_dir(const std::string &data_dir, const char *name,
+                                  uint32_t dim, nbase_metric_t metric,
+                                  std::string &err) {
+  err.clear();
+  if (data_dir.empty()) {
+    err = "Empty data directory.";
+    return false;
+  }
+  if (!is_valid_collection_name(name)) {
+    err = "Collection name must match [A-Za-z0-9_-]{1,64} (not 'default').";
+    return false;
+  }
+  if (dim > 65536U) {
+    err = "Dimension must be 0 (table) or 1..65536 (vector).";
+    return false;
+  }
+#ifdef _WIN32
+  const std::string cols_root = data_dir + "\\collections";
+  const std::string cdir = cols_root + "\\" + name;
+#else
+  const std::string cols_root = data_dir + "/collections";
+  const std::string cdir = cols_root + "/" + name;
+#endif
+  NbvHeaderInfo existing_nbv;
+  RelTableHeaderInfo existing_rel;
+  if (inspect_nbv_dir(cdir, existing_nbv) || inspect_rel_table_dir(cdir, existing_rel)) {
+    err = std::string("Collection '") + name + "' already exists.";
+    return false;
+  }
+#ifdef _WIN32
+  CreateDirectoryA(cols_root.c_str(), nullptr);
+  CreateDirectoryA(cdir.c_str(), nullptr);
+#else
+  (void)mkdir(cols_root.c_str(), 0755);
+  (void)mkdir(cdir.c_str(), 0755);
+#endif
+  if (dim == 0U) {
+    nbase_rel_table_t *tbl = nullptr;
+    nbase_status_t st = nbase_rel_table_open(cdir.c_str(), &tbl);
+    if (st != NBASE_OK || !tbl) {
+      err = std::string("Failed to initialize dim=0 table collection: ") + nbase_strerror(st);
+      return false;
+    }
+    nbase_rel_table_close(tbl);
+    return true;
+  }
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.metric = metric;
+  nbase_db_t *tmp = nullptr;
+  nbase_status_t st = nbase_create(&cfg, &tmp);
+  if (st != NBASE_OK || !tmp) {
+    err = std::string("Failed to create vector collection: ") + nbase_strerror(st);
+    return false;
+  }
+  st = nbase_save(tmp, cdir.c_str());
+  nbase_close(tmp);
+  if (st != NBASE_OK) {
+    err = std::string("Failed to save vector collection: ") + nbase_strerror(st);
+    return false;
+  }
+  return true;
 }
 
 inline int dump_status(const StudioCliOptions &opts) {

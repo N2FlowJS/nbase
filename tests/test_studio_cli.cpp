@@ -208,10 +208,51 @@ static void test_dir_inspection_and_json() {
   std::remove((base + sep + "vectors.nbv").c_str());
 }
 
+static void test_create_collection_dir() {
+#ifdef _WIN32
+  std::string base = ".\\nb_studio_create_test_dir";
+  const char sep = '\\';
+#else
+  std::string base = "/tmp/nb_studio_create_test_dir";
+  const char sep = '/';
+#endif
+  (void)nb_mkdir(base.c_str());
+  std::string err;
+
+  /* Reject invalid names, 'default', and oversized dim */
+  CHECK(!nbase_studio_cli::create_collection_dir(base, "default", 0U, NBASE_METRIC_COSINE, err) && !err.empty());
+  CHECK(!nbase_studio_cli::create_collection_dir(base, "../bad", 64U, NBASE_METRIC_COSINE, err) && !err.empty());
+  CHECK(!nbase_studio_cli::create_collection_dir(base, "too_big", 65537U, NBASE_METRIC_COSINE, err) && !err.empty());
+
+  /* Create dim=0 table collection and vector collection */
+  CHECK(nbase_studio_cli::create_collection_dir(base, "kv_studio_tbl", 0U, NBASE_METRIC_COSINE, err));
+  CHECK(err.empty());
+  CHECK(nbase_studio_cli::create_collection_dir(base, "emb_studio_vec", 32U, NBASE_METRIC_EUCLIDEAN, err));
+  CHECK(err.empty());
+
+  /* Duplicate rejection */
+  CHECK(!nbase_studio_cli::create_collection_dir(base, "kv_studio_tbl", 0U, NBASE_METRIC_COSINE, err));
+  CHECK(err.find("already exists") != std::string::npos);
+
+  const nbase_studio_cli::DataDirSummary sum = nbase_studio_cli::inspect_data_dir(base);
+  CHECK(sum.table_collections == 1U);
+  CHECK(sum.vector_collections == 1U);
+
+  std::string tdir = base + sep + "collections" + sep + "kv_studio_tbl";
+  std::string vdir = base + sep + "collections" + sep + "emb_studio_vec";
+  std::remove((tdir + sep + "table.nbwt").c_str());
+  std::remove((vdir + sep + "vectors.nbv").c_str());
+  std::remove((vdir + sep + "hnsw.nbi").c_str());
+  std::remove((vdir + sep + "meta.nbm").c_str());
+  std::remove((vdir + sep + "bm25.nbbm").c_str());
+  std::remove((vdir + sep + "snapshot.man").c_str());
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
   test_dir_inspection_and_json();
+  test_create_collection_dir();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

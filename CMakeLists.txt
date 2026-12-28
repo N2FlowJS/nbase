@@ -385,7 +385,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
     enable_language(CXX)
     add_executable(test_studio_cli tests/test_studio_cli.cpp)
     target_compile_features(test_studio_cli PRIVATE cxx_std_17)
-    target_include_directories(test_studio_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/apps)
+    target_include_directories(test_studio_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps)
     if(WIN32)
       target_compile_definitions(test_studio_cli PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
     endif()

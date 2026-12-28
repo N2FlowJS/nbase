@@ -162,6 +162,14 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     std::string target_dir = (std::strcmp(cname, "default") == 0)
                                  ? s.data_dir
                                  : (s.data_dir + "\\collections\\" + cname);
+    nbase_studio_cli::RelTableHeaderInfo rel;
+    if (std::strcmp(cname, "default") != 0 && nbase_studio_cli::inspect_rel_table_dir(target_dir, rel)) {
+      std::string tmsg = std::string("Table collection '") + cname + "' (dim: 0, " +
+                         std::to_string(static_cast<unsigned long long>(rel.active_rows)) +
+                         " rows) is served via /api/collections/" + cname + "/rows*.";
+      s.set_status(tmsg.c_str());
+      return true;
+    }
     nbase_db_t *new_db = nullptr;
     bool dummy_rebuild = false;
     nbase_status_t st = nbase_open_wal_fast(target_dir.c_str(), &new_db, &dummy_rebuild);
@@ -203,44 +211,25 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     return true;
   }
   if (id == ID_BTN_COL_CREATE) {
-    char name[64] = {0};
+    char name[80] = {0};
     char dim_buf[16] = {0};
-    GetWindowTextA(s.col_name, name, static_cast<int>(sizeof(name)));
-    GetWindowTextA(s.col_dim, dim_buf, static_cast<int>(sizeof(dim_buf)));
-    uint32_t dim = static_cast<uint32_t>(std::strtoul(dim_buf, nullptr, 10));
-    int midx = s.col_metric ? static_cast<int>(SendMessageA(s.col_metric, CB_GETCURSEL, 0, 0)) : 0;
-    if (!name[0] || dim == 0U || std::strcmp(name, "default") == 0) {
-      s.set_status("Enter a valid non-default collection name and dimension.");
+    GetWindowTextA(s.col_name, name, static_cast<int>(sizeof(name) - 1));
+    GetWindowTextA(s.col_dim, dim_buf, static_cast<int>(sizeof(dim_buf) - 1));
+    unsigned long parsed_dim = 0;
+    if (!nbase_studio_cli::parse_uint_range(dim_buf, 0UL, 65536UL, &parsed_dim)) {
+      s.set_status("Dimension must be 0 (table) or 1..65536 (vector).");
       return true;
     }
-    bool valid_name = true;
-    for (const char *p = name; *p; ++p) {
-      char c = *p;
-      if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-            (c >= '0' && c <= '9') || c == '_' || c == '-')) {
-        valid_name = false;
-        break;
-      }
-    }
-    if (!valid_name) {
-      s.set_status("Collection name may only contain A-Z, a-z, 0-9, '_' or '-'.");
-      return true;
-    }
-    std::string cols_root = s.data_dir + "\\collections";
-    CreateDirectoryA(cols_root.c_str(), nullptr);
-    std::string cdir = cols_root + "\\" + name;
-    CreateDirectoryA(cdir.c_str(), nullptr);
-    nbase_config_t cfg = nbase_config_default(dim);
-    cfg.metric = engine::metric_from_idx(midx);
-    nbase_db_t *tmp = nullptr;
-    if (nbase_create(&cfg, &tmp) == NBASE_OK) {
-      (void)nbase_save(tmp, cdir.c_str());
-      nbase_close(tmp);
+    const uint32_t dim = static_cast<uint32_t>(parsed_dim);
+    const int midx = s.col_metric ? static_cast<int>(SendMessageA(s.col_metric, CB_GETCURSEL, 0, 0)) : 0;
+    std::string cerr;
+    if (nbase_studio_cli::create_collection_dir(
+            s.data_dir, name, dim, engine::metric_from_idx(midx), cerr)) {
       SetWindowTextA(s.col_name, "");
       refresh(s);
-      s.set_status("Created new collection on disk.");
+      s.set_status(dim == 0U ? "Created dim=0 table collection on disk." : "Created vector collection on disk.");
     } else {
-      s.set_status("Failed to create collection.");
+      s.set_status(cerr.empty() ? "Failed to create collection." : cerr.c_str());
     }
     return true;
   }
