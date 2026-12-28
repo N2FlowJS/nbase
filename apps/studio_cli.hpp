@@ -4,6 +4,9 @@
 #include "nbase.h"
 extern "C" {
 #include "rel_table.h"
+void nbase_http_server_maintain(nbase_http_server_t *srv,
+                                uint64_t wal_threshold_bytes,
+                                uint32_t compact_tombstones);
 }
 
 #include <algorithm>
@@ -52,6 +55,15 @@ struct RelTableHeaderInfo {
   bool has_snapshot = false;
   bool has_wal = false;
   uint64_t active_rows = 0;
+  uint64_t snapshot_bytes = 0;
+  uint64_t wal_bytes = 0;
+  uint64_t size_bytes = 0;
+};
+
+struct RelTableMaintenanceResult {
+  uint64_t active_rows = 0;
+  uint64_t tombstones = 0;
+  uint32_t swept = 0;
   uint64_t snapshot_bytes = 0;
   uint64_t wal_bytes = 0;
   uint64_t size_bytes = 0;
@@ -543,6 +555,115 @@ inline bool create_collection_dir(const std::string &data_dir, const char *name,
     return false;
   }
   return true;
+}
+
+inline bool maintain_table_collection_dir(
+    const std::string &coll_dir,
+    RelTableMaintenanceResult &out,
+    std::string &err) {
+  out = RelTableMaintenanceResult{};
+  err.clear();
+  RelTableHeaderInfo pre;
+  if (!inspect_rel_table_dir(coll_dir, pre)) {
+    err = "Selected directory is not an initialized dim=0 table collection.";
+    return false;
+  }
+  nbase_rel_table_t *tbl = nullptr;
+  nbase_status_t st = nbase_rel_table_open(coll_dir.c_str(), &tbl);
+  if (st != NBASE_OK || !tbl) {
+    err = std::string("Failed to open table collection: ") + nbase_strerror(st);
+    return false;
+  }
+  const int64_t now_ms = nbase_rel_now_ms();
+  out.swept = nbase_rel_table_sweep_expired(tbl, now_ms, 0U);
+  st = nbase_rel_table_compact(tbl, now_ms);
+  if (st != NBASE_OK) {
+    nbase_rel_table_close(tbl);
+    err = std::string("Table compact failed: ") + nbase_strerror(st);
+    return false;
+  }
+  st = nbase_rel_table_checkpoint(tbl);
+  if (st != NBASE_OK) {
+    nbase_rel_table_close(tbl);
+    err = std::string("Table checkpoint failed: ") + nbase_strerror(st);
+    return false;
+  }
+  nbase_rel_table_stats_t tst;
+  std::memset(&tst, 0, sizeof(tst));
+  nbase_rel_table_stats(tbl, now_ms, &tst);
+  out.active_rows = tst.active_rows;
+  out.tombstones = tst.tombstones;
+  nbase_rel_table_close(tbl);
+
+  RelTableHeaderInfo post;
+  if (inspect_rel_table_dir(coll_dir, post)) {
+    out.snapshot_bytes = post.snapshot_bytes;
+    out.wal_bytes = post.wal_bytes;
+    out.size_bytes = post.size_bytes;
+  }
+  return true;
+}
+
+inline bool maintain_collection_ui(
+    const std::string &data_dir,
+    const std::string &cname,
+    const std::string &active_collection,
+    nbase_db_t *active_db,
+    nbase_http_server_t *srv,
+    std::string &out_msg) {
+  out_msg.clear();
+  if (cname.empty()) {
+    out_msg = "Select a collection to maintain.";
+    return false;
+  }
+  if (cname == active_collection && active_db != nullptr) {
+    nbase_status_t cst = nbase_compact(active_db);
+    nbase_status_t wst = nbase_wal_checkpoint(active_db);
+    if (cst != NBASE_OK || wst != NBASE_OK) {
+      out_msg = std::string("Vector maintenance failed: ") +
+                nbase_strerror(cst != NBASE_OK ? cst : wst);
+      return false;
+    }
+    out_msg = "Maintained active vector collection '" + cname + "' (compact + WAL checkpoint).";
+    return true;
+  }
+#ifdef _WIN32
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "\\collections\\" + cname);
+#else
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "/collections/" + cname);
+#endif
+  RelTableHeaderInfo rel;
+  if (cname != "default" && inspect_rel_table_dir(target_dir, rel)) {
+    if (srv != nullptr) {
+      nbase_http_server_maintain(srv, 1ULL, 1U);
+      (void)inspect_rel_table_dir(target_dir, rel);
+    }
+    if (srv == nullptr || rel.wal_bytes > 16ULL) {
+      RelTableMaintenanceResult mres;
+      std::string merr;
+      if (!maintain_table_collection_dir(target_dir, mres, merr)) {
+        out_msg = merr.empty() ? "Table maintenance failed." : merr;
+        return false;
+      }
+      out_msg = "Table '" + cname + "': " +
+                std::to_string(static_cast<unsigned long long>(mres.active_rows)) +
+                " rows, swept " + std::to_string(static_cast<unsigned int>(mres.swept)) +
+                ", tombstones " + std::to_string(static_cast<unsigned long long>(mres.tombstones)) +
+                ", " + format_size_human(mres.size_bytes) + ".";
+      return true;
+    }
+    out_msg = "Maintained table '" + cname + "' (" +
+              std::to_string(static_cast<unsigned long long>(rel.active_rows)) + " rows, " +
+              format_size_human(rel.size_bytes) + ").";
+    return true;
+  }
+  NbvHeaderInfo nbv;
+  if (inspect_nbv_dir(target_dir, nbv)) {
+    out_msg = "Switch to vector collection '" + cname + "' first to compact/checkpoint.";
+    return false;
+  }
+  out_msg = "Select an initialized collection to maintain.";
+  return false;
 }
 
 inline int dump_status(const StudioCliOptions &opts) {

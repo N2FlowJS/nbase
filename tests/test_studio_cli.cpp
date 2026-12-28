@@ -281,11 +281,60 @@ static void test_create_collection_dir() {
   std::remove((vdir + sep + "snapshot.man").c_str());
 }
 
+static void test_maintain_table_collection_dir() {
+#ifdef _WIN32
+  std::string base = ".\\nb_studio_maint_test_dir";
+  const char sep = '\\';
+#else
+  std::string base = "/tmp/nb_studio_maint_test_dir";
+  const char sep = '/';
+#endif
+  (void)nb_mkdir(base.c_str());
+  std::string err;
+  CHECK(nbase_studio_cli::create_collection_dir(base, "maint_tbl", 0U, NBASE_METRIC_COSINE, err));
+  std::string tdir = base + sep + "collections" + sep + "maint_tbl";
+
+  nbase_rel_table_t *tbl = nullptr;
+  CHECK(nbase_rel_table_open(tdir.c_str(), &tbl) == NBASE_OK && tbl != nullptr);
+  nbase_meta_field_t f;
+  std::memset(&f, 0, sizeof(f));
+  f.key = "role";
+  f.value.type = NBASE_META_STRING;
+  f.value.as.str = "admin";
+  nbase_rel_upsert_opts_t opts;
+  std::memset(&opts, 0, sizeof(opts));
+  CHECK(nbase_rel_table_upsert(tbl, "k_keep", &f, 1U, &opts, 1000LL, nullptr) == NBASE_OK);
+  CHECK(nbase_rel_table_upsert(tbl, "k_del", &f, 1U, &opts, 1000LL, nullptr) == NBASE_OK);
+  CHECK(nbase_rel_table_delete(tbl, "k_del", 1000LL) == NBASE_OK);
+  opts.ttl_sec = 1LL;
+  CHECK(nbase_rel_table_upsert(tbl, "k_exp", &f, 1U, &opts, 1000LL, nullptr) == NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  nbase_studio_cli::RelTableHeaderInfo pre;
+  CHECK(nbase_studio_cli::inspect_rel_table_dir(tdir, pre));
+  CHECK(pre.has_wal && pre.wal_bytes > 16ULL);
+
+  std::string ui_msg;
+  CHECK(nbase_studio_cli::maintain_collection_ui(base, "maint_tbl", "default", nullptr, nullptr, ui_msg));
+  CHECK(ui_msg.find("Table 'maint_tbl': 1 rows, swept 1, tombstones 0") != std::string::npos);
+
+  nbase_studio_cli::RelTableHeaderInfo post;
+  CHECK(nbase_studio_cli::inspect_rel_table_dir(tdir, post));
+  CHECK(post.has_snapshot && post.active_rows == 1ULL && post.wal_bytes == 16ULL);
+
+  nbase_studio_cli::RelTableMaintenanceResult non_tbl;
+  CHECK(!nbase_studio_cli::maintain_table_collection_dir(base, non_tbl, err) && !err.empty());
+
+  std::remove((tdir + sep + "table.nbt").c_str());
+  std::remove((tdir + sep + "table.nbwt").c_str());
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
   test_dir_inspection_and_json();
   test_create_collection_dir();
+  test_maintain_table_collection_dir();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

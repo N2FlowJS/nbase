@@ -169,6 +169,22 @@ inline void on_switch(GtkWidget *, gpointer data) {
   s->set_status(msg.c_str());
 }
 
+inline void on_maintain(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->col_list));
+  int idx = row ? gtk_list_box_row_get_index(row) : -1;
+  if (idx < 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
+    s->set_status("Select a collection to maintain.");
+    return;
+  }
+  const std::string &cname = s->col_names[static_cast<size_t>(idx)];
+  std::string msg;
+  const bool ok = nbase_studio_cli::maintain_collection_ui(
+      s->data_dir, cname, s->active_collection, s->db, s->srv, msg);
+  if (ok) refresh(*s);
+  s->set_status(msg.c_str());
+}
+
 inline void on_open_web(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   ui::open_url(s->url + "/#collections");
@@ -232,14 +248,17 @@ inline void on_delete(GtkWidget *, gpointer data) {
 inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *btn_switch = ui::make_button("Set Active", true);
+  GtkWidget *btn_maint = ui::make_button("Maintain");
   GtkWidget *btn_open = ui::make_button("Open Web");
   GtkWidget *btn_del = ui::make_button("Delete Selected");
   GtkWidget *btn_ref = ui::make_button("Refresh");
   g_signal_connect(btn_switch, "clicked", G_CALLBACK(on_switch), &s);
+  g_signal_connect(btn_maint, "clicked", G_CALLBACK(on_maintain), &s);
   g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_web), &s);
   g_signal_connect(btn_del, "clicked", G_CALLBACK(on_delete), &s);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);
   gtk_box_pack_start(GTK_BOX(actions), btn_switch, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(actions), btn_maint, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_open, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_del, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
