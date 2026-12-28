@@ -547,6 +547,27 @@ static nbase_status_t reconcile_staged_snapshot(
   return NBASE_OK;
 }
 
+static uint64_t sat_add_u64(uint64_t a, uint64_t b) {
+  return (a > UINT64_MAX - b) ? UINT64_MAX : (a + b);
+}
+
+static uint64_t db_estimate_snapshot_bytes(const nbase_db_t *db, bool has_hnsw, bool has_meta, bool has_bm25) {
+  uint64_t est = 65536ULL; /* 64 KiB floor for headers, snapshot.man, and filesystem slack */
+  if (db->store != NULL) {
+    est = sat_add_u64(est, nbase_store_memory_bytes(db->store));
+  }
+  if (has_hnsw && db->hnsw != NULL) {
+    est = sat_add_u64(est, nbase_hnsw_memory_bytes(db->hnsw));
+  }
+  if (has_meta && db->meta != NULL) {
+    est = sat_add_u64(est, nbase_meta_memory_bytes(db->meta));
+  }
+  if (has_bm25 && db->bm25 != NULL) {
+    est = sat_add_u64(est, nbase_bm25_memory_bytes(db->bm25));
+  }
+  return sat_add_u64(est, est / 10ULL);
+}
+
 static nbase_status_t db_save_unlocked(const nbase_db_t *db, const char *dir_path) {
   nbase_status_t st = nbase_ensure_dir(dir_path);
   if (st != NBASE_OK) {
@@ -573,6 +594,18 @@ static nbase_status_t db_save_unlocked(const nbase_db_t *db, const char *dir_pat
   uint32_t flags = (has_hnsw ? NBASE_SNAP_FLAG_HNSW : 0U) |
                    (has_meta ? NBASE_SNAP_FLAG_META : 0U) |
                    (has_bm25 ? NBASE_SNAP_FLAG_BM25 : 0U);
+
+  /* Fail fast before creating any .tmp files when disk headroom is insufficient. */
+  uint64_t est_bytes = db_estimate_snapshot_bytes(db, has_hnsw, has_meta, has_bm25);
+  st = nbase_check_disk_space(dir_path, est_bytes);
+  if (st != NBASE_OK) {
+    free(vec_path);
+    free(idx_path);
+    free(meta_path);
+    free(bm25_path);
+    free(man_path);
+    return st;
+  }
 
   nb_snap_manifest_t prev_man;
   uint64_t next_gen = snap_manifest_read(man_path, &prev_man) ? (prev_man.generation + 1ULL) : 1ULL;

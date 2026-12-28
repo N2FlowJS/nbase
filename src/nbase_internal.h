@@ -679,5 +679,7 @@ typedef struct nb_snap_manifest {
 #pragma pack(pop)
 
 void nbase_atomic_set_defer_rename(bool defer);
+nbase_status_t nbase_check_disk_space(const char *dir_path, uint64_t required_bytes);
+void nbase_test_set_disk_free_override(bool enabled, uint64_t free_bytes);
 
 #endif /* NBASE_INTERNAL_H */

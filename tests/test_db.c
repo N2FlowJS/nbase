@@ -1864,6 +1864,61 @@ static void test_db_staged_atomic_commit_and_crash_recovery(void) {
   test_rm_rf(dir2);
 }
 
+static void test_db_disk_headroom_guard(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  float v1[4] = {1, 0, 0, 0};
+  float v2[4] = {0, 1, 0, 0};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+
+  /* Mutate to v2 and simulate low disk space: save MUST fail fast without leaving .tmp files. */
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  nbase_test_set_disk_free_override(true, 1024ULL);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_ERR_IO);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  char vtmp[300], htmp[300], mtmp[300], btmp[300];
+  snprintf(vtmp, sizeof(vtmp), "%s/vectors.nbv.tmp", dir);
+  snprintf(htmp, sizeof(htmp), "%s/hnsw.nbi.tmp", dir);
+  snprintf(mtmp, sizeof(mtmp), "%s/meta.nbm.tmp", dir);
+  snprintf(btmp, sizeof(btmp), "%s/bm25.nbbm.tmp", dir);
+  struct stat st_chk;
+  ASSERT_TRUE(stat(vtmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(htmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(mtmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(btmp, &st_chk) != 0);
+
+  /* Existing v1 snapshot MUST remain readable and intact. */
+  nbase_close(db);
+  nbase_db_t *reopened = NULL;
+  ASSERT_STATUS(nbase_open(dir, &reopened), NBASE_OK);
+  nbase_stats_t stats;
+  ASSERT_STATUS(nbase_stats(reopened, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 1ULL);
+
+  /* With ample headroom, saving succeeds again. */
+  ASSERT_STATUS(nbase_add(reopened, 2ULL, v2, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_save(reopened, dir), NBASE_OK);
+  nbase_close(reopened);
+
+  /* Direct helper sanity checks. */
+  ASSERT_STATUS(nbase_check_disk_space("", 1024ULL), NBASE_ERR_INVALID_ARG);
+  ASSERT_STATUS(nbase_check_disk_space(dir, 0ULL), NBASE_OK);
+  nbase_test_set_disk_free_override(true, 4096ULL);
+  ASSERT_STATUS(nbase_check_disk_space(dir, 4096ULL), NBASE_OK);
+  ASSERT_STATUS(nbase_check_disk_space(dir, 4097ULL), NBASE_ERR_IO);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  test_rm_rf(dir);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1885,4 +1940,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_save_io_fault_preserves_existing_snapshot);
   RUN_TEST(test_db_hnsw_all_tombstone_reload_and_reinsert);
   RUN_TEST(test_db_staged_atomic_commit_and_crash_recovery);
+  RUN_TEST(test_db_disk_headroom_guard);
 }

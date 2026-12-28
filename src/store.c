@@ -12,6 +12,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <sys/statvfs.h>
 #endif
 #include <sys/stat.h>
 #ifndef _WIN32
@@ -334,6 +335,71 @@ static _Thread_local bool g_defer_atomic_rename = false;
 
 void nbase_atomic_set_defer_rename(bool defer) {
   g_defer_atomic_rename = defer;
+}
+
+#ifdef _MSC_VER
+static __declspec(thread) bool g_disk_free_override_enabled = false;
+static __declspec(thread) uint64_t g_disk_free_override_bytes = 0ULL;
+#else
+static _Thread_local bool g_disk_free_override_enabled = false;
+static _Thread_local uint64_t g_disk_free_override_bytes = 0ULL;
+#endif
+
+void nbase_test_set_disk_free_override(bool enabled, uint64_t free_bytes) {
+  g_disk_free_override_enabled = enabled;
+  g_disk_free_override_bytes = free_bytes;
+}
+
+nbase_status_t nbase_check_disk_space(const char *dir_path, uint64_t required_bytes) {
+  if (!dir_path || dir_path[0] == '\0') {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (required_bytes == 0ULL) {
+    return NBASE_OK;
+  }
+
+  uint64_t avail_bytes = 0ULL;
+  if (g_disk_free_override_enabled) {
+    avail_bytes = g_disk_free_override_bytes;
+  } else {
+#ifdef _WIN32
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, dir_path, -1, NULL, 0);
+    if (wlen <= 0) {
+      return NBASE_OK;
+    }
+    wchar_t *wpath = malloc((size_t)wlen * sizeof(wchar_t));
+    if (!wpath) {
+      return NBASE_OK;
+    }
+    if (MultiByteToWideChar(CP_UTF8, 0, dir_path, -1, wpath, wlen) <= 0) {
+      free(wpath);
+      return NBASE_OK;
+    }
+    ULARGE_INTEGER free_avail;
+    BOOL ok = GetDiskFreeSpaceExW(wpath, &free_avail, NULL, NULL);
+    free(wpath);
+    if (!ok) {
+      return NBASE_OK;
+    }
+    avail_bytes = (uint64_t)free_avail.QuadPart;
+#else
+    struct statvfs vfs;
+    if (statvfs(dir_path, &vfs) != 0) {
+      return NBASE_OK;
+    }
+    uint64_t unit = (uint64_t)(vfs.f_frsize > 0 ? vfs.f_frsize : vfs.f_bsize);
+    uint64_t bavail = (uint64_t)vfs.f_bavail;
+    if (unit == 0ULL) {
+      return NBASE_OK;
+    }
+    if (bavail > 0ULL && unit > UINT64_MAX / bavail) {
+      return NBASE_OK;
+    }
+    avail_bytes = bavail * unit;
+#endif
+  }
+
+  return (avail_bytes < required_bytes) ? NBASE_ERR_IO : NBASE_OK;
 }
 
 nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header, size_t header_len, const nbase_io_chunk_t *chunks, size_t chunk_count) {
