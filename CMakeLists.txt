@@ -194,6 +194,7 @@ if(NBASE_BUILD_TESTS)
     target_link_options(test_cli_c PRIVATE ${NBASE_LINK_OPTIONS})
 
     add_executable(test_nbased_c tests/test_nbased_c.c)
+    target_include_directories(test_nbased_c PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_options(test_nbased_c PRIVATE ${NBASE_COMPILE_OPTIONS})
     target_link_options(test_nbased_c PRIVATE ${NBASE_LINK_OPTIONS})
 
@@ -234,7 +235,7 @@ if(NBASE_BUILD_APPS)
     endif()
   endif()
   target_compile_options(nbased PRIVATE ${NBASE_COMPILE_OPTIONS})
-  target_include_directories(nbased PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_include_directories(nbased PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(nbased PRIVATE nbase_static ${NBASE_MATH_LIB} ${NBASE_THREADS_LIB} ${NBASE_PLATFORM_LIBS})
   target_link_options(nbased PRIVATE ${NBASE_LINK_OPTIONS})
 

@@ -12,6 +12,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "nbase_mem.h"
+
 static int g_failures = 0;
 
 #define CHECK(cond)                                                              \
@@ -219,8 +221,81 @@ static void test_nbased_invalid_flags(const char *bin) {
   run_expect_fail(bin, "--max-body-bytes 0", "Invalid NBASE_MAX_BODY_BYTES");
   run_expect_fail(bin, "--max-body-bytes 67108865", "Invalid NBASE_MAX_BODY_BYTES");
   run_expect_fail(bin, "--max-response-bytes 0", "Invalid NBASE_MAX_RESPONSE_BYTES");
+  run_expect_fail(bin, "--memory-budget-pct 4", "Invalid --memory-budget-pct");
+  run_expect_fail(bin, "--memory-budget-pct 91", "Invalid --memory-budget-pct");
+  run_expect_fail(bin, "--memory-budget-pct abc", "Invalid --memory-budget-pct");
+  run_expect_fail(bin, "--memory-budget-pct", "Missing value for --memory-budget-pct");
   run_expect_fail(bin, "--host \"\"", "Invalid --host");
   run_expect_fail(bin, "--unknown-flag 1", "Unknown option");
+}
+
+static void test_nbase_mem_auto_tuning(void) {
+  uint64_t total = 0ULL;
+  uint64_t avail = 0ULL;
+  const char *mi_modern =
+      "MemTotal:       16384000 kB\n"
+      "MemFree:         2000000 kB\n"
+      "MemAvailable:    8192000 kB\n"
+      "Buffers:          500000 kB\n"
+      "Cached:          4000000 kB\n";
+  CHECK(nbase_mem_parse_proc_meminfo(mi_modern, &total, &avail));
+  CHECK(total == 16384000ULL * 1024ULL);
+  CHECK(avail == 8192000ULL * 1024ULL);
+
+  const char *mi_legacy =
+      "MemTotal:       4096000 kB\n"
+      "MemFree:        1000000 kB\n"
+      "Buffers:         200000 kB\n"
+      "Cached:          800000 kB\n";
+  CHECK(nbase_mem_parse_proc_meminfo(mi_legacy, &total, &avail));
+  CHECK(total == 4096000ULL * 1024ULL);
+  CHECK(avail == 2000000ULL * 1024ULL);
+
+  uint64_t cg_val = 0ULL;
+  bool unl = false;
+  CHECK(nbase_mem_parse_cgroup_u64("max\n", &cg_val, &unl) && unl);
+  CHECK(nbase_mem_parse_cgroup_u64("9223372036854771712\n", &cg_val, &unl) && unl);
+  CHECK(nbase_mem_parse_cgroup_u64("536870912\n", &cg_val, &unl) && !unl && cg_val == 536870912ULL);
+  CHECK(!nbase_mem_parse_cgroup_u64("not-a-num\n", &cg_val, &unl));
+
+  const uint64_t mib = 1024ULL * 1024ULL;
+  const uint64_t gib = 1024ULL * mib;
+
+  nbase_mem_info_t low = {256ULL * mib, 160ULL * mib, 256ULL * mib, true};
+  nbase_mem_plan_t p_low = nbase_mem_plan_compute(&low, 128U, 70U);
+  CHECK(p_low.low_memory);
+  CHECK(p_low.cache_size == 0U);
+  CHECK(p_low.max_active_collections == 1U);
+  CHECK(p_low.max_body_bytes == (size_t)(2ULL * mib));
+  CHECK(p_low.max_response_bytes == (size_t)(8ULL * mib));
+
+  nbase_mem_info_t mid = {4ULL * gib, 2ULL * gib, 0ULL, true};
+  nbase_mem_plan_t p_mid = nbase_mem_plan_compute(&mid, 128U, 70U);
+  CHECK(!p_mid.low_memory);
+  CHECK(p_mid.cache_size == 512U);
+  CHECK(p_mid.max_active_collections == 16U);
+
+  nbase_mem_plan_t p_mid_hd = nbase_mem_plan_compute(&mid, 8192U, 70U);
+  CHECK(p_mid_hd.cache_size == 128U);
+
+  nbase_mem_info_t high = {32ULL * gib, 24ULL * gib, 0ULL, true};
+  nbase_mem_plan_t p_high = nbase_mem_plan_compute(&high, 128U, 70U);
+  CHECK(p_high.cache_size == 4096U);
+  CHECK(p_high.max_active_collections == 32U);
+  CHECK(p_high.max_body_bytes == (size_t)(8ULL * mib));
+  CHECK(p_high.max_response_bytes == (size_t)(64ULL * mib));
+
+  /* Budget pct clamps to [5, 90] */
+  nbase_mem_plan_t p_clamp = nbase_mem_plan_compute(&mid, 128U, 99U);
+  CHECK(p_clamp.budget_pct == 90U);
+
+  /* Live host probe sanity */
+  nbase_mem_info_t real_info;
+  if (nbase_mem_probe(&real_info)) {
+    CHECK(real_info.available);
+    CHECK(real_info.total_bytes > 0ULL);
+    CHECK(real_info.available_bytes <= real_info.total_bytes);
+  }
 }
 
 int main(void) {
@@ -229,6 +304,7 @@ int main(void) {
   const char *studio_dir = getenv("NBASE_STUDIO_DIR");
   if (!studio_dir || studio_dir[0] == '\0') studio_dir = "studio";
 
+  test_nbase_mem_auto_tuning();
   test_nbased_studio_and_collections(bin, studio_dir);
   test_nbased_invalid_flags(bin);
   if (g_failures > 0) {

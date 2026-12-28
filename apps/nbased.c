@@ -1,4 +1,5 @@
 #include "nbase.h"
+#include "nbase_mem.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -56,6 +57,9 @@ static void print_usage(const char *prog) {
       "  --cors-origin <orig> CORS Access-Control-Allow-Origin (env NBASE_CORS_ORIGIN / NBASE_CORS_ORIGINS)\n"
       "  --studio-dir <dir>   Serve nbase Studio static files from directory (env NBASE_STUDIO_DIR)\n"
       "  --max-active-collections <n> Max loaded non-default collections in RAM (env NBASE_MAX_ACTIVE_COLLECTIONS, 0=unlimited)\n"
+      "  --auto-memory        Auto-tune cache/limits from server/cgroup available RAM (default on, env NBASE_AUTO_MEMORY=0/1)\n"
+      "  --no-auto-memory     Disable automatic RAM-based tuning\n"
+      "  --memory-budget-pct <n> Target RAM budget %% of available memory (env NBASE_MEMORY_BUDGET_PCT, 5..90, default 70)\n"
       "  --version            Print version and exit\n"
       "  --help               Show this help\n",
       prog);
@@ -140,6 +144,8 @@ int main(int argc, char **argv) {
   const char *cors_origin = getenv_nonempty("NBASE_CORS_ORIGIN", "NBASE_CORS_ORIGINS");
   const char *studio_dir = getenv_nonempty("NBASE_STUDIO_DIR", NULL);
   const char *max_colls_env = getenv_nonempty("NBASE_MAX_ACTIVE_COLLECTIONS", NULL);
+  const char *auto_mem_env = getenv_nonempty("NBASE_AUTO_MEMORY", NULL);
+  const char *mem_budget_env = getenv_nonempty("NBASE_MEMORY_BUDGET_PCT", NULL);
 
   if (!host || host[0] == '\0') {
     host = "127.0.0.1";
@@ -189,11 +195,43 @@ int main(int argc, char **argv) {
   uint32_t cache_size = 0U;
   size_t max_body_bytes = 0U;
   size_t max_response_bytes = 0U;
+  bool cache_explicit = false;
+  bool body_explicit = false;
+  bool response_explicit = false;
+  bool max_colls_explicit = false;
+  bool auto_memory = true;
+  uint32_t mem_budget_pct = 70U;
+
+  if (auto_mem_env && auto_mem_env[0] != '\0') {
+    if (strcmp(auto_mem_env, "0") == 0 || strcmp(auto_mem_env, "false") == 0 ||
+        strcmp(auto_mem_env, "no") == 0 || strcmp(auto_mem_env, "off") == 0) {
+      auto_memory = false;
+    } else if (strcmp(auto_mem_env, "1") == 0 || strcmp(auto_mem_env, "true") == 0 ||
+               strcmp(auto_mem_env, "yes") == 0 || strcmp(auto_mem_env, "on") == 0) {
+      auto_memory = true;
+    } else {
+      fprintf(stderr, "Invalid NBASE_AUTO_MEMORY: %s\n", auto_mem_env);
+      return 1;
+    }
+  }
+  if (mem_budget_env && mem_budget_env[0] != '\0') {
+    if (!parse_u32_arg(mem_budget_env, &mem_budget_pct) || mem_budget_pct < 5U || mem_budget_pct > 90U) {
+      fprintf(stderr, "Invalid NBASE_MEMORY_BUDGET_PCT (must be 5..90): %s\n", mem_budget_env);
+      return 1;
+    }
+  }
+  if (body_env && body_env[0] != '\0') {
+    body_explicit = true;
+  }
+  if (response_env && response_env[0] != '\0') {
+    response_explicit = true;
+  }
   if (cache_env && cache_env[0] != '\0') {
     if (!parse_u32_arg(cache_env, &cache_size)) {
       fprintf(stderr, "Invalid NBASE_CACHE_SIZE: %s\n", cache_env);
       return 1;
     }
+    cache_explicit = true;
   }
 
   uint32_t rate_limit = 0U;
@@ -210,6 +248,7 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Invalid NBASE_MAX_ACTIVE_COLLECTIONS: %s\n", max_colls_env);
       return 1;
     }
+    max_colls_explicit = true;
   }
 
   for (int i = 1; i < argc; i++) {
@@ -220,6 +259,14 @@ int main(int argc, char **argv) {
     if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
       printf("nbased %s (simd: %s)\n", nbase_version(), nbase_simd_backend());
       return 0;
+    }
+    if (strcmp(argv[i], "--auto-memory") == 0) {
+      auto_memory = true;
+      continue;
+    }
+    if (strcmp(argv[i], "--no-auto-memory") == 0) {
+      auto_memory = false;
+      continue;
     }
     if (i + 1 >= argc) {
       fprintf(stderr, "Missing value for %s\n", argv[i]);
@@ -265,10 +312,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid --cache-size\n");
         return 1;
       }
+      cache_explicit = true;
     } else if (strcmp(argv[i], "--max-body-bytes") == 0) {
       body_env = argv[++i];
+      body_explicit = true;
     } else if (strcmp(argv[i], "--max-response-bytes") == 0) {
       response_env = argv[++i];
+      response_explicit = true;
     } else if (strcmp(argv[i], "--api-key") == 0) {
       api_key = argv[++i];
     } else if (strcmp(argv[i], "--rate-limit") == 0) {
@@ -283,6 +333,12 @@ int main(int argc, char **argv) {
     } else if (strcmp(argv[i], "--max-active-collections") == 0) {
       if (!parse_u32_arg(argv[++i], &max_active_collections)) {
         fprintf(stderr, "Invalid --max-active-collections\n");
+        return 1;
+      }
+      max_colls_explicit = true;
+    } else if (strcmp(argv[i], "--memory-budget-pct") == 0) {
+      if (!parse_u32_arg(argv[++i], &mem_budget_pct) || mem_budget_pct < 5U || mem_budget_pct > 90U) {
+        fprintf(stderr, "Invalid --memory-budget-pct (must be 5..90)\n");
         return 1;
       }
     } else {
@@ -379,6 +435,31 @@ int main(int argc, char **argv) {
   }
 
   nbase_stats_t db_st;
+  if (nbase_stats(db, &db_st) != NBASE_OK) {
+    nbase_close(db);
+    return 1;
+  }
+
+  nbase_mem_info_t mem_info;
+  memset(&mem_info, 0, sizeof(mem_info));
+  nbase_mem_plan_t mem_plan;
+  memset(&mem_plan, 0, sizeof(mem_plan));
+  if (auto_memory && nbase_mem_probe(&mem_info)) {
+    mem_plan = nbase_mem_plan_compute(&mem_info, db_st.dim, mem_budget_pct);
+    if (!cache_explicit) {
+      cache_size = mem_plan.cache_size;
+    }
+    if (!max_colls_explicit) {
+      max_active_collections = mem_plan.max_active_collections;
+    }
+    if (!body_explicit) {
+      max_body_bytes = mem_plan.max_body_bytes;
+    }
+    if (!response_explicit) {
+      max_response_bytes = mem_plan.max_response_bytes;
+    }
+  }
+
   if (cache_size > 0U && nbase_cache_configure(db, cache_size) != NBASE_OK) {
     fprintf(stderr, "Failed to configure query cache (%u entries)\n", cache_size);
     nbase_close(db);
@@ -419,6 +500,21 @@ int main(int argc, char **argv) {
       db_st.dim,
       (unsigned long long)db_st.active_vectors,
       nbase_simd_backend());
+  if (auto_memory && mem_info.available) {
+    const unsigned long long mib = 1024ULL * 1024ULL;
+    printf(
+        "nbased memory: avail=%llu MiB total=%llu MiB budget=%llu MiB (%u%%) cache=%u max_colls=%u max_body=%llu MiB max_resp=%llu MiB%s%s\n",
+        (unsigned long long)(mem_info.available_bytes / mib),
+        (unsigned long long)(mem_info.total_bytes / mib),
+        (unsigned long long)(mem_plan.budget_bytes / mib),
+        mem_plan.budget_pct,
+        cache_size,
+        max_active_collections,
+        (unsigned long long)(max_body_bytes / mib),
+        (unsigned long long)(max_response_bytes / mib),
+        mem_info.cgroup_limit_bytes > 0ULL ? " [cgroup]" : "",
+        mem_plan.low_memory ? " [low-mem]" : "");
+  }
   fflush(stdout);
 
   while (!g_stop_requested) {
