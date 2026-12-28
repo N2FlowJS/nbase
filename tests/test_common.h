@@ -111,6 +111,7 @@ void test_hybrid_run(void);
 void test_wiki_search_run(void);
 void test_lsh_run(void);
 void test_json_run(void);
+void test_rel_table_run(void);
 void test_server_run(void);
 void test_concurrency_run(void);
 

@@ -2,6 +2,7 @@
 #include "nbase_internal.h"
 #include "nbase_json.h"
 #include "nbase_updater.h"
+#include "rel_table.h"
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -75,8 +76,10 @@ static inline bool nbase_sock_again(void) {
 typedef struct http_collection {
   char *name;
   nbase_db_t *db;
+  nbase_rel_table_t *table;
   char *save_dir;
   bool is_default;
+  bool is_table;
   bool deleting;
   bool transitioning;
   bool needs_hnsw_rebuild;
@@ -824,6 +827,536 @@ static bool meta_json_cb(const char *key, const nbase_meta_value_t *val, void *r
       break;
   }
   return !ctx->sb->oom;
+}
+
+static bool parse_json_i64(const nbase_json_t *v, int64_t *out) {
+  if (!v || !out || v->type != NBASE_JSON_NUMBER) {
+    return false;
+  }
+  if (v->is_int) {
+    *out = v->i64;
+    return true;
+  }
+  if (v->is_uint64 && v->u64 <= (uint64_t)INT64_MAX) {
+    *out = (int64_t)v->u64;
+    return true;
+  }
+  return false;
+}
+
+static int hex_nibble(char ch) {
+  if (ch >= '0' && ch <= '9') return ch - '0';
+  if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+  if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+  return -1;
+}
+
+static bool url_decode_segment(const char *src, char *dst, size_t dst_cap) {
+  if (!src || !dst || dst_cap < 2U) {
+    return false;
+  }
+  size_t out = 0U;
+  for (size_t i = 0U; src[i] != '\0'; i++) {
+    if (out + 1U >= dst_cap) {
+      return false;
+    }
+    if (src[i] == '%') {
+      int hi = hex_nibble(src[i + 1U]);
+      int lo = (src[i + 1U] != '\0') ? hex_nibble(src[i + 2U]) : -1;
+      if (hi < 0 || lo < 0) {
+        return false;
+      }
+      int byte_val = (hi << 4) | lo;
+      if (byte_val == 0) {
+        return false;
+      }
+      dst[out++] = (char)(unsigned char)byte_val;
+      i += 2U;
+    } else {
+      dst[out++] = src[i];
+    }
+  }
+  dst[out] = '\0';
+  return out > 0U;
+}
+
+static void append_rel_row_json(nbase_sbuf_t *sb, const nbase_rel_row_t *row) {
+  nbase_sbuf_append(sb, "{\"pk\":");
+  nbase_sbuf_append_json_str(sb, row->pk ? row->pk : "");
+  nbase_sbuf_appendf(
+      sb,
+      ",\"created_ms\":%lld,\"updated_ms\":%lld,\"expires_at_ms\":%lld,\"fields\":{",
+      (long long)row->created_ms,
+      (long long)row->updated_ms,
+      (long long)row->expires_at_ms);
+  meta_json_ctx_t ctx = {sb, true};
+  for (uint32_t i = 0U; i < row->field_count; i++) {
+    (void)meta_json_cb(row->fields[i].key, &row->fields[i].value, &ctx);
+  }
+  nbase_sbuf_append_n(sb, "}}", 2U);
+}
+
+static void handle_table_upsert(const http_conn_t *c, nbase_rel_table_t *tbl, const char *body, size_t body_len) {
+  static _Atomic uint32_t sweep_tick = 0U;
+  nbase_json_t *root = NULL;
+  if (!body || body_len == 0U || nbase_json_parse(body, body_len, &root) != NBASE_OK ||
+      !root || root->type != NBASE_JSON_OBJECT) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid json body");
+    return;
+  }
+
+  const nbase_json_t *jpk = nbase_json_obj_get(root, "pk");
+  if (!jpk || jpk->type != NBASE_JSON_STRING || jpk->str[0] == '\0' || strlen(jpk->str) >= 256U) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid or missing pk (1-255 bytes)");
+    return;
+  }
+
+  nbase_meta_field_t *fields = NULL;
+  uint32_t fcnt = 0U;
+  const nbase_json_t *jfields = nbase_json_obj_get(root, "fields");
+  if (jfields && jfields->type != NBASE_JSON_NULL) {
+    if (parse_meta_fields_obj(jfields, &fields, &fcnt) != NBASE_OK) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid fields object");
+      return;
+    }
+  }
+
+  nbase_rel_upsert_opts_t opts;
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = -1LL;
+
+  const nbase_json_t *jttl = nbase_json_obj_get(root, "ttl_sec");
+  if (jttl && jttl->type != NBASE_JSON_NULL) {
+    int64_t ttl_val = 0LL;
+    if (!parse_json_i64(jttl, &ttl_val) || ttl_val < -1LL) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid ttl_sec");
+      return;
+    }
+    opts.ttl_sec = ttl_val;
+  }
+
+  const nbase_json_t *jif_abs = nbase_json_obj_get(root, "if_absent");
+  if (jif_abs) {
+    if (jif_abs->type != NBASE_JSON_BOOL) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid if_absent");
+      return;
+    }
+    opts.if_absent = jif_abs->b;
+  }
+
+  const nbase_json_t *jrep = nbase_json_obj_get(root, "replace_all");
+  if (!jrep) {
+    jrep = nbase_json_obj_get(root, "replace");
+  }
+  if (jrep) {
+    if (jrep->type != NBASE_JSON_BOOL) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid replace_all");
+      return;
+    }
+    opts.replace_all = jrep->b;
+  }
+
+  const nbase_json_t *jmatch = nbase_json_obj_get(root, "if_match");
+  if (jmatch && jmatch->type != NBASE_JSON_NULL) {
+    if (jmatch->type != NBASE_JSON_OBJECT) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid if_match");
+      return;
+    }
+    const nbase_json_t *mk = nbase_json_obj_get(jmatch, "key");
+    const nbase_json_t *mv = nbase_json_obj_get(jmatch, "value");
+    if (!mk || mk->type != NBASE_JSON_STRING || mk->str[0] == '\0' || is_dangerous_key(mk->str) ||
+        !fill_meta_value_from_json(mv, &opts.if_match_val)) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid if_match condition");
+      return;
+    }
+    opts.if_match_key = mk->str;
+  }
+
+  nbase_meta_field_t *inc_fields = NULL;
+  uint32_t inc_cnt = 0U;
+  const nbase_json_t *jinc = nbase_json_obj_get(root, "atomic_inc");
+  if (jinc && jinc->type != NBASE_JSON_NULL) {
+    if (parse_meta_fields_obj(jinc, &inc_fields, &inc_cnt) != NBASE_OK) {
+      free(fields);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid atomic_inc object");
+      return;
+    }
+    for (uint32_t i = 0U; i < inc_cnt; i++) {
+      if (inc_fields[i].value.type != NBASE_META_INT64 && inc_fields[i].value.type != NBASE_META_DOUBLE) {
+        free(inc_fields);
+        free(fields);
+        nbase_json_free(root);
+        send_error_json(c, 400, "atomic_inc values must be numeric");
+        return;
+      }
+    }
+    opts.inc_fields = inc_fields;
+    opts.inc_count = inc_cnt;
+  }
+
+  int64_t now_ms = nbase_rel_now_ms();
+  bool created = false;
+  nbase_status_t st = nbase_rel_table_upsert(tbl, jpk->str, fields, fcnt, &opts, now_ms, &created);
+  free(inc_fields);
+  free(fields);
+
+  if ((atomic_fetch_add_explicit(&sweep_tick, 1U, memory_order_relaxed) & 63U) == 0U) {
+    (void)nbase_rel_table_sweep_expired(tbl, now_ms, 64U);
+  }
+
+  if (st != NBASE_OK) {
+    nbase_json_free(root);
+    if (st == NBASE_ERR_ALREADY_EXISTS) {
+      send_error_json(c, 409, "condition failed or row already exists");
+    } else {
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    }
+    return;
+  }
+
+  nbase_rel_row_t row;
+  nbase_status_t gst = nbase_rel_table_get(tbl, jpk->str, now_ms, &row);
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_appendf(&sb, "{\"success\":true,\"created\":%s,\"pk\":", created ? "true" : "false");
+  nbase_sbuf_append_json_str(&sb, jpk->str);
+  if (gst == NBASE_OK) {
+    nbase_sbuf_append(&sb, ",\"row\":");
+    append_rel_row_json(&sb, &row);
+    nbase_rel_row_free(&row);
+  }
+  nbase_sbuf_append_n(&sb, "}", 1U);
+  nbase_json_free(root);
+  send_sbuf_json(c, created ? 201 : 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_table_get_row(const http_conn_t *c, nbase_rel_table_t *tbl, const char *raw_pk) {
+  char pk[256];
+  if (!url_decode_segment(raw_pk, pk, sizeof(pk))) {
+    send_error_json(c, 400, "invalid row pk");
+    return;
+  }
+  nbase_rel_row_t row;
+  nbase_status_t st = nbase_rel_table_get(tbl, pk, nbase_rel_now_ms(), &row);
+  if (st != NBASE_OK) {
+    send_error_json(c, http_code_for_status(st), st == NBASE_ERR_NOT_FOUND ? "row not found" : nbase_strerror(st));
+    return;
+  }
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"row\":");
+  append_rel_row_json(&sb, &row);
+  nbase_sbuf_append_n(&sb, "}", 1U);
+  nbase_rel_row_free(&row);
+  send_sbuf_json(c, 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_table_delete_row(const http_conn_t *c, nbase_rel_table_t *tbl, const char *raw_pk) {
+  char pk[256];
+  if (!url_decode_segment(raw_pk, pk, sizeof(pk))) {
+    send_error_json(c, 400, "invalid row pk");
+    return;
+  }
+  nbase_status_t st = nbase_rel_table_delete(tbl, pk, nbase_rel_now_ms());
+  if (st != NBASE_OK) {
+    send_error_json(c, http_code_for_status(st), st == NBASE_ERR_NOT_FOUND ? "row not found" : nbase_strerror(st));
+    return;
+  }
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"deleted\":true,\"pk\":");
+  nbase_sbuf_append_json_str(&sb, pk);
+  nbase_sbuf_append_n(&sb, "}", 1U);
+  send_sbuf_json(c, 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void send_table_rows_response(
+    const http_conn_t *c,
+    const nbase_rel_row_t *rows,
+    uint32_t count,
+    uint64_t total,
+    uint32_t limit,
+    uint32_t offset) {
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+  nbase_sbuf_append(&sb, "{\"success\":true,\"rows\":[");
+  for (uint32_t i = 0U; i < count; i++) {
+    if (i > 0U) {
+      nbase_sbuf_append_n(&sb, ",", 1U);
+    }
+    append_rel_row_json(&sb, &rows[i]);
+  }
+  nbase_sbuf_appendf(
+      &sb,
+      "],\"count\":%u,\"total\":%llu,\"limit\":%u,\"offset\":%u}",
+      count,
+      (unsigned long long)total,
+      limit,
+      offset);
+  send_sbuf_json(c, 200, &sb);
+  nbase_sbuf_free(&sb);
+}
+
+static void handle_table_list_rows(const http_conn_t *c, nbase_rel_table_t *tbl, const char *query_str) {
+  uint32_t limit = 50U;
+  uint32_t offset = 0U;
+  char sort_key_buf[NBASE_REL_KEY_MAX];
+  const char *sort_key = NULL;
+  char pbuf[64];
+
+  if (query_param_get(query_str, "limit", pbuf, sizeof(pbuf))) {
+    uint64_t lv = 0ULL;
+    if (!parse_u64_str(pbuf, strlen(pbuf), &lv) || lv > 1000ULL) {
+      send_error_json(c, 400, "invalid limit (0..1000)");
+      return;
+    }
+    limit = (uint32_t)lv;
+  }
+  if (query_param_get(query_str, "offset", pbuf, sizeof(pbuf))) {
+    uint64_t ov = 0ULL;
+    if (!parse_u64_str(pbuf, strlen(pbuf), &ov) || ov > (uint64_t)UINT32_MAX) {
+      send_error_json(c, 400, "invalid offset");
+      return;
+    }
+    offset = (uint32_t)ov;
+  }
+  if (query_param_get(query_str, "sort_by", sort_key_buf, sizeof(sort_key_buf)) ||
+      query_param_get(query_str, "sort_key", sort_key_buf, sizeof(sort_key_buf))) {
+    if (sort_key_buf[0] != '\0') {
+      sort_key = sort_key_buf;
+    }
+  }
+  bool sort_desc = query_param_bool(query_str, "sort_desc", false);
+
+  nbase_rel_row_t *rows = NULL;
+  uint32_t cnt = 0U;
+  uint64_t total = 0ULL;
+  nbase_status_t st = nbase_rel_table_query(tbl, NULL, sort_key, sort_desc, limit, offset, nbase_rel_now_ms(), &rows, &cnt, &total);
+  if (st != NBASE_OK) {
+    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    return;
+  }
+  send_table_rows_response(c, rows, cnt, total, limit, offset);
+  nbase_rel_rows_free(rows, cnt);
+}
+
+static void handle_table_query_rows(const http_conn_t *c, nbase_rel_table_t *tbl, const char *body, size_t body_len) {
+  nbase_json_t *root = NULL;
+  if (!body || body_len == 0U || nbase_json_parse(body, body_len, &root) != NBASE_OK ||
+      !root || root->type != NBASE_JSON_OBJECT) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid json body");
+    return;
+  }
+
+  nbase_meta_cond_t *conds = NULL;
+  nbase_meta_filter_t filter;
+  memset(&filter, 0, sizeof(filter));
+  const nbase_json_t *jflt = nbase_json_obj_get(root, "filter");
+  if (parse_meta_filter_json(jflt, &conds, &filter) != NBASE_OK) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid filter");
+    return;
+  }
+
+  const char *sort_key = NULL;
+  const nbase_json_t *jsort = nbase_json_obj_get(root, "sort_by");
+  if (!jsort) {
+    jsort = nbase_json_obj_get(root, "sort_key");
+  }
+  if (jsort && jsort->type != NBASE_JSON_NULL) {
+    if (jsort->type != NBASE_JSON_STRING || jsort->str[0] == '\0' || strlen(jsort->str) >= NBASE_REL_KEY_MAX) {
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid sort_by");
+      return;
+    }
+    sort_key = jsort->str;
+  }
+
+  bool sort_desc = false;
+  const nbase_json_t *jdesc = nbase_json_obj_get(root, "sort_desc");
+  if (jdesc && jdesc->type != NBASE_JSON_NULL) {
+    if (jdesc->type != NBASE_JSON_BOOL) {
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid sort_desc");
+      return;
+    }
+    sort_desc = jdesc->b;
+  }
+
+  uint32_t limit = 50U;
+  const nbase_json_t *jlim = nbase_json_obj_get(root, "limit");
+  if (jlim && jlim->type != NBASE_JSON_NULL) {
+    uint64_t lv = 0ULL;
+    if (!parse_json_u64(jlim, &lv) || lv > 1000ULL) {
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid limit (0..1000)");
+      return;
+    }
+    limit = (uint32_t)lv;
+  }
+
+  uint32_t offset = 0U;
+  const nbase_json_t *joff = nbase_json_obj_get(root, "offset");
+  if (joff && joff->type != NBASE_JSON_NULL) {
+    uint64_t ov = 0ULL;
+    if (!parse_json_u64(joff, &ov) || ov > (uint64_t)UINT32_MAX) {
+      free(conds);
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid offset");
+      return;
+    }
+    offset = (uint32_t)ov;
+  }
+
+  nbase_rel_row_t *rows = NULL;
+  uint32_t cnt = 0U;
+  uint64_t total = 0ULL;
+  nbase_status_t st = nbase_rel_table_query(tbl, &filter, sort_key, sort_desc, limit, offset, nbase_rel_now_ms(), &rows, &cnt, &total);
+  free(conds);
+  nbase_json_free(root);
+  if (st != NBASE_OK) {
+    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+    return;
+  }
+  send_table_rows_response(c, rows, cnt, total, limit, offset);
+  nbase_rel_rows_free(rows, cnt);
+}
+
+static void handle_table_dispatch(
+    const http_conn_t *c,
+    nbase_rel_table_t *tbl,
+    const char *method,
+    const char *sub,
+    const char *query_str,
+    const char *body,
+    size_t body_len) {
+  if (strcmp(sub, "rows/upsert") == 0) {
+    if (strcmp(method, "POST") == 0) {
+      handle_table_upsert(c, tbl, body, body_len);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
+  if (strcmp(sub, "rows/query") == 0) {
+    if (strcmp(method, "POST") == 0) {
+      handle_table_query_rows(c, tbl, body, body_len);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
+  if (strcmp(sub, "rows") == 0) {
+    if (strcmp(method, "GET") == 0) {
+      handle_table_list_rows(c, tbl, query_str);
+    } else if (strcmp(method, "POST") == 0) {
+      handle_table_upsert(c, tbl, body, body_len);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
+  if (strncmp(sub, "rows/", 5U) == 0) {
+    const char *raw_pk = sub + 5U;
+    if (strcmp(method, "GET") == 0) {
+      handle_table_get_row(c, tbl, raw_pk);
+    } else if (strcmp(method, "DELETE") == 0) {
+      handle_table_delete_row(c, tbl, raw_pk);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
+  if (strcmp(sub, "stats") == 0) {
+    if (strcmp(method, "GET") != 0) {
+      send_error_json(c, 405, "method not allowed");
+      return;
+    }
+    nbase_rel_table_stats_t tst;
+    nbase_rel_table_stats(tbl, nbase_rel_now_ms(), &tst);
+    nbase_sbuf_t sb;
+    nbase_sbuf_init(&sb);
+    nbase_sbuf_appendf(
+        &sb,
+        "{\"success\":true,\"kind\":\"table\",\"dim\":0,\"active_rows\":%llu,"
+        "\"total_slots\":%llu,\"tombstones\":%llu,\"memory_bytes\":%llu}",
+        (unsigned long long)tst.active_rows,
+        (unsigned long long)tst.total_slots,
+        (unsigned long long)tst.tombstones,
+        (unsigned long long)tst.memory_bytes);
+    send_sbuf_json(c, 200, &sb);
+    nbase_sbuf_free(&sb);
+    return;
+  }
+  if (strcmp(sub, "health") == 0) {
+    if (strcmp(method, "GET") == 0) {
+      send_json_response(c, 200, "{\"status\":\"ok\",\"kind\":\"table\"}", 30U);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
+  if (strcmp(sub, "admin/checkpoint") == 0) {
+    if (strcmp(method, "POST") != 0) {
+      send_error_json(c, 405, "method not allowed");
+      return;
+    }
+    nbase_status_t st = nbase_rel_table_checkpoint(tbl);
+    if (st != NBASE_OK) {
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      return;
+    }
+    send_json_response(c, 200, "{\"success\":true}", 16U);
+    return;
+  }
+  if (strcmp(sub, "admin/compact") == 0) {
+    if (strcmp(method, "POST") != 0) {
+      send_error_json(c, 405, "method not allowed");
+      return;
+    }
+    nbase_status_t st = nbase_rel_table_compact(tbl, nbase_rel_now_ms());
+    if (st != NBASE_OK) {
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      return;
+    }
+    send_json_response(c, 200, "{\"success\":true}", 16U);
+    return;
+  }
+  if (strcmp(sub, "admin/sweep") == 0) {
+    if (strcmp(method, "POST") != 0) {
+      send_error_json(c, 405, "method not allowed");
+      return;
+    }
+    uint32_t swept = nbase_rel_table_sweep_expired(tbl, nbase_rel_now_ms(), 0U);
+    nbase_sbuf_t sb;
+    nbase_sbuf_init(&sb);
+    nbase_sbuf_appendf(&sb, "{\"success\":true,\"swept\":%u}", swept);
+    send_sbuf_json(c, 200, &sb);
+    nbase_sbuf_free(&sb);
+    return;
+  }
+  send_error_json(c, 400, "operation not supported on table collection (dim=0)");
 }
 
 static void append_meta_json(nbase_sbuf_t *sb, const nbase_db_t *db, uint64_t id) {
@@ -6160,6 +6693,7 @@ static bool coll_registry_append_locked(
     nbase_http_server_t *srv,
     const char *name,
     nbase_db_t *db,
+    nbase_rel_table_t *table,
     const char *save_dir,
     bool is_default) {
   if (srv->collection_count == srv->collection_cap) {
@@ -6182,13 +6716,21 @@ static bool coll_registry_append_locked(
   memset(slot, 0, sizeof(*slot));
   slot->name = name_dup;
   slot->db = db;
+  slot->table = table;
+  slot->is_table = (table != NULL);
   slot->save_dir = dir_dup;
   slot->is_default = is_default;
   slot->deleting = false;
   slot->transitioning = false;
   slot->refcount = 0ULL;
   slot->last_used = ++srv->coll_lru_clock;
-  if (db != NULL) {
+  if (table != NULL) {
+    nbase_rel_table_stats_t tst;
+    nbase_rel_table_stats(table, nbase_rel_now_ms(), &tst);
+    slot->dim = 0U;
+    slot->metric = NBASE_METRIC_EUCLIDEAN;
+    slot->cached_count = tst.active_rows;
+  } else if (db != NULL) {
     nbase_stats_t st;
     memset(&st, 0, sizeof(st));
     if (nbase_stats(db, &st) == NBASE_OK) {
@@ -6222,7 +6764,18 @@ static void coll_evict_lru_locked(nbase_http_server_t *srv, const char *skip_nam
     uint64_t oldest = UINT64_MAX;
     for (size_t i = 0U; i < srv->collection_count; i++) {
       http_collection_t *c = &srv->collections[i];
-      if (c->is_default || c->deleting || c->db == NULL) {
+      if (c->is_default || c->deleting) {
+        continue;
+      }
+      if (c->is_table) {
+        if (c->table == NULL) {
+          continue;
+        }
+        /* Keep small state tables (< 8 MiB) hot in RAM so they never thrash vector LRU slots. */
+        if (nbase_rel_table_memory_bytes(c->table) < (8ULL * 1024ULL * 1024ULL)) {
+          continue;
+        }
+      } else if (c->db == NULL) {
         continue;
       }
       loaded_nondef++;
@@ -6237,20 +6790,34 @@ static void coll_evict_lru_locked(nbase_http_server_t *srv, const char *skip_nam
     }
     http_collection_t *v = &srv->collections[victim_idx];
     char *vname = dup_cstr(v->name);
-    nbase_db_t *vdb = v->db;
-    nbase_stats_t vst;
-    memset(&vst, 0, sizeof(vst));
-    if (nbase_stats(vdb, &vst) == NBASE_OK) {
-      v->dim = vst.dim;
-      v->metric = vst.metric;
-      v->cached_count = vst.active_vectors;
-    }
-    v->db = NULL;
-    v->transitioning = true;
-    pthread_mutex_unlock(&srv->coll_lock);
+    if (v->is_table) {
+      nbase_rel_table_t *vtbl = v->table;
+      nbase_rel_table_stats_t tst;
+      nbase_rel_table_stats(vtbl, nbase_rel_now_ms(), &tst);
+      v->dim = 0U;
+      v->cached_count = tst.active_rows;
+      v->table = NULL;
+      v->transitioning = true;
+      pthread_mutex_unlock(&srv->coll_lock);
 
-    (void)nbase_wal_checkpoint(vdb);
-    nbase_close(vdb);
+      (void)nbase_rel_table_checkpoint(vtbl);
+      nbase_rel_table_close(vtbl);
+    } else {
+      nbase_db_t *vdb = v->db;
+      nbase_stats_t vst;
+      memset(&vst, 0, sizeof(vst));
+      if (nbase_stats(vdb, &vst) == NBASE_OK) {
+        v->dim = vst.dim;
+        v->metric = vst.metric;
+        v->cached_count = vst.active_vectors;
+      }
+      v->db = NULL;
+      v->transitioning = true;
+      pthread_mutex_unlock(&srv->coll_lock);
+
+      (void)nbase_wal_checkpoint(vdb);
+      nbase_close(vdb);
+    }
 
     pthread_mutex_lock(&srv->coll_lock);
     if (vname) {
@@ -6264,7 +6831,17 @@ static void coll_evict_lru_locked(nbase_http_server_t *srv, const char *skip_nam
   }
 }
 
-static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t **out_db, const char **out_dir) {
+static bool coll_acquire(
+    nbase_http_server_t *srv,
+    const char *name,
+    nbase_db_t **out_db,
+    nbase_rel_table_t **out_tbl,
+    bool *out_is_table,
+    const char **out_dir) {
+  *out_db = NULL;
+  *out_tbl = NULL;
+  *out_is_table = false;
+  *out_dir = NULL;
   pthread_mutex_lock(&srv->coll_lock);
   while (true) {
     http_collection_t *col = coll_find_locked(srv, name, NULL);
@@ -6276,7 +6853,7 @@ static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t 
       pthread_cond_wait(&srv->coll_cond, &srv->coll_lock);
       continue;
     }
-    if (col->db == NULL) {
+    if ((col->is_table && col->table == NULL) || (!col->is_table && col->db == NULL)) {
       if (!col->save_dir) {
         pthread_mutex_unlock(&srv->coll_lock);
         return false;
@@ -6286,39 +6863,57 @@ static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t 
         pthread_mutex_unlock(&srv->coll_lock);
         return false;
       }
+      bool want_table = col->is_table;
       col->transitioning = true;
       pthread_mutex_unlock(&srv->coll_lock);
 
-      nbase_db_t *reopened = NULL;
-      nbase_status_t st = nbase_open_wal(dir_copy, &reopened);
+      nbase_db_t *reopened_db = NULL;
+      nbase_rel_table_t *reopened_tbl = NULL;
+      nbase_status_t st = want_table
+                              ? nbase_rel_table_open(dir_copy, &reopened_tbl)
+                              : nbase_open_wal(dir_copy, &reopened_db);
       free(dir_copy);
 
       pthread_mutex_lock(&srv->coll_lock);
       col = coll_find_locked(srv, name, NULL);
       if (!col) {
-        if (reopened) {
-          nbase_close(reopened);
+        if (reopened_db) {
+          nbase_close(reopened_db);
+        }
+        if (reopened_tbl) {
+          nbase_rel_table_close(reopened_tbl);
         }
         pthread_cond_broadcast(&srv->coll_cond);
         pthread_mutex_unlock(&srv->coll_lock);
         return false;
       }
       col->transitioning = false;
-      if (st != NBASE_OK || !reopened) {
-        if (reopened) {
-          nbase_close(reopened);
+      if (st != NBASE_OK || (want_table ? !reopened_tbl : !reopened_db)) {
+        if (reopened_db) {
+          nbase_close(reopened_db);
+        }
+        if (reopened_tbl) {
+          nbase_rel_table_close(reopened_tbl);
         }
         pthread_cond_broadcast(&srv->coll_cond);
         pthread_mutex_unlock(&srv->coll_lock);
         return false;
       }
-      col->db = reopened;
-      nbase_stats_t rst;
-      memset(&rst, 0, sizeof(rst));
-      if (nbase_stats(reopened, &rst) == NBASE_OK) {
-        col->dim = rst.dim;
-        col->metric = rst.metric;
-        col->cached_count = rst.active_vectors;
+      if (want_table) {
+        col->table = reopened_tbl;
+        nbase_rel_table_stats_t tst;
+        nbase_rel_table_stats(reopened_tbl, nbase_rel_now_ms(), &tst);
+        col->dim = 0U;
+        col->cached_count = tst.active_rows;
+      } else {
+        col->db = reopened_db;
+        nbase_stats_t rst;
+        memset(&rst, 0, sizeof(rst));
+        if (nbase_stats(reopened_db, &rst) == NBASE_OK) {
+          col->dim = rst.dim;
+          col->metric = rst.metric;
+          col->cached_count = rst.active_vectors;
+        }
       }
       pthread_cond_broadcast(&srv->coll_cond);
       if (col->deleting) {
@@ -6330,11 +6925,13 @@ static bool coll_acquire(nbase_http_server_t *srv, const char *name, nbase_db_t 
     col->last_used = ++srv->coll_lru_clock;
     coll_evict_lru_locked(srv, name);
     col = coll_find_locked(srv, name, NULL);
-    if (!col || !col->db) {
+    if (!col || (col->is_table ? (col->table == NULL) : (col->db == NULL))) {
       pthread_mutex_unlock(&srv->coll_lock);
       return false;
     }
+    *out_is_table = col->is_table;
     *out_db = col->db;
+    *out_tbl = col->table;
     *out_dir = col->save_dir;
     pthread_mutex_unlock(&srv->coll_lock);
     return true;
@@ -6351,6 +6948,54 @@ static void coll_release(nbase_http_server_t *srv, const char *name) {
     }
   }
   pthread_mutex_unlock(&srv->coll_lock);
+}
+
+static void coll_load_one_dir(nbase_http_server_t *srv, const char *name, const char *dir) {
+  char *vec = coll_path_join(dir, "vectors.nbv");
+  struct stat st_f;
+  if (vec && stat(vec, &st_f) == 0) {
+    nbase_db_t *cdb = NULL;
+    bool need_rb = false;
+    if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
+      if (need_rb) {
+        fprintf(stderr, "nbase: collection '%s' opened fast; scheduling background HNSW rebuild\n", name);
+      }
+      pthread_mutex_lock(&srv->coll_lock);
+      if (!coll_find_locked(srv, name, NULL)) {
+        if (!coll_registry_append_locked(srv, name, cdb, NULL, dir, false)) {
+          nbase_close(cdb);
+        } else {
+          srv->collections[srv->collection_count - 1U].needs_hnsw_rebuild = need_rb;
+        }
+      } else {
+        nbase_close(cdb);
+      }
+      pthread_mutex_unlock(&srv->coll_lock);
+    }
+    free(vec);
+    return;
+  }
+  free(vec);
+
+  char *tbl_snap = coll_path_join(dir, "table.nbt");
+  char *tbl_wal = coll_path_join(dir, "table.nbwt");
+  bool has_tbl = ((tbl_snap && stat(tbl_snap, &st_f) == 0) || (tbl_wal && stat(tbl_wal, &st_f) == 0));
+  free(tbl_snap);
+  free(tbl_wal);
+  if (has_tbl) {
+    nbase_rel_table_t *tbl = NULL;
+    if (nbase_rel_table_open(dir, &tbl) == NBASE_OK && tbl != NULL) {
+      pthread_mutex_lock(&srv->coll_lock);
+      if (!coll_find_locked(srv, name, NULL)) {
+        if (!coll_registry_append_locked(srv, name, NULL, tbl, dir, false)) {
+          nbase_rel_table_close(tbl);
+        }
+      } else {
+        nbase_rel_table_close(tbl);
+      }
+      pthread_mutex_unlock(&srv->coll_lock);
+    }
+  }
 }
 
 static void coll_load_existing(nbase_http_server_t *srv) {
@@ -6377,33 +7022,10 @@ static void coll_load_existing(nbase_http_server_t *srv) {
       continue;
     }
     char *dir = coll_path_join(srv->collections_root, name);
-    if (!dir) {
-      continue;
+    if (dir) {
+      coll_load_one_dir(srv, name, dir);
+      free(dir);
     }
-    char *vec = coll_path_join(dir, "vectors.nbv");
-    struct stat st;
-    if (vec && stat(vec, &st) == 0) {
-      nbase_db_t *cdb = NULL;
-      bool need_rb = false;
-      if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
-        if (need_rb) {
-          fprintf(stderr, "nbase: collection '%s' opened fast; scheduling background HNSW rebuild\n", name);
-        }
-        pthread_mutex_lock(&srv->coll_lock);
-        if (!coll_find_locked(srv, name, NULL)) {
-          if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
-            nbase_close(cdb);
-          } else {
-            srv->collections[srv->collection_count - 1U].needs_hnsw_rebuild = need_rb;
-          }
-        } else {
-          nbase_close(cdb);
-        }
-        pthread_mutex_unlock(&srv->coll_lock);
-      }
-    }
-    free(vec);
-    free(dir);
   } while (FindNextFileA(h, &fd));
   FindClose(h);
 #else
@@ -6423,29 +7045,7 @@ static void coll_load_existing(nbase_http_server_t *srv) {
     }
     struct stat st_dir;
     if (stat(dir, &st_dir) == 0 && S_ISDIR(st_dir.st_mode)) {
-      char *vec = coll_path_join(dir, "vectors.nbv");
-      struct stat st_vec;
-      if (vec && stat(vec, &st_vec) == 0) {
-        nbase_db_t *cdb = NULL;
-        bool need_rb = false;
-        if (nbase_open_wal_fast(dir, &cdb, &need_rb) == NBASE_OK && cdb != NULL) {
-          if (need_rb) {
-            fprintf(stderr, "nbase: collection '%s' opened fast; scheduling background HNSW rebuild\n", name);
-          }
-          pthread_mutex_lock(&srv->coll_lock);
-          if (!coll_find_locked(srv, name, NULL)) {
-            if (!coll_registry_append_locked(srv, name, cdb, dir, false)) {
-              nbase_close(cdb);
-            } else {
-              srv->collections[srv->collection_count - 1U].needs_hnsw_rebuild = need_rb;
-            }
-          } else {
-            nbase_close(cdb);
-          }
-          pthread_mutex_unlock(&srv->coll_lock);
-        }
-      }
-      free(vec);
+      coll_load_one_dir(srv, name, dir);
     }
     free(dir);
   }
@@ -6498,6 +7098,28 @@ static void *bg_rebuild_loop(void *arg) {
 }
 
 static void append_collection_json(nbase_sbuf_t *sb, const http_collection_t *col) {
+  nbase_sbuf_append(sb, "{\"name\":");
+  nbase_sbuf_append_json_str(sb, col->name);
+  if (col->is_table) {
+    uint64_t count = col->cached_count;
+    uint64_t mem = 0ULL;
+    bool loaded = (col->table != NULL);
+    if (loaded) {
+      nbase_rel_table_stats_t tst;
+      nbase_rel_table_stats(col->table, nbase_rel_now_ms(), &tst);
+      count = tst.active_rows;
+      mem = tst.memory_bytes;
+    }
+    nbase_sbuf_appendf(
+        sb,
+        ",\"kind\":\"table\",\"dim\":0,\"metric\":\"none\",\"count\":%llu,\"active_rows\":%llu,"
+        "\"active_vectors\":0,\"memory_bytes\":%llu,\"loaded\":%s,\"is_default\":false}",
+        (unsigned long long)count,
+        (unsigned long long)count,
+        (unsigned long long)mem,
+        loaded ? "true" : "false");
+    return;
+  }
   uint32_t dim = col->dim;
   nbase_metric_t metric = col->metric;
   uint64_t count = col->cached_count;
@@ -6513,11 +7135,9 @@ static void append_collection_json(nbase_sbuf_t *sb, const http_collection_t *co
       mem = st.memory_bytes;
     }
   }
-  nbase_sbuf_append(sb, "{\"name\":");
-  nbase_sbuf_append_json_str(sb, col->name);
   nbase_sbuf_appendf(
       sb,
-      ",\"dim\":%u,\"metric\":\"%s\",\"count\":%llu,\"active_vectors\":%llu,"
+      ",\"kind\":\"vector\",\"dim\":%u,\"metric\":\"%s\",\"count\":%llu,\"active_vectors\":%llu,"
       "\"memory_bytes\":%llu,\"loaded\":%s,\"is_default\":%s}",
       dim,
       metric_name_str(metric),
@@ -6564,6 +7184,7 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
   }
 
   const nbase_json_t *jname = nbase_json_obj_get(root, "name");
+  const nbase_json_t *jkind = nbase_json_obj_get(root, "kind");
   const nbase_json_t *jdim = nbase_json_obj_get(root, "dim");
   const nbase_json_t *jmetric = nbase_json_obj_get(root, "metric");
   const nbase_json_t *jcache = nbase_json_obj_get(root, "cacheSize");
@@ -6581,8 +7202,45 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
     return;
   }
 
+  bool force_table = false;
+  bool force_vector = false;
+  if (jkind && jkind->type != NBASE_JSON_NULL) {
+    if (jkind->type != NBASE_JSON_STRING) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid kind");
+      return;
+    }
+    if (strcmp(jkind->str, "table") == 0) {
+      force_table = true;
+    } else if (strcmp(jkind->str, "vector") == 0) {
+      force_vector = true;
+    } else {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid kind (expected 'vector' or 'table')");
+      return;
+    }
+  }
+
   uint64_t dim64 = 0ULL;
-  if (!jdim || !parse_json_u64(jdim, &dim64) || dim64 == 0ULL || dim64 > (uint64_t)NBASE_MAX_DIM) {
+  if (jdim && jdim->type != NBASE_JSON_NULL) {
+    if (!parse_json_u64(jdim, &dim64) || dim64 > (uint64_t)NBASE_MAX_DIM) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "invalid dim");
+      return;
+    }
+    if (force_table && dim64 != 0ULL) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "table collections require dim=0");
+      return;
+    }
+    if (force_vector && dim64 == 0ULL) {
+      nbase_json_free(root);
+      send_error_json(c, 400, "vector collections require dim > 0");
+      return;
+    }
+  } else if (force_table) {
+    dim64 = 0ULL;
+  } else {
     nbase_json_free(root);
     send_error_json(c, 400, "invalid dim");
     return;
@@ -6627,51 +7285,77 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
     return;
   }
 
-  nbase_config_t cfg = nbase_config_default((uint32_t)dim64);
-  cfg.metric = metric;
-  if (ef_con > 0ULL) {
-    cfg.hnsw_ef_construction = (uint32_t)ef_con;
-  }
-  nbase_db_t *cdb = NULL;
-  nbase_status_t st = nbase_create(&cfg, &cdb);
-  if (st != NBASE_OK) {
-    send_error_json(c, http_code_for_status(st), nbase_strerror(st));
-    return;
-  }
-  if (cache_cap > 0ULL && nbase_cache_configure(cdb, (uint32_t)cache_cap) != NBASE_OK) {
-    nbase_close(cdb);
-    send_error_json(c, 500, "failed to configure cache");
-    return;
-  }
-
   char *coll_dir = NULL;
   if (srv->collections_root) {
     if (!coll_mkdir_one(srv->collections_root)) {
-      nbase_close(cdb);
       send_error_json(c, 500, "failed to create collections directory");
       return;
     }
     coll_dir = coll_path_join(srv->collections_root, name_buf);
     if (!coll_dir || !coll_mkdir_one(coll_dir)) {
       free(coll_dir);
-      nbase_close(cdb);
       send_error_json(c, 500, "failed to create collection directory");
       return;
     }
-    st = nbase_wal_enable(cdb, coll_dir);
-    if (st != NBASE_OK) {
-      coll_remove_dir_recursive(coll_dir);
-      free(coll_dir);
-      nbase_close(cdb);
+  }
+
+  nbase_db_t *cdb = NULL;
+  nbase_rel_table_t *ctbl = NULL;
+  if (dim64 == 0ULL) {
+    nbase_status_t st = nbase_rel_table_open(coll_dir, &ctbl);
+    if (st != NBASE_OK || !ctbl) {
+      if (coll_dir) {
+        coll_remove_dir_recursive(coll_dir);
+        free(coll_dir);
+      }
       send_error_json(c, http_code_for_status(st), nbase_strerror(st));
       return;
+    }
+  } else {
+    nbase_config_t cfg = nbase_config_default((uint32_t)dim64);
+    cfg.metric = metric;
+    if (ef_con > 0ULL) {
+      cfg.hnsw_ef_construction = (uint32_t)ef_con;
+    }
+    nbase_status_t st = nbase_create(&cfg, &cdb);
+    if (st != NBASE_OK) {
+      if (coll_dir) {
+        coll_remove_dir_recursive(coll_dir);
+        free(coll_dir);
+      }
+      send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+      return;
+    }
+    if (cache_cap > 0ULL && nbase_cache_configure(cdb, (uint32_t)cache_cap) != NBASE_OK) {
+      nbase_close(cdb);
+      if (coll_dir) {
+        coll_remove_dir_recursive(coll_dir);
+        free(coll_dir);
+      }
+      send_error_json(c, 500, "failed to configure cache");
+      return;
+    }
+    if (coll_dir) {
+      st = nbase_wal_enable(cdb, coll_dir);
+      if (st != NBASE_OK) {
+        coll_remove_dir_recursive(coll_dir);
+        free(coll_dir);
+        nbase_close(cdb);
+        send_error_json(c, http_code_for_status(st), nbase_strerror(st));
+        return;
+      }
     }
   }
 
   pthread_mutex_lock(&srv->coll_lock);
   if (coll_find_locked(srv, name_buf, NULL) != NULL) {
     pthread_mutex_unlock(&srv->coll_lock);
-    nbase_close(cdb);
+    if (cdb) {
+      nbase_close(cdb);
+    }
+    if (ctbl) {
+      nbase_rel_table_close(ctbl);
+    }
     if (coll_dir) {
       coll_remove_dir_recursive(coll_dir);
       free(coll_dir);
@@ -6679,7 +7363,7 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
     send_error_json(c, 409, "collection already exists");
     return;
   }
-  bool added = coll_registry_append_locked(srv, name_buf, cdb, coll_dir, false);
+  bool added = coll_registry_append_locked(srv, name_buf, cdb, ctbl, coll_dir, false);
   if (added) {
     coll_evict_lru_locked(srv, name_buf);
   }
@@ -6697,7 +7381,12 @@ static void handle_collections_create(const http_conn_t *c, const char *body, si
 
   if (!added) {
     nbase_sbuf_free(&sb);
-    nbase_close(cdb);
+    if (cdb) {
+      nbase_close(cdb);
+    }
+    if (ctbl) {
+      nbase_rel_table_close(ctbl);
+    }
     if (coll_dir) {
       coll_remove_dir_recursive(coll_dir);
       free(coll_dir);
@@ -6757,6 +7446,7 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
   }
   char *old_name = col->name;
   nbase_db_t *old_db = col->db;
+  nbase_rel_table_t *old_tbl = col->table;
   char *old_dir = col->save_dir;
   for (size_t i = idx + 1U; i < srv->collection_count; i++) {
     srv->collections[i - 1U] = srv->collections[i];
@@ -6766,6 +7456,9 @@ static void handle_collection_delete(const http_conn_t *c, const char *name) {
 
   if (old_db) {
     nbase_close(old_db);
+  }
+  if (old_tbl) {
+    nbase_rel_table_close(old_tbl);
   }
   if (old_dir) {
     coll_remove_dir_recursive(old_dir);
@@ -6823,8 +7516,10 @@ static void dispatch_request(
       return;
     }
     nbase_db_t *cdb = NULL;
+    nbase_rel_table_t *ctbl = NULL;
+    bool is_table = false;
     const char *cdir = NULL;
-    if (!coll_acquire(srv, cname, &cdb, &cdir)) {
+    if (!coll_acquire(srv, cname, &cdb, &ctbl, &is_table, &cdir)) {
       send_error_json(c, 404, "collection not found");
       return;
     }
@@ -6832,6 +7527,18 @@ static void dispatch_request(
     if (strncmp(sub, "collections", 11U) == 0 && (sub[11] == '\0' || sub[11] == '/')) {
       coll_release(srv, cname);
       send_error_json(c, 400, "nested collections are not supported");
+      return;
+    }
+    if (is_table) {
+      http_conn_t tc = *c;
+      tc.save_dir = cdir;
+      handle_table_dispatch(&tc, ctbl, method, sub, query_str, body, body_len);
+      coll_release(srv, cname);
+      return;
+    }
+    if (strcmp(sub, "rows") == 0 || strncmp(sub, "rows/", 5U) == 0) {
+      coll_release(srv, cname);
+      send_error_json(c, 400, "rows API is only supported on table collections (dim=0)");
       return;
     }
     char rewritten[2048];
@@ -8184,7 +8891,7 @@ nbase_status_t nbase_http_server_start(
   }
 
   pthread_mutex_lock(&srv->coll_lock);
-  bool def_ok = coll_registry_append_locked(srv, "default", srv->db, srv->save_dir, true);
+  bool def_ok = coll_registry_append_locked(srv, "default", srv->db, NULL, srv->save_dir, true);
   pthread_mutex_unlock(&srv->coll_lock);
   if (!def_ok) {
     nbase_http_server_stop(srv);
@@ -8297,11 +9004,18 @@ void nbase_http_server_stop(nbase_http_server_t *srv) {
   pthread_mutex_lock(&srv->coll_lock);
   for (size_t i = 0U; i < srv->collection_count; i++) {
     http_collection_t *col = &srv->collections[i];
-    if (!col->is_default && col->db != NULL) {
-      if (col->save_dir != NULL) {
-        (void)nbase_wal_checkpoint(col->db);
+    if (!col->is_default) {
+      if (col->is_table && col->table != NULL) {
+        if (col->save_dir != NULL) {
+          (void)nbase_rel_table_checkpoint(col->table);
+        }
+        nbase_rel_table_close(col->table);
+      } else if (col->db != NULL) {
+        if (col->save_dir != NULL) {
+          (void)nbase_wal_checkpoint(col->db);
+        }
+        nbase_close(col->db);
       }
-      nbase_close(col->db);
     }
     free(col->name);
     free(col->save_dir);

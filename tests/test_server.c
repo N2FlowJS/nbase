@@ -4447,6 +4447,170 @@ static void test_http_server_ef_construction_and_rebuild(void) {
   test_rm_rf(tmpdir);
 }
 
+static void test_http_server_table_collections(void) {
+  char tmpdir[256];
+  ASSERT_TRUE(test_make_tmpdir(tmpdir, sizeof(tmpdir)));
+
+  nbase_config_t cfg = nbase_config_default(4U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, tmpdir), NBASE_OK);
+
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.bind_host = "127.0.0.1";
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = tmpdir;
+
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  http_resp_t r;
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"kv_state\",\"dim\":0}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  ASSERT_TRUE(strstr(r.body, "\"kind\":\"table\"") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"dim\":0") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"sessions\",\"kind\":\"table\"}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  ASSERT_TRUE(strstr(r.body, "\"kind\":\"table\"") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"bad1\",\"kind\":\"table\",\"dim\":4}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections", NULL,
+                       "{\"name\":\"bad2\",\"kind\":\"vector\",\"dim\":0}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  /* Cross-mode boundary checks */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/search", NULL,
+                       "{\"query\":[1,0,0,0],\"k\":1}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/default/rows", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  /* Insert with if_absent */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:alice\",\"if_absent\":true,\"ttl_sec\":60,"
+                       "\"fields\":{\"version\":1,\"hits\":5,\"plan\":\"pro\"}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  ASSERT_TRUE(strstr(r.body, "\"created\":true") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:alice\",\"if_absent\":true,\"fields\":{\"version\":9}}", &r));
+  ASSERT_EQ_I64(r.status, 409);
+  free(r.body);
+
+  /* CAS mismatch then match + atomic_inc */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:alice\",\"if_match\":{\"key\":\"version\",\"value\":99},"
+                       "\"fields\":{\"plan\":\"enterprise\"}}", &r));
+  ASSERT_EQ_I64(r.status, 409);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:alice\",\"if_match\":{\"key\":\"version\",\"value\":1},"
+                       "\"atomic_inc\":{\"version\":1,\"hits\":3},"
+                       "\"fields\":{\"note\":\"upgraded\"}}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"version\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"hits\":8") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:bob\",\"fields\":{\"version\":1,\"hits\":2,\"plan\":\"free\"}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  /* Direct GET via percent-encoded PK */
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hits\":8") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"plan\":\"pro\"") != NULL);
+  free(r.body);
+
+  /* Query & list */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/query", NULL,
+                       "{\"filter\":[{\"key\":\"hits\",\"op\":\"gte\",\"value\":5}],\"sort_by\":\"hits\",\"sort_desc\":true}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":1") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"user:alice\"") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows?limit=1&sort_by=hits&sort_desc=true", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"total\":2") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"count\":1") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/stats", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"kind\":\"table\"") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"active_rows\":2") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/sweep", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/checkpoint", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  /* Restart server and verify disk recovery */
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+  srv = NULL;
+  db = NULL;
+
+  ASSERT_STATUS(nbase_open_wal(tmpdir, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_http_server_start(db, &hcfg, &srv), NBASE_OK);
+  port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(strstr(r.body, "\"hits\":8") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/compact", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/kv_state", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+  test_rm_rf(tmpdir);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_embedded_studio);
@@ -4480,4 +4644,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_import_export_edge_cases);
   RUN_TEST(test_http_server_secondary_collection_fast_wal_bg_rebuild);
   RUN_TEST(test_http_server_ef_construction_and_rebuild);
+  RUN_TEST(test_http_server_table_collections);
 }

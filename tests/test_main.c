@@ -295,6 +295,9 @@ int main(void) {
   printf("\n[Strict JSON tests]\n");
   test_json_run();
 
+  printf("\n[Table collections (dim=0) tests]\n");
+  test_rel_table_run();
+
   printf("\n[HTTP/1.1 REST server tests]\n");
   test_server_run();
 

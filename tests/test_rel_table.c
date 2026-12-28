@@ -1,0 +1,273 @@
+#include "test_common.h"
+#include "rel_table.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static void test_rel_table_crud_cas_atomic_inc(void) {
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(NULL, &tbl), NBASE_OK);
+  ASSERT_TRUE(tbl != NULL);
+
+  int64_t t0 = 1000000LL;
+  bool created = false;
+
+  /* 1. if_absent insert */
+  nbase_meta_field_t f1[3];
+  memset(f1, 0, sizeof(f1));
+  f1[0].key = "status";
+  f1[0].value.type = NBASE_META_STRING;
+  f1[0].value.as.str = "open";
+  f1[1].key = "version";
+  f1[1].value.type = NBASE_META_INT64;
+  f1[1].value.as.i64 = 1LL;
+  f1[2].key = "score";
+  f1[2].value.type = NBASE_META_DOUBLE;
+  f1[2].value.as.f64 = 1.5;
+
+  nbase_rel_upsert_opts_t opts;
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = 0LL;
+  opts.if_absent = true;
+
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "user:1", f1, 3U, &opts, t0, &created), NBASE_OK);
+  ASSERT_TRUE(created);
+
+  /* Duplicate insert with if_absent must fail with NBASE_ERR_ALREADY_EXISTS */
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "user:1", f1, 3U, &opts, t0 + 10LL, &created), NBASE_ERR_ALREADY_EXISTS);
+
+  /* 2. CAS if_match failure then success + atomic_inc */
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = -1LL;
+  opts.if_match_key = "version";
+  opts.if_match_val.type = NBASE_META_INT64;
+  opts.if_match_val.as.i64 = 99LL;
+
+  nbase_meta_field_t f_upd[1];
+  memset(f_upd, 0, sizeof(f_upd));
+  f_upd[0].key = "status";
+  f_upd[0].value.type = NBASE_META_STRING;
+  f_upd[0].value.as.str = "closed";
+
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "user:1", f_upd, 1U, &opts, t0 + 20LL, &created), NBASE_ERR_ALREADY_EXISTS);
+
+  opts.if_match_val.as.i64 = 1LL;
+  nbase_meta_field_t inc[2];
+  memset(inc, 0, sizeof(inc));
+  inc[0].key = "version";
+  inc[0].value.type = NBASE_META_INT64;
+  inc[0].value.as.i64 = 1LL;
+  inc[1].key = "score";
+  inc[1].value.type = NBASE_META_DOUBLE;
+  inc[1].value.as.f64 = 2.5;
+  opts.inc_fields = inc;
+  opts.inc_count = 2U;
+
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "user:1", f_upd, 1U, &opts, t0 + 30LL, &created), NBASE_OK);
+  ASSERT_TRUE(!created);
+
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "user:1", t0 + 40LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.created_ms, t0);
+  ASSERT_EQ_I64(row.updated_ms, t0 + 30LL);
+  ASSERT_EQ_U64(row.field_count, 3U);
+
+  bool saw_status = false, saw_ver = false, saw_score = false;
+  for (uint32_t i = 0U; i < row.field_count; i++) {
+    if (strcmp(row.fields[i].key, "status") == 0) {
+      ASSERT_EQ_I64(row.fields[i].value.type, NBASE_META_STRING);
+      ASSERT_TRUE(strcmp(row.fields[i].value.as.str, "closed") == 0);
+      saw_status = true;
+    } else if (strcmp(row.fields[i].key, "version") == 0) {
+      ASSERT_EQ_I64(row.fields[i].value.type, NBASE_META_INT64);
+      ASSERT_EQ_I64(row.fields[i].value.as.i64, 2LL);
+      saw_ver = true;
+    } else if (strcmp(row.fields[i].key, "score") == 0) {
+      ASSERT_EQ_I64(row.fields[i].value.type, NBASE_META_DOUBLE);
+      ASSERT_NEAR(row.fields[i].value.as.f64, 4.0, 1e-9, 1e-9);
+      saw_score = true;
+    }
+  }
+  ASSERT_TRUE(saw_status && saw_ver && saw_score);
+  nbase_rel_row_free(&row);
+
+  /* 3. replace_all replaces previous fields instead of merging */
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = -1LL;
+  opts.replace_all = true;
+  nbase_meta_field_t f_rep[1];
+  memset(f_rep, 0, sizeof(f_rep));
+  f_rep[0].key = "only";
+  f_rep[0].value.type = NBASE_META_BOOL;
+  f_rep[0].value.as.b = true;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "user:1", f_rep, 1U, &opts, t0 + 50LL, &created), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "user:1", t0 + 60LL, &row), NBASE_OK);
+  ASSERT_EQ_U64(row.field_count, 1U);
+  ASSERT_TRUE(strcmp(row.fields[0].key, "only") == 0 && row.fields[0].value.as.b);
+  nbase_rel_row_free(&row);
+
+  /* 4. Delete row and verify NOT_FOUND */
+  ASSERT_STATUS(nbase_rel_table_delete(tbl, "user:1", t0 + 70LL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "user:1", t0 + 80LL, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_delete(tbl, "user:1", t0 + 90LL), NBASE_ERR_NOT_FOUND);
+
+  nbase_rel_table_close(tbl);
+}
+
+static void test_rel_table_ttl_and_sweep(void) {
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(NULL, &tbl), NBASE_OK);
+
+  int64_t t0 = 5000000LL;
+  nbase_rel_upsert_opts_t opts;
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = 5LL;
+
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "token";
+  f[0].value.type = NBASE_META_STRING;
+  f[0].value.as.str = "abc";
+
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "sess:1", f, 1U, &opts, t0, NULL), NBASE_OK);
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "sess:1", t0 + 4999LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.expires_at_ms, t0 + 5000LL);
+  nbase_rel_row_free(&row);
+
+  /* Keep existing TTL when ttl_sec == -1 */
+  opts.ttl_sec = -1LL;
+  f[0].value.as.str = "def";
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "sess:1", f, 1U, &opts, t0 + 1000LL, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "sess:1", t0 + 1000LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.expires_at_ms, t0 + 5000LL);
+  nbase_rel_row_free(&row);
+
+  /* At expiry: invisible to get & insertable again with if_absent */
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "sess:1", t0 + 5000LL, &row), NBASE_ERR_NOT_FOUND);
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t0 + 5000LL, &st);
+  ASSERT_EQ_U64(st.active_rows, 0ULL);
+
+  opts.if_absent = true;
+  opts.ttl_sec = 0LL; /* persistent */
+  bool created = false;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "sess:1", f, 1U, &opts, t0 + 5001LL, &created), NBASE_OK);
+  ASSERT_TRUE(created);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "sess:1", t0 + 9999999LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.expires_at_ms, 0LL);
+  nbase_rel_row_free(&row);
+
+  /* Insert 20 short-lived rows and verify sweep cleans them up */
+  opts.if_absent = false;
+  opts.ttl_sec = 2LL;
+  for (int i = 0; i < 20; i++) {
+    char pk[32];
+    snprintf(pk, sizeof(pk), "ephem:%d", i);
+    ASSERT_STATUS(nbase_rel_table_upsert(tbl, pk, f, 1U, &opts, t0, NULL), NBASE_OK);
+  }
+  uint32_t swept = nbase_rel_table_sweep_expired(tbl, t0 + 3000LL, 0U);
+  ASSERT_EQ_U64(swept, 20ULL);
+  nbase_rel_table_stats(tbl, t0 + 3000LL, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+
+  nbase_rel_table_close(tbl);
+}
+
+static void test_rel_table_query_rehash_and_persistence(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 2000000LL;
+  /* Insert 150 rows to exercise hash table auto-rehash & dense slots */
+  for (int i = 0; i < 150; i++) {
+    char pk[32];
+    char role[32];
+    snprintf(pk, sizeof(pk), "r_%03d", i);
+    snprintf(role, sizeof(role), (i % 2 == 0) ? "admin" : "guest");
+
+    nbase_meta_field_t fields[3];
+    memset(fields, 0, sizeof(fields));
+    fields[0].key = "role";
+    fields[0].value.type = NBASE_META_STRING;
+    fields[0].value.as.str = role;
+    fields[1].key = "priority";
+    fields[1].value.type = NBASE_META_INT64;
+    fields[1].value.as.i64 = (int64_t)i;
+    fields[2].key = "active";
+    fields[2].value.type = NBASE_META_BOOL;
+    fields[2].value.as.b = (i >= 100);
+
+    ASSERT_STATUS(nbase_rel_table_upsert(tbl, pk, fields, 3U, NULL, t0 + i, NULL), NBASE_OK);
+  }
+  /* Delete 20 rows */
+  for (int i = 100; i < 120; i++) {
+    char pk[32];
+    snprintf(pk, sizeof(pk), "r_%03d", i);
+    ASSERT_STATUS(nbase_rel_table_delete(tbl, pk, t0 + 500), NBASE_OK);
+  }
+
+  /* Query: role == "admin" AND priority >= 120, sorted descending by priority, limit 5 offset 2 */
+  nbase_meta_cond_t conds[2];
+  memset(conds, 0, sizeof(conds));
+  conds[0].key = "role";
+  conds[0].op = NBASE_OP_EQ;
+  conds[0].value.type = NBASE_META_STRING;
+  conds[0].value.as.str = "admin";
+  conds[1].key = "priority";
+  conds[1].op = NBASE_OP_GTE;
+  conds[1].value.type = NBASE_META_INT64;
+  conds[1].value.as.i64 = 120LL;
+  nbase_meta_filter_t flt = {conds, 2U};
+
+  nbase_rel_row_t *qrows = NULL;
+  uint32_t qcnt = 0U;
+  uint64_t qtotal = 0ULL;
+  ASSERT_STATUS(nbase_rel_table_query(tbl, &flt, "priority", true, 5U, 2U, t0 + 600, &qrows, &qcnt, &qtotal), NBASE_OK);
+  /* Evens in 120..149: 15 rows total (148 down to 120); skip 148,146 -> 144,142,140,138,136 */
+  ASSERT_EQ_U64(qtotal, 15ULL);
+  ASSERT_EQ_U64(qcnt, 5ULL);
+  ASSERT_TRUE(strcmp(qrows[0].pk, "r_144") == 0);
+  ASSERT_TRUE(strcmp(qrows[4].pk, "r_136") == 0);
+  nbase_rel_rows_free(qrows, qcnt);
+
+  /* Close WITHOUT checkpoint and reopen to test WAL replay */
+  nbase_rel_table_close(tbl);
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t0 + 600, &st);
+  ASSERT_EQ_U64(st.active_rows, 130ULL);
+
+  nbase_rel_row_t got;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "r_105", t0 + 600, &got), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "r_148", t0 + 600, &got), NBASE_OK);
+  nbase_rel_row_free(&got);
+
+  /* Compact (writes snapshot, shrinks tombstones & truncates WAL), close and reopen */
+  ASSERT_STATUS(nbase_rel_table_compact(tbl, t0 + 700), NBASE_OK);
+  nbase_rel_table_stats(tbl, t0 + 700, &st);
+  ASSERT_EQ_U64(st.active_rows, 130ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+  nbase_rel_table_close(tbl);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats(tbl, t0 + 700, &st);
+  ASSERT_EQ_U64(st.active_rows, 130ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "r_000", t0 + 700, &got), NBASE_OK);
+  nbase_rel_row_free(&got);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
+void test_rel_table_run(void) {
+  RUN_TEST(test_rel_table_crud_cas_atomic_inc);
+  RUN_TEST(test_rel_table_ttl_and_sweep);
+  RUN_TEST(test_rel_table_query_rehash_and_persistence);
+}

@@ -79,6 +79,7 @@ add_library(nbase_obj OBJECT
   src/json.c
   src/http_server.c
   src/nbase.c
+  src/rel_table.c
   src/partitioned.c
   src/clustered.c
 )
@@ -145,6 +146,7 @@ if(NBASE_BUILD_TESTS)
     tests/test_wiki_search.c
     tests/test_lsh.c
     tests/test_json.c
+    tests/test_rel_table.c
     tests/test_server.c
     tests/test_concurrency.c
   )
