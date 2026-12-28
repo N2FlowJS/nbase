@@ -30,6 +30,7 @@ static inline bool nbase_sock_again(void) {
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include "nbase_mem.h"
 #include <netinet/in.h>
 #include <poll.h>
 #include <strings.h>
@@ -49,6 +50,7 @@ static inline bool nbase_sock_again(void) {
 #endif
 #include <ctype.h>
 #include <errno.h>
+#include "nbase_mem.h"
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
@@ -1053,6 +1055,9 @@ static void handle_metrics(const http_conn_t *c) {
   uint64_t p95 = 0ULL;
   uint64_t p99 = 0ULL;
   compute_latency_percentiles(srv, &p50, &p95, &p99);
+  nbase_mem_info_t minfo;
+  bool has_mem = nbase_mem_probe(&minfo);
+  int mpress = has_mem ? nbase_mem_pressure_level(&minfo) : 0;
 
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
@@ -1105,7 +1110,16 @@ static void handle_metrics(const http_conn_t *c) {
       "nbase_cache_hits_total %llu\n"
       "# HELP nbase_cache_misses_total Cumulative query cache misses\n"
       "# TYPE nbase_cache_misses_total counter\n"
-      "nbase_cache_misses_total %llu\n",
+      "nbase_cache_misses_total %llu\n"
+      "# HELP nbase_host_memory_total_bytes Effective host/cgroup total RAM in bytes\n"
+      "# TYPE nbase_host_memory_total_bytes gauge\n"
+      "nbase_host_memory_total_bytes %llu\n"
+      "# HELP nbase_host_memory_available_bytes Effective host/cgroup available RAM in bytes\n"
+      "# TYPE nbase_host_memory_available_bytes gauge\n"
+      "nbase_host_memory_available_bytes %llu\n"
+      "# HELP nbase_host_memory_pressure Host memory pressure tier (0=normal, 1=elevated, 2=critical)\n"
+      "# TYPE nbase_host_memory_pressure gauge\n"
+      "nbase_host_memory_pressure %d\n",
       (unsigned long long)reqs,
       (unsigned long long)errs,
       (unsigned long long)searches,
@@ -1121,7 +1135,10 @@ static void handle_metrics(const http_conn_t *c) {
       (unsigned long long)db_st.memory_bytes,
       db_st.cache_entries,
       (unsigned long long)db_st.cache_hits,
-      (unsigned long long)db_st.cache_misses);
+      (unsigned long long)db_st.cache_misses,
+      (unsigned long long)(has_mem ? minfo.total_bytes : 0ULL),
+      (unsigned long long)(has_mem ? minfo.available_bytes : 0ULL),
+      mpress);
   if (sb.oom || !sb.data) {
     send_error_json(c, 500, "out of memory");
   } else {
@@ -1142,6 +1159,9 @@ static void handle_stats(const http_conn_t *c) {
   uint64_t p95 = 0ULL;
   uint64_t p99 = 0ULL;
   compute_latency_percentiles(c->srv, &p50, &p95, &p99);
+  nbase_mem_info_t minfo;
+  bool has_mem = nbase_mem_probe(&minfo);
+  int mpress = has_mem ? nbase_mem_pressure_level(&minfo) : 0;
 
   nbase_sbuf_t sb;
   nbase_sbuf_init(&sb);
@@ -1153,7 +1173,8 @@ static void handle_stats(const http_conn_t *c) {
       "\"hnsw_active_nodes\":%llu,\"hnsw_deleted_nodes\":%llu,\"hnsw_ef_construction\":%u,\"text_docs\":%llu,"
       "\"memory_bytes\":%llu,\"cache_capacity\":%u,\"cache_entries\":%u,"
       "\"cache_hits\":%llu,\"cache_misses\":%llu,"
-      "\"search_p50_us\":%llu,\"search_p95_us\":%llu,\"search_p99_us\":%llu}",
+      "\"search_p50_us\":%llu,\"search_p95_us\":%llu,\"search_p99_us\":%llu,"
+      "\"host_memory_total_bytes\":%llu,\"host_memory_available_bytes\":%llu,\"host_memory_pressure\":%d}",
       st_val.dim,
       metric_name_str(st_val.metric),
       (unsigned long long)st_val.active_vectors,
@@ -1173,7 +1194,10 @@ static void handle_stats(const http_conn_t *c) {
       (unsigned long long)st_val.cache_misses,
       (unsigned long long)p50,
       (unsigned long long)p95,
-      (unsigned long long)p99);
+      (unsigned long long)p99,
+      (unsigned long long)(has_mem ? minfo.total_bytes : 0ULL),
+      (unsigned long long)(has_mem ? minfo.available_bytes : 0ULL),
+      mpress);
   send_sbuf_json(c, 200, &sb);
   nbase_sbuf_free(&sb);
 }

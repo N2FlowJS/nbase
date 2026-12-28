@@ -824,6 +824,9 @@ static void test_http_server_batch_delete_and_telemetry(void) {
   ASSERT_TRUE(strstr(r.body, "\"memory_bytes\":") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"search_p95_us\":") != NULL);
   ASSERT_TRUE(strstr(r.body, "\"active_vectors\":1") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"host_memory_total_bytes\":") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"host_memory_available_bytes\":") != NULL);
+  ASSERT_TRUE(strstr(r.body, "\"host_memory_pressure\":") != NULL);
   free(r.body);
 
   ASSERT_TRUE(http_req(port, "GET", "/metrics", NULL, NULL, &r));
@@ -832,6 +835,9 @@ static void test_http_server_batch_delete_and_telemetry(void) {
   ASSERT_TRUE(strstr(r.body, "nbase_search_latency_p95_microseconds ") != NULL);
   ASSERT_TRUE(strstr(r.body, "nbase_search_latency_p99_microseconds ") != NULL);
   ASSERT_TRUE(strstr(r.body, "nbase_memory_bytes ") != NULL);
+  ASSERT_TRUE(strstr(r.body, "nbase_host_memory_total_bytes ") != NULL);
+  ASSERT_TRUE(strstr(r.body, "nbase_host_memory_available_bytes ") != NULL);
+  ASSERT_TRUE(strstr(r.body, "nbase_host_memory_pressure ") != NULL);
   free(r.body);
 
   nbase_http_server_stop(srv);
