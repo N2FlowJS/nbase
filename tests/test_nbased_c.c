@@ -187,6 +187,16 @@ static void test_nbased_studio_and_collections(const char *bin, const char *stud
   free(r.body);
   CHECK(stop_nbased(pid) == 0);
 
+  /* --no-auto-memory disables auto query cache allocation */
+  port = 0U;
+  char *argv3[] = {(char *)bin, "--port", "0", "--dim", "3", "--no-auto-memory", "--api-key", "secret", NULL};
+  pid = spawn_nbased(bin, argv3, &port);
+  CHECK(pid > 0 && port > 0U);
+  CHECK(http_do(port, "GET", "/stats", "secret", NULL, &r) && r.status == 200);
+  CHECK(strstr(r.body, "\"cache_capacity\":0") != NULL);
+  free(r.body);
+  CHECK(stop_nbased(pid) == 0);
+
   rm_rf(dir);
 }
 
@@ -232,6 +242,23 @@ static void test_nbased_invalid_flags(const char *bin) {
   run_expect_fail(bin, "--auto-compact-tombstones abc", "Invalid --auto-compact-tombstones");
   run_expect_fail(bin, "--host \"\"", "Invalid --host");
   run_expect_fail(bin, "--unknown-flag 1", "Unknown option");
+
+  /* Environment variable validation for RAM auto-tuning */
+  setenv("NBASE_AUTO_MEMORY", "maybe", 1);
+  run_expect_fail(bin, "--port 0", "Invalid NBASE_AUTO_MEMORY");
+  unsetenv("NBASE_AUTO_MEMORY");
+
+  setenv("NBASE_MEMORY_BUDGET_PCT", "95", 1);
+  run_expect_fail(bin, "--port 0", "Invalid NBASE_MEMORY_BUDGET_PCT");
+  unsetenv("NBASE_MEMORY_BUDGET_PCT");
+
+  setenv("NBASE_WAL_CHECKPOINT_MB", "2048", 1);
+  run_expect_fail(bin, "--port 0", "Invalid NBASE_WAL_CHECKPOINT_MB");
+  unsetenv("NBASE_WAL_CHECKPOINT_MB");
+
+  setenv("NBASE_AUTO_COMPACT_TOMBSTONES", "-1", 1);
+  run_expect_fail(bin, "--port 0", "Invalid NBASE_AUTO_COMPACT_TOMBSTONES");
+  unsetenv("NBASE_AUTO_COMPACT_TOMBSTONES");
 }
 
 static void test_nbase_mem_auto_tuning(void) {
@@ -300,6 +327,7 @@ static void test_nbase_mem_auto_tuning(void) {
 
   /* Runtime memory pressure tiers */
   nbase_mem_info_t crit = {512ULL * mib, 96ULL * mib, 0ULL, true};
+  nbase_mem_info_t zero_avail = {512ULL * mib, 0ULL, 512ULL * mib, true};
   nbase_mem_info_t b128 = {512ULL * mib, 128ULL * mib, 0ULL, true};
   nbase_mem_info_t b256 = {512ULL * mib, 256ULL * mib, 0ULL, true};
   nbase_mem_info_t unavail = {0ULL, 0ULL, 0ULL, false};
@@ -308,8 +336,22 @@ static void test_nbase_mem_auto_tuning(void) {
   CHECK(nbase_mem_pressure_level(&low) == 1);
   CHECK(nbase_mem_pressure_level(&b128) == 1);
   CHECK(nbase_mem_pressure_level(&crit) == 2);
+  CHECK(nbase_mem_pressure_level(&zero_avail) == 2);
   CHECK(nbase_mem_pressure_level(&unavail) == 0);
   CHECK(nbase_mem_pressure_level(NULL) == 0);
+
+  nbase_mem_plan_t p_zero = nbase_mem_plan_compute(&zero_avail, 128U, 70U);
+  CHECK(p_zero.low_memory);
+  CHECK(p_zero.cache_size == 0U);
+  CHECK(p_zero.max_active_collections == 1U);
+  CHECK(p_zero.wal_checkpoint_mb == 1U);
+  CHECK(p_zero.auto_compact_tombstones == 500U);
+
+  nbase_mem_plan_t p_unavail = nbase_mem_plan_compute(&unavail, 128U, 70U);
+  CHECK(!p_unavail.low_memory);
+  CHECK(p_unavail.cache_size == 0U);
+  CHECK(p_unavail.max_active_collections == 0U);
+  CHECK(p_unavail.wal_checkpoint_mb == 4U);
 
   /* Live host probe sanity */
   nbase_mem_info_t real_info;

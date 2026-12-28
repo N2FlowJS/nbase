@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Zero-Available-RAM Classification in `nbase_mem.h` (`src/nbase_mem.h`, `tests/test_nbased_c.c`)**: Treat `available_bytes == 0` with `total_bytes > 0` (exhausted host or cgroup memory headroom) as critical low-memory pressure (`level 2`, `low_memory = true`, `cache_size = 0`, `wal_checkpoint_mb = 1`) instead of falling back to `total_bytes`; added unit, `--no-auto-memory`, and env-var (`NBASE_AUTO_MEMORY`, `NBASE_MEMORY_BUDGET_PCT`, `NBASE_WAL_CHECKPOINT_MB`, `NBASE_AUTO_COMPACT_TOMBSTONES`) validation tests in `test_nbased_c.c`.
+
 ### Added
 - **Host/Cgroup Memory Telemetry on `GET /stats` & `GET /metrics` (`src/http_server.c`, `tests/test_server.c`)**: Expose additive `host_memory_total_bytes`, `host_memory_available_bytes`, and `host_memory_pressure` fields in `GET /stats` plus `nbase_host_memory_total_bytes`, `nbase_host_memory_available_bytes`, and `nbase_host_memory_pressure` gauges in `GET /metrics` using `nbase_mem.h` without altering public C ABI.
 - **Dynamic Runtime Memory-Pressure Adaptation in `nbased` (`src/nbase_mem.h`, `apps/nbased.c`, `tests/test_nbased_c.c`)**: Added `nbase_mem_pressure_level()` (`0`=normal `>=256 MiB`, `1`=elevated `128..255 MiB`, `2`=critical `<128 MiB`) and periodic live `nbase_mem_probe()` inside `nbased`'s 60s maintenance tick to dynamically resize the query cache (`nbase_cache_configure()`) and tighten auto-checkpoint (`256 KiB` / `64 KiB`) and auto-compact (`100` / `10` tombstones) thresholds under memory pressure when not explicitly overridden.

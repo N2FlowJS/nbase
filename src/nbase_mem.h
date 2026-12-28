@@ -306,11 +306,7 @@ static inline nbase_mem_plan_t nbase_mem_plan_compute(
   }
   plan.budget_pct = budget_pct;
 
-  uint64_t avail = 0ULL;
-  if (info && info->available) {
-    avail = (info->available_bytes > 0ULL) ? info->available_bytes : info->total_bytes;
-  }
-  if (avail == 0ULL) {
+  if (!info || !info->available || info->total_bytes == 0ULL) {
     /* Safe conservative defaults if OS probe is unavailable. */
     plan.cache_size = 0U;
     plan.max_active_collections = 0U;
@@ -321,6 +317,8 @@ static inline nbase_mem_plan_t nbase_mem_plan_compute(
     plan.auto_compact_tombstones = 1000U;
     return plan;
   }
+
+  uint64_t avail = info->available_bytes;
 
   plan.budget_bytes = (avail / 100ULL) * (uint64_t)budget_pct +
                       ((avail % 100ULL) * (uint64_t)budget_pct) / 100ULL;
@@ -389,11 +387,11 @@ static inline nbase_mem_plan_t nbase_mem_plan_compute(
 /* 0 = normal (>=256 MiB), 1 = elevated (128..255 MiB), 2 = critical (<128 MiB). */
 static inline int nbase_mem_pressure_level(const nbase_mem_info_t *info) {
   const uint64_t mib = 1024ULL * 1024ULL;
-  if (!info || !info->available) {
+  if (!info || !info->available || info->total_bytes == 0ULL) {
     return 0;
   }
-  uint64_t avail = (info->available_bytes > 0ULL) ? info->available_bytes : info->total_bytes;
-  if (avail == 0ULL || avail >= 256ULL * mib) {
+  uint64_t avail = info->available_bytes;
+  if (avail >= 256ULL * mib) {
     return 0;
   }
   if (avail < 128ULL * mib) {
