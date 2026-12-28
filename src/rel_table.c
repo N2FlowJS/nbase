@@ -169,23 +169,29 @@ static uint64_t rel_compute_row_heap_bytes(const char *pk, const rel_stored_fiel
   return b;
 }
 
-static bool rel_hash_rehash(nbase_rel_table_t *tbl, uint32_t new_cap) {
-  uint32_t *slots = (uint32_t *)malloc((size_t)new_cap * sizeof(uint32_t));
-  if (!slots) return false;
-  for (uint32_t i = 0U; i < new_cap; i++) {
+static void rel_hash_fill_slots(const nbase_rel_table_t *tbl, uint32_t *slots, uint32_t cap) {
+  for (uint32_t i = 0U; i < cap; i++) {
     slots[i] = REL_HASH_EMPTY;
   }
-  uint32_t mask = new_cap - 1U;
-  uint32_t used = 0U;
+  uint32_t mask = cap - 1U;
   for (uint32_t r = 0U; r < tbl->row_count; r++) {
-    rel_row_slot_t *row = &tbl->rows[r];
+    const rel_row_slot_t *row = &tbl->rows[r];
     if (row->state != NBASE_SLOT_ACTIVE || !row->pk) continue;
     uint32_t pos = (uint32_t)(row->hash & mask);
     while (slots[pos] != REL_HASH_EMPTY) {
       pos = (pos + 1U) & mask;
     }
     slots[pos] = r;
-    used++;
+  }
+}
+
+static bool rel_hash_rehash(nbase_rel_table_t *tbl, uint32_t new_cap) {
+  uint32_t *slots = (uint32_t *)malloc((size_t)new_cap * sizeof(uint32_t));
+  if (!slots) return false;
+  rel_hash_fill_slots(tbl, slots, new_cap);
+  uint32_t used = 0U;
+  for (uint32_t r = 0U; r < tbl->row_count; r++) {
+    if (tbl->rows[r].state == NBASE_SLOT_ACTIVE && tbl->rows[r].pk) used++;
   }
   free(tbl->hash_slots);
   tbl->hash_slots = slots;
@@ -193,6 +199,17 @@ static bool rel_hash_rehash(nbase_rel_table_t *tbl, uint32_t new_cap) {
   tbl->hash_used = used;
   tbl->hash_tombs = 0U;
   return true;
+}
+
+static void rel_hash_rebuild_in_place(nbase_rel_table_t *tbl) {
+  if (!tbl->hash_slots || tbl->hash_cap == 0U) return;
+  rel_hash_fill_slots(tbl, tbl->hash_slots, tbl->hash_cap);
+  uint32_t used = 0U;
+  for (uint32_t r = 0U; r < tbl->row_count; r++) {
+    if (tbl->rows[r].state == NBASE_SLOT_ACTIVE && tbl->rows[r].pk) used++;
+  }
+  tbl->hash_used = used;
+  tbl->hash_tombs = 0U;
 }
 
 static uint32_t rel_hash_find(const nbase_rel_table_t *tbl, const char *pk, uint64_t h, uint32_t *out_insert_pos) {
@@ -715,10 +732,13 @@ static nbase_status_t rel_open_and_replay_wal(nbase_rel_table_t *tbl) {
     memcpy(wh.magic, REL_WAL_MAGIC, 8U);
     wh.version = REL_FORMAT_VER;
     wh.header_crc32 = nbase_crc32(&wh, offsetof(rel_wal_hdr_t, header_crc32));
-    if (nbase_write_all_fd(fd, &wh, sizeof(wh)) != NBASE_OK ||
+    if (atomic_load_explicit(&g_rel_wal_append_fail, memory_order_acquire) ||
+        nbase_write_all_fd(fd, &wh, sizeof(wh)) != NBASE_OK ||
         nbase_fsync_fd(fd) != 0 ||
         nbase_fsync_parent_dir(tbl->wal_path) != 0) {
+      (void)nbase_rollback_fd(fd, 0);
       close(fd);
+      (void)remove(tbl->wal_path);
       return NBASE_ERR_IO;
     }
     tbl->wal_fd = fd;
@@ -1488,7 +1508,11 @@ nbase_status_t nbase_rel_table_compact(nbase_rel_table_t *tbl, int64_t now_ms) {
   while ((uint64_t)desired_hash * 7ULL <= (uint64_t)w * 10ULL && desired_hash < (1U << 30)) {
     desired_hash *= 2U;
   }
-  nbase_status_t st = rel_hash_rehash(tbl, desired_hash) ? NBASE_OK : NBASE_ERR_NOMEM;
+  nbase_status_t st = NBASE_OK;
+  if (!rel_hash_rehash(tbl, desired_hash)) {
+    rel_hash_rebuild_in_place(tbl);
+    st = NBASE_ERR_NOMEM;
+  }
   if (st == NBASE_OK && tbl->snap_path) {
     st = rel_write_snapshot_and_truncate_wal_locked(tbl, now_ms);
   }

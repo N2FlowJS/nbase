@@ -644,6 +644,44 @@ static void test_rel_table_upsert_delete_wal_failure(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_init_wal_failure_cleanup(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+
+  /* Simulated I/O failure during brand-new table.nbwt header write must not leave a corrupt 0B/partial file. */
+  nbase_rel_table_test_set_wal_append_fail(true);
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_ERR_IO);
+  ASSERT_TRUE(tbl == NULL);
+  nbase_rel_table_test_set_wal_append_fail(false);
+
+  struct stat wal_chk;
+  ASSERT_TRUE(stat(wal_path, &wal_chk) != 0);
+
+  /* Subsequent open recovers cleanly without NBASE_ERR_CORRUPT and persists writes. */
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 77LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k_ok", f, 1U, NULL, 7000000LL, NULL), NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k_ok", 7000000LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 77LL);
+  nbase_rel_row_free(&row);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
@@ -653,4 +691,5 @@ void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_compact_disk_headroom_guard);
   RUN_TEST(test_rel_table_sweep_preserves_rows_on_wal_failure);
   RUN_TEST(test_rel_table_upsert_delete_wal_failure);
+  RUN_TEST(test_rel_table_init_wal_failure_cleanup);
 }

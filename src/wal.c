@@ -123,7 +123,9 @@ nbase_status_t nbase_wal_open(const char *wal_path, nbase_wal_t **out_wal) {
   if (st_buf.st_size == 0) {
     nbase_status_t st = wal_write_header(wal);
     if (st != NBASE_OK || nbase_fsync_parent_dir(wal_path) != 0) {
+      (void)nbase_rollback_fd(wal->fd, 0);
       nbase_wal_close(wal);
+      (void)remove(wal_path);
       return (st != NBASE_OK) ? st : NBASE_ERR_IO;
     }
   } else {
