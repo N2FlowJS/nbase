@@ -1372,6 +1372,13 @@ static nbase_status_t rel_write_snapshot_and_truncate_wal_locked(nbase_rel_table
     payload_sz += rel_row_encoded_size(r->pk, r->created_ms, r->updated_ms, r->expires_at_ms, r->fields, r->field_count);
     live++;
   }
+  uint64_t need_bytes = (uint64_t)sizeof(rel_snap_hdr_t) + (uint64_t)payload_sz;
+  uint64_t margin = need_bytes / 10ULL;
+  if (margin < 65536ULL) margin = 65536ULL;
+  uint64_t req_bytes = (need_bytes > UINT64_MAX - margin) ? UINT64_MAX : (need_bytes + margin);
+  nbase_status_t sp_st = nbase_check_disk_space(tbl->dir_path, req_bytes);
+  if (sp_st != NBASE_OK) return sp_st;
+
   uint8_t *buf = payload_sz > 0U ? (uint8_t *)malloc(payload_sz) : NULL;
   if (payload_sz > 0U && !buf) return NBASE_ERR_NOMEM;
   size_t off = 0U;

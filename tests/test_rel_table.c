@@ -1,4 +1,5 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 #include "rel_table.h"
 
 #include <stdio.h>
@@ -320,9 +321,50 @@ static void test_rel_table_partial_wal_recovery_and_append(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_disk_headroom_guard(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 4000000LL;
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 10LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_checkpoint(tbl), NBASE_OK);
+
+  f[0].value.as.i64 = 20LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k2", f, 1U, NULL, t0 + 1, NULL), NBASE_OK);
+
+  nbase_test_set_disk_free_override(true, 1024ULL);
+  ASSERT_STATUS(nbase_rel_table_checkpoint(tbl), NBASE_ERR_IO);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  char tmp_path[300];
+  snprintf(tmp_path, sizeof(tmp_path), "%s/table.nbt.tmp", dir);
+  struct stat st_chk;
+  ASSERT_TRUE(stat(tmp_path, &st_chk) != 0);
+
+  nbase_rel_table_close(tbl);
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t0 + 2, &st);
+  ASSERT_EQ_U64(st.active_rows, 2ULL); /* k1 from snapshot + k2 preserved in WAL */
+  ASSERT_STATUS(nbase_rel_table_checkpoint(tbl), NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
   RUN_TEST(test_rel_table_query_rehash_and_persistence);
   RUN_TEST(test_rel_table_partial_wal_recovery_and_append);
+  RUN_TEST(test_rel_table_disk_headroom_guard);
 }
