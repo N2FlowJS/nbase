@@ -456,11 +456,11 @@ static inline bool nbase_updater_check_tag(
     char fb_tag[64] = {0};
     if (use_latest && nbase_upd_winhttp_resolve_latest_tag(eff_repo, fb_tag, sizeof(fb_tag))) {
       const char *ver = (fb_tag[0] == 'v' || fb_tag[0] == 'V') ? (fb_tag + 1) : fb_tag;
-      snprintf(out->latest, sizeof(out->latest), "%s", ver);
+      snprintf(out->latest, sizeof(out->latest), "%.31s", ver);
       snprintf(out->release_url, sizeof(out->release_url),
                "https://github.com/%s/releases/tag/%s", eff_repo, fb_tag);
       out->update_available = (nbase_upd_cmp_semver(out->latest, out->current) > 0);
-      snprintf(out->asset_name, sizeof(out->asset_name), "nbase-%s-Windows-x86_64-setup.exe", ver);
+      snprintf(out->asset_name, sizeof(out->asset_name), "nbase-%.63s-Windows-x86_64-setup.exe", ver);
       snprintf(out->download_url, sizeof(out->download_url),
                "https://github.com/%s/releases/download/%s/%s", eff_repo, fb_tag, out->asset_name);
       snprintf(out->checksums_url, sizeof(out->checksums_url),
@@ -511,7 +511,7 @@ static inline bool nbase_updater_check_tag(
   }
 
   const char *ver = (jtag->str[0] == 'v' || jtag->str[0] == 'V') ? (jtag->str + 1) : jtag->str;
-  snprintf(out->latest, sizeof(out->latest), "%s", ver);
+  snprintf(out->latest, sizeof(out->latest), "%.31s", ver);
   out->update_available = (nbase_upd_cmp_semver(out->latest, out->current) > 0);
 
   const nbase_json_t *jhtml = nbase_json_obj_get(root, "html_url");

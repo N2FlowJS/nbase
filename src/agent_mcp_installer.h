@@ -103,9 +103,9 @@ static inline void nbase_mcpi_resolve_command(char *out, size_t out_cap) {
   const char *local_app = getenv("LOCALAPPDATA");
   if (local_app && local_app[0] != '\0') {
     char cand[1024];
-    snprintf(cand, sizeof(cand), "%s\\nbase\\bin\\nbase-mcp.exe", local_app);
-    if (nbase_mcpi_file_exists(cand)) {
-      snprintf(out, out_cap, "%s", cand);
+    int n = snprintf(cand, sizeof(cand), "%s\\nbase\\bin\\nbase-mcp.exe", local_app);
+    if (n > 0 && (size_t)n < sizeof(cand) && (size_t)n < out_cap && nbase_mcpi_file_exists(cand)) {
+      memcpy(out, cand, (size_t)n + 1U);
       return;
     }
   }
@@ -115,8 +115,8 @@ static inline void nbase_mcpi_resolve_command(char *out, size_t out_cap) {
   if (home && home[0] != '\0') {
     char cand[512];
     int n = snprintf(cand, sizeof(cand), "%s/.local/bin/nbase-mcp", home);
-    if (n > 0 && (size_t)n < sizeof(cand) && nbase_mcpi_file_exists(cand)) {
-      snprintf(out, out_cap, "%s", cand);
+    if (n > 0 && (size_t)n < sizeof(cand) && (size_t)n < out_cap && nbase_mcpi_file_exists(cand)) {
+      memcpy(out, cand, (size_t)n + 1U);
       return;
     }
   }

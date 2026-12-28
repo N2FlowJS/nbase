@@ -10,6 +10,10 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+typedef SOCKET nb_sock_t;
+typedef int nb_socklen_t;
+typedef int nb_iolen_t;
+#define NB_INVALID_SOCK INVALID_SOCKET
 #define nb_close(s) closesocket(s)
 #else
 #include <arpa/inet.h>
@@ -17,6 +21,10 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
+typedef int nb_sock_t;
+typedef socklen_t nb_socklen_t;
+typedef size_t nb_iolen_t;
+#define NB_INVALID_SOCK (-1)
 #define nb_close(s) close(s)
 #endif
 
@@ -191,20 +199,20 @@ static char *http_call(const char *method, const char *path, const char *body, i
   hints.ai_socktype = SOCK_STREAM;
   if (getaddrinfo(g_host, port_s, &hints, &res) != 0) return NULL;
 
-  int fd = -1;
+  nb_sock_t fd = NB_INVALID_SOCK;
   for (struct addrinfo *it = res; it; it = it->ai_next) {
-    fd = (int)socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-    if (fd < 0) continue;
+    fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (fd == NB_INVALID_SOCK) continue;
 #ifndef _WIN32
     struct timeval tv = {10, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 #endif
-    if (connect(fd, it->ai_addr, it->ai_addrlen) == 0) break;
+    if (connect(fd, it->ai_addr, (nb_socklen_t)it->ai_addrlen) == 0) break;
     nb_close(fd);
-    fd = -1;
+    fd = NB_INVALID_SOCK;
   }
   freeaddrinfo(res);
-  if (fd < 0) return NULL;
+  if (fd == NB_INVALID_SOCK) return NULL;
 
   size_t blen = body ? strlen(body) : 0;
   char hdr[1024];
@@ -220,8 +228,8 @@ static char *http_call(const char *method, const char *path, const char *body, i
       g_api_key[0] ? "Authorization: Bearer " : "",
       g_api_key[0] ? g_api_key : "",
       g_api_key[0] ? "\r\n" : "");
-  (void)send(fd, hdr, (size_t)hlen, 0);
-  if (blen > 0) (void)send(fd, body, blen, 0);
+  (void)send(fd, hdr, (nb_iolen_t)(hlen > 0 ? hlen : 0), 0);
+  if (blen > 0) (void)send(fd, body, (nb_iolen_t)blen, 0);
 
   size_t cap = 8192, len = 0;
   char *raw = (char *)malloc(cap);
@@ -235,7 +243,8 @@ static char *http_call(const char *method, const char *path, const char *body, i
       raw = tmp;
       cap = nc;
     }
-    int n = (int)recv(fd, raw + len, cap - len - 1, 0);
+    size_t avail = (cap - len - 1U > 65536U) ? 65536U : (cap - len - 1U);
+    int n = (int)recv(fd, raw + len, (nb_iolen_t)avail, 0);
     if (n <= 0) break;
     len += (size_t)n;
   }
