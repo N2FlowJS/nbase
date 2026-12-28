@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 
+#include "../../studio_cli.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
 
@@ -87,7 +88,17 @@ inline void refresh(State &s) {
             continue;
           }
         }
-        std::string nbv_path = s.data_dir + "\\collections\\" + fd.cFileName + "\\vectors.nbv";
+        const std::string col_full = s.data_dir + "\\collections\\" + fd.cFileName;
+        nbase_studio_cli::RelTableHeaderInfo rel;
+        if (nbase_studio_cli::inspect_rel_table_dir(col_full, rel)) {
+          char row[256];
+          const double tmb = static_cast<double>(rel.size_bytes) / (1024.0 * 1024.0);
+          std::snprintf(row, sizeof(row), "%-14s |  table (dim: 0) |  %8llu rows |  %.1f MB",
+                        fd.cFileName, static_cast<unsigned long long>(rel.active_rows), tmb);
+          SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
+          continue;
+        }
+        std::string nbv_path = col_full + "\\vectors.nbv";
         FILE *fp = std::fopen(nbv_path.c_str(), "rb");
         NbvHeaderLite hdr;
         std::memset(&hdr, 0, sizeof(hdr));

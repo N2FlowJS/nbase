@@ -1,0 +1,217 @@
+#include "studio_cli.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#ifdef _WIN32
+#include <direct.h>
+#define nb_mkdir(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define nb_mkdir(p) mkdir(p, 0755)
+#endif
+
+#define CHECK(cond)                                                          \
+  do {                                                                       \
+    if (!(cond)) {                                                           \
+      std::fprintf(stderr, "CHECK FAILED (%s:%d): %s\n", __FILE__, __LINE__, \
+                   #cond);                                                   \
+      std::abort();                                                          \
+    }                                                                        \
+  } while (0)
+
+static void write_rel_snap(const std::string &path, uint64_t active_rows) {
+#pragma pack(push, 1)
+  struct RelSnapHdr {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t reserved;
+    uint64_t active_rows;
+    uint64_t payload_bytes;
+    uint32_t payload_crc32;
+    uint32_t header_crc32;
+  };
+#pragma pack(pop)
+  RelSnapHdr hdr;
+  std::memset(&hdr, 0, sizeof(hdr));
+  std::memcpy(hdr.magic, "NBASETB1", 8);
+  hdr.version = 1U;
+  hdr.active_rows = active_rows;
+  FILE *fp = std::fopen(path.c_str(), "wb");
+  CHECK(fp != nullptr);
+  CHECK(std::fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  std::fclose(fp);
+}
+
+static void write_nbv_hdr(const std::string &path, uint32_t dim, uint32_t metric,
+                          uint64_t slots, uint64_t active) {
+  struct NbvHdr {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t dim;
+    uint32_t metric;
+    uint32_t flags;
+    uint64_t slot_count;
+    uint64_t active_count;
+  };
+  NbvHdr hdr;
+  std::memset(&hdr, 0, sizeof(hdr));
+  std::memcpy(hdr.magic, "NBASEVC1", 8);
+  hdr.version = 1U;
+  hdr.dim = dim;
+  hdr.metric = metric;
+  hdr.slot_count = slots;
+  hdr.active_count = active;
+  FILE *fp = std::fopen(path.c_str(), "wb");
+  CHECK(fp != nullptr);
+  CHECK(std::fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  std::fclose(fp);
+}
+
+static void test_parse_valid_and_flags() {
+  char p0[] = "nbase-studio";
+  char p1[] = "--data-dir";
+  char p2[] = "/tmp/nb_data";
+  char p3[] = "--port";
+  char p4[] = "2307";
+  char p5[] = "--dim";
+  char p6[] = "384";
+  char p7[] = "--dump-status";
+  char *argv[] = {p0, p1, p2, p3, p4, p5, p6, p7};
+
+  nbase_studio_cli::StudioCliOptions opts;
+  std::string err;
+  CHECK(nbase_studio_cli::parse_studio_args(8, argv, "./default", opts, err));
+  CHECK(err.empty());
+  CHECK(opts.data_dir == "/tmp/nb_data");
+  CHECK(opts.port == 2307U);
+  CHECK(opts.dim == 384U);
+  CHECK(opts.dump_status);
+  CHECK(!opts.show_help);
+  CHECK(!opts.show_version);
+
+  char h1[] = "--help";
+  char *hargv[] = {p0, h1};
+  CHECK(nbase_studio_cli::parse_studio_args(2, hargv, "./default", opts, err));
+  CHECK(opts.show_help);
+  CHECK(opts.data_dir == "./default");
+  CHECK(opts.port == 1307U);
+  CHECK(opts.dim == 128U);
+
+  char v1[] = "-v";
+  char *vargv[] = {p0, v1};
+  CHECK(nbase_studio_cli::parse_studio_args(2, vargv, "./default", opts, err));
+  CHECK(opts.show_version);
+}
+
+static void test_parse_rejections() {
+  nbase_studio_cli::StudioCliOptions opts;
+  std::string err;
+  char p0[] = "nbase-studio";
+
+  const char *bad_ports[] = {"0", "65536", "abc", "80x", "-1"};
+  for (const char *bp : bad_ports) {
+    char fl[] = "--port";
+    char val[32];
+    std::snprintf(val, sizeof(val), "%s", bp);
+    char *argv[] = {p0, fl, val};
+    CHECK(!nbase_studio_cli::parse_studio_args(3, argv, "./d", opts, err));
+    CHECK(err.find("Invalid --port") != std::string::npos);
+  }
+
+  const char *bad_dims[] = {"0", "65537", "nope", "12a"};
+  for (const char *bd : bad_dims) {
+    char fl[] = "--dim";
+    char val[32];
+    std::snprintf(val, sizeof(val), "%s", bd);
+    char *argv[] = {p0, fl, val};
+    CHECK(!nbase_studio_cli::parse_studio_args(3, argv, "./d", opts, err));
+    CHECK(err.find("Invalid --dim") != std::string::npos);
+  }
+
+  char mp[] = "--port";
+  char *mp_argv[] = {p0, mp};
+  CHECK(!nbase_studio_cli::parse_studio_args(2, mp_argv, "./d", opts, err));
+  CHECK(err.find("Missing value for --port") != std::string::npos);
+
+  char md[] = "--dim";
+  char *md_argv[] = {p0, md};
+  CHECK(!nbase_studio_cli::parse_studio_args(2, md_argv, "./d", opts, err));
+  CHECK(err.find("Missing value for --dim") != std::string::npos);
+
+  char mdd[] = "--data-dir";
+  char *mdd_argv[] = {p0, mdd};
+  CHECK(!nbase_studio_cli::parse_studio_args(2, mdd_argv, "./d", opts, err));
+  CHECK(err.find("Missing value for --data-dir") != std::string::npos);
+
+  char edd[] = "";
+  char *edd_argv[] = {p0, mdd, edd};
+  CHECK(!nbase_studio_cli::parse_studio_args(3, edd_argv, "./d", opts, err));
+  CHECK(err.find("Empty --data-dir") != std::string::npos);
+
+  char unk[] = "--bogus";
+  char *unk_argv[] = {p0, unk};
+  CHECK(!nbase_studio_cli::parse_studio_args(2, unk_argv, "./d", opts, err));
+  CHECK(err.find("Unknown option") != std::string::npos);
+}
+
+static void test_dir_inspection_and_json() {
+#ifdef _WIN32
+  std::string base = ".\\nb_studio_cli_test_dir";
+  const char sep = '\\';
+#else
+  std::string base = "/tmp/nb_studio_cli_test_dir";
+  const char sep = '/';
+#endif
+  (void)nb_mkdir(base.c_str());
+  std::string cols = base + sep + "collections";
+  (void)nb_mkdir(cols.c_str());
+  std::string vec_col = cols + sep + "docs_vec";
+  std::string tbl_col = cols + sep + "kv_state";
+  (void)nb_mkdir(vec_col.c_str());
+  (void)nb_mkdir(tbl_col.c_str());
+
+  write_nbv_hdr(base + sep + "vectors.nbv", 64U, NBASE_METRIC_COSINE, 100ULL, 42ULL);
+  write_nbv_hdr(vec_col + sep + "vectors.nbv", 384U, NBASE_METRIC_EUCLIDEAN, 20ULL, 15ULL);
+  write_rel_snap(tbl_col + sep + "table.nbt", 77ULL);
+
+  nbase_studio_cli::RelTableHeaderInfo rel;
+  CHECK(nbase_studio_cli::inspect_rel_table_dir(tbl_col, rel));
+  CHECK(rel.present && rel.has_snapshot && !rel.has_wal);
+  CHECK(rel.active_rows == 77ULL);
+
+  nbase_studio_cli::NbvHeaderInfo nbv;
+  CHECK(nbase_studio_cli::inspect_nbv_dir(vec_col, nbv));
+  CHECK(nbv.present && nbv.dim == 384U && nbv.active_count == 15ULL);
+
+  nbase_studio_cli::StudioCliOptions opts;
+  opts.port = 1308U;
+  opts.dim = 64U;
+  opts.data_dir = base + "\\\"quoted";
+  const std::string esc = nbase_studio_cli::build_status_json(opts);
+  CHECK(esc.find("\\\\\\\"quoted") != std::string::npos);
+
+  opts.data_dir = base;
+  const std::string json = nbase_studio_cli::build_status_json(opts);
+  CHECK(json.find("\"name\":\"nbase-studio\"") != std::string::npos);
+  CHECK(json.find("\"initialized\":true") != std::string::npos);
+  CHECK(json.find("\"vector_collections\":1") != std::string::npos);
+  CHECK(json.find("\"table_collections\":1") != std::string::npos);
+  CHECK(json.find("\"active\":42") != std::string::npos);
+  CHECK(json.find("\"metric\":\"cosine\"") != std::string::npos);
+
+  std::remove((tbl_col + sep + "table.nbt").c_str());
+  std::remove((vec_col + sep + "vectors.nbv").c_str());
+  std::remove((base + sep + "vectors.nbv").c_str());
+}
+
+int main() {
+  test_parse_valid_and_flags();
+  test_parse_rejections();
+  test_dir_inspection_and_json();
+  std::printf("test_studio_cli: ALL PASSED\n");
+  return 0;
+}

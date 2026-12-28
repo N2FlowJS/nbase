@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 
+#include "../studio_cli.hpp"
 #include "state.hpp"
 #include "tabs/collections_tab.hpp"
 #include "tabs/config_tab.hpp"
@@ -337,15 +338,28 @@ inline LRESULT CALLBACK splash_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 }
 
 inline int run(HINSTANCE hInst, int nCmdShow) {
-  uint16_t port = 1307U;
-  uint32_t dim = 128U;
   const char *appdata = std::getenv("LOCALAPPDATA");
-  g_state.data_dir = appdata ? (std::string(appdata) + "\\nbase\\data") : "nbase-data";
-  for (int i = 1; i + 1 < __argc; i++) {
-    if (std::strcmp(__argv[i], "--port") == 0) port = static_cast<uint16_t>(std::strtoul(__argv[++i], nullptr, 10));
-    else if (std::strcmp(__argv[i], "--dim") == 0) dim = static_cast<uint32_t>(std::strtoul(__argv[++i], nullptr, 10));
-    else if (std::strcmp(__argv[i], "--data-dir") == 0) g_state.data_dir = __argv[++i];
+  const std::string default_dir = appdata ? (std::string(appdata) + "\\nbase\\data") : "nbase-data";
+  nbase_studio_cli::StudioCliOptions cli_opts;
+  std::string cli_err;
+  if (!nbase_studio_cli::parse_studio_args(__argc, __argv, default_dir, cli_opts, cli_err)) {
+    std::fprintf(stderr, "nbase-studio: %s\n", cli_err.c_str());
+    return 1;
   }
+  if (cli_opts.show_help) {
+    nbase_studio_cli::print_usage(__argc > 0 ? __argv[0] : "nbase-studio");
+    return 0;
+  }
+  if (cli_opts.show_version) {
+    nbase_studio_cli::print_version();
+    return 0;
+  }
+  if (cli_opts.dump_status) {
+    return nbase_studio_cli::dump_status(cli_opts);
+  }
+  const uint16_t port = cli_opts.port;
+  const uint32_t dim = cli_opts.dim;
+  g_state.data_dir = cli_opts.data_dir;
   if (appdata) CreateDirectoryA((std::string(appdata) + "\\nbase").c_str(), nullptr);
   CreateDirectoryA(g_state.data_dir.c_str(), nullptr);
 

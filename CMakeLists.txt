@@ -380,6 +380,31 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
   elseif(NBASE_BUILD_DESKTOP AND ANDROID)
     message(STATUS "nbase-studio: skipped on Android target (desktop GTK3/Win32 only)")
   endif()
+
+  if(NBASE_BUILD_TESTS)
+    enable_language(CXX)
+    add_executable(test_studio_cli tests/test_studio_cli.cpp)
+    target_compile_features(test_studio_cli PRIVATE cxx_std_17)
+    target_include_directories(test_studio_cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/apps)
+    if(WIN32)
+      target_compile_definitions(test_studio_cli PRIVATE _WIN32_WINNT=0x0601 __USE_MINGW_ANSI_STDIO=1)
+    endif()
+    target_link_libraries(test_studio_cli PRIVATE nbase_static ${NBASE_MATH_LIB} ${NBASE_THREADS_LIB} ${NBASE_PLATFORM_LIBS})
+    if(NBASE_ENABLE_SANITIZERS)
+      target_compile_options(test_studio_cli PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -O1)
+      target_link_options(test_studio_cli PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+    elseif(NBASE_ENABLE_TSAN)
+      target_compile_options(test_studio_cli PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+      target_link_options(test_studio_cli PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
+    endif()
+    add_test(NAME nbase_studio_cli_suite COMMAND test_studio_cli)
+    if(TARGET nbase_studio AND NOT CMAKE_CROSSCOMPILING)
+      add_test(
+        NAME nbase_studio_smoke
+        COMMAND ${CMAKE_COMMAND} -DPROG=$<TARGET_FILE:nbase_studio> -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_nbase_studio.cmake
+      )
+    endif()
+  endif()
 endif()
 
 if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")

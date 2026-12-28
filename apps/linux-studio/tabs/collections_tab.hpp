@@ -11,6 +11,7 @@
 #include <cstring>
 #include <string>
 
+#include "../../studio_cli.hpp"
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
@@ -86,13 +87,19 @@ inline void refresh(State &s) {
         std::memset(&hdr, 0, sizeof(hdr));
         double mb = 0.0;
         char row[512];
-        if (read_nbv_header(full, hdr, mb)) {
+        nbase_studio_cli::RelTableHeaderInfo rel;
+        if (nbase_studio_cli::inspect_rel_table_dir(full, rel)) {
+          const double tmb = static_cast<double>(rel.size_bytes) / (1024.0 * 1024.0);
+          std::snprintf(row, sizeof(row), "%-16s |  table (dim: 0)  |  %8llu rows  |  %6.2f MB  |  %s",
+                        ent->d_name, static_cast<unsigned long long>(rel.active_rows), tmb,
+                        s.active_collection == ent->d_name ? "active" : "on-disk");
+        } else if (read_nbv_header(full, hdr, mb)) {
           std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  %s",
                         ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
                         static_cast<unsigned long long>(hdr.active_count), mb,
                         s.active_collection == ent->d_name ? "active" : "on-disk");
         } else {
-          std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (no vectors.nbv yet)", ent->d_name);
+          std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (initializing)", ent->d_name);
         }
         GtkWidget *lbl = gtk_label_new(row);
         gtk_widget_set_halign(lbl, GTK_ALIGN_START);

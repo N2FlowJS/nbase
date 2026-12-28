@@ -1,0 +1,383 @@
+#ifndef NBASE_APPS_STUDIO_CLI_HPP
+#define NBASE_APPS_STUDIO_CLI_HPP
+
+#include "nbase.h"
+
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
+#endif
+
+namespace nbase_studio_cli {
+
+struct StudioCliOptions {
+  uint16_t port = 1307U;
+  uint32_t dim = 128U;
+  std::string data_dir;
+  bool show_help = false;
+  bool show_version = false;
+  bool dump_status = false;
+};
+
+struct NbvHeaderInfo {
+  bool present = false;
+  uint32_t dim = 0;
+  uint32_t metric = 0;
+  uint64_t slot_count = 0;
+  uint64_t active_count = 0;
+  uint64_t size_bytes = 0;
+};
+
+struct RelTableHeaderInfo {
+  bool present = false;
+  bool has_snapshot = false;
+  bool has_wal = false;
+  uint64_t active_rows = 0;
+  uint64_t size_bytes = 0;
+};
+
+struct DataDirSummary {
+  bool initialized = false;
+  NbvHeaderInfo default_vectors;
+  uint64_t wal_bytes = 0;
+  uint32_t vector_collections = 0;
+  uint32_t table_collections = 0;
+};
+
+inline const char *platform_name() {
+#ifdef _WIN32
+  return "windows-win32";
+#else
+  return "linux-gtk3";
+#endif
+}
+
+inline const char *metric_name(uint32_t metric) {
+  switch (static_cast<nbase_metric_t>(metric)) {
+    case NBASE_METRIC_EUCLIDEAN: return "euclidean";
+    case NBASE_METRIC_SQUARED_EUCLIDEAN: return "squared_euclidean";
+    case NBASE_METRIC_COSINE: return "cosine";
+    case NBASE_METRIC_INNER_PRODUCT: return "inner_product";
+    case NBASE_METRIC_MANHATTAN: return "manhattan";
+    case NBASE_METRIC_CHEBYSHEV: return "chebyshev";
+    case NBASE_METRIC_HAMMING: return "hamming";
+    default: return "unknown";
+  }
+}
+
+inline bool parse_uint_range(const char *s, unsigned long lo, unsigned long hi,
+                             unsigned long *out) {
+  if (!s || s[0] < '0' || s[0] > '9') return false;
+  errno = 0;
+  char *end = nullptr;
+  unsigned long val = std::strtoul(s, &end, 10);
+  if (errno == ERANGE || !end || *end != '\0') return false;
+  if (val < lo || val > hi) return false;
+  if (out) *out = val;
+  return true;
+}
+
+inline bool parse_studio_args(int argc, char **argv, const std::string &default_data_dir,
+                              StudioCliOptions &out, std::string &err) {
+  out = StudioCliOptions{};
+  out.data_dir = default_data_dir;
+  err.clear();
+
+  for (int i = 1; i < argc; i++) {
+    const char *arg = argv[i];
+    if (!arg) continue;
+    if (std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0) {
+      out.show_help = true;
+    } else if (std::strcmp(arg, "--version") == 0 || std::strcmp(arg, "-v") == 0) {
+      out.show_version = true;
+    } else if (std::strcmp(arg, "--dump-status") == 0) {
+      out.dump_status = true;
+    } else if (std::strcmp(arg, "--port") == 0) {
+      if (i + 1 >= argc) {
+        err = "Missing value for --port";
+        return false;
+      }
+      unsigned long parsed = 0;
+      if (!parse_uint_range(argv[++i], 1UL, 65535UL, &parsed)) {
+        err = std::string("Invalid --port (expected 1..65535): ") + argv[i];
+        return false;
+      }
+      out.port = static_cast<uint16_t>(parsed);
+    } else if (std::strcmp(arg, "--dim") == 0) {
+      if (i + 1 >= argc) {
+        err = "Missing value for --dim";
+        return false;
+      }
+      unsigned long parsed = 0;
+      if (!parse_uint_range(argv[++i], 1UL, 65536UL, &parsed)) {
+        err = std::string("Invalid --dim (expected 1..65536): ") + argv[i];
+        return false;
+      }
+      out.dim = static_cast<uint32_t>(parsed);
+    } else if (std::strcmp(arg, "--data-dir") == 0) {
+      if (i + 1 >= argc) {
+        err = "Missing value for --data-dir";
+        return false;
+      }
+      const char *val = argv[++i];
+      if (!val || val[0] == '\0') {
+        err = "Empty --data-dir";
+        return false;
+      }
+      out.data_dir = val;
+    } else {
+      err = std::string("Unknown option: ") + arg;
+      return false;
+    }
+  }
+  return true;
+}
+
+inline void print_version() {
+  std::printf("nbase-studio v%s (%s)\n", nbase_version(), platform_name());
+}
+
+inline void print_usage(const char *prog) {
+  const char *name = (prog && prog[0]) ? prog : "nbase-studio";
+  std::printf(
+      "Usage: %s [--data-dir <path>] [--port <1..65535>] [--dim <1..65536>] "
+      "[--dump-status] [--version] [--help]\n",
+      name);
+}
+
+inline bool read_file_bytes(const std::string &path, uint64_t *size_out) {
+#ifdef _WIN32
+  WIN32_FILE_ATTRIBUTE_DATA fad;
+  if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &fad)) return false;
+  if ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) return false;
+  ULARGE_INTEGER sz;
+  sz.LowPart = fad.nFileSizeLow;
+  sz.HighPart = fad.nFileSizeHigh;
+  if (size_out) *size_out = static_cast<uint64_t>(sz.QuadPart);
+  return true;
+#else
+  struct stat sb;
+  if (stat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) return false;
+  if (size_out) *size_out = static_cast<uint64_t>(sb.st_size);
+  return true;
+#endif
+}
+
+inline bool inspect_nbv_dir(const std::string &dir, NbvHeaderInfo &out) {
+  out = NbvHeaderInfo{};
+  if (dir.empty()) return false;
+#ifdef _WIN32
+  const std::string path = dir + "\\vectors.nbv";
+#else
+  const std::string path = dir + "/vectors.nbv";
+#endif
+  uint64_t bytes = 0;
+  if (!read_file_bytes(path, &bytes)) return false;
+
+  FILE *fp = std::fopen(path.c_str(), "rb");
+  if (!fp) return false;
+  struct NbvHdrDisk {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t dim;
+    uint32_t metric;
+    uint32_t flags;
+    uint64_t slot_count;
+    uint64_t active_count;
+  } hdr;
+  std::memset(&hdr, 0, sizeof(hdr));
+  const size_t n = std::fread(&hdr, 1, sizeof(hdr), fp);
+  std::fclose(fp);
+  if (n != sizeof(hdr) || std::memcmp(hdr.magic, "NBASEVC1", 8) != 0) return false;
+
+  out.present = true;
+  out.dim = hdr.dim;
+  out.metric = hdr.metric;
+  out.slot_count = hdr.slot_count;
+  out.active_count = hdr.active_count;
+  out.size_bytes = bytes;
+  return true;
+}
+
+inline bool inspect_rel_table_dir(const std::string &dir, RelTableHeaderInfo &out) {
+  out = RelTableHeaderInfo{};
+  if (dir.empty()) return false;
+#ifdef _WIN32
+  const std::string snap_path = dir + "\\table.nbt";
+  const std::string wal_path = dir + "\\table.nbwt";
+#else
+  const std::string snap_path = dir + "/table.nbt";
+  const std::string wal_path = dir + "/table.nbwt";
+#endif
+  uint64_t snap_bytes = 0;
+  if (read_file_bytes(snap_path, &snap_bytes)) {
+    FILE *fp = std::fopen(snap_path.c_str(), "rb");
+    if (fp) {
+      struct RelSnapHdrDisk {
+        uint8_t magic[8];
+        uint32_t version;
+        uint32_t reserved;
+        uint64_t active_rows;
+        uint64_t payload_bytes;
+        uint32_t payload_crc32;
+        uint32_t header_crc32;
+      } hdr;
+      std::memset(&hdr, 0, sizeof(hdr));
+      const size_t n = std::fread(&hdr, 1, sizeof(hdr), fp);
+      std::fclose(fp);
+      if (n == sizeof(hdr) && std::memcmp(hdr.magic, "NBASETB1", 8) == 0 && hdr.version == 1U) {
+        out.has_snapshot = true;
+        out.active_rows = hdr.active_rows;
+        out.size_bytes += snap_bytes;
+      }
+    }
+  }
+
+  uint64_t wal_bytes = 0;
+  if (read_file_bytes(wal_path, &wal_bytes)) {
+    FILE *fp = std::fopen(wal_path.c_str(), "rb");
+    if (fp) {
+      uint8_t magic[8] = {0};
+      const size_t n = std::fread(magic, 1, sizeof(magic), fp);
+      std::fclose(fp);
+      if (n == sizeof(magic) && std::memcmp(magic, "NBASETW1", 8) == 0) {
+        out.has_wal = true;
+        out.size_bytes += wal_bytes;
+      }
+    }
+  }
+
+  out.present = (out.has_snapshot || out.has_wal);
+  return out.present;
+}
+
+inline DataDirSummary inspect_data_dir(const std::string &data_dir) {
+  DataDirSummary sum;
+  if (data_dir.empty()) return sum;
+
+  sum.initialized = inspect_nbv_dir(data_dir, sum.default_vectors);
+#ifdef _WIN32
+  (void)read_file_bytes(data_dir + "\\wal.nbw", &sum.wal_bytes);
+  const std::string col_glob = data_dir + "\\collections\\*";
+  WIN32_FIND_DATAA fd;
+  HANDLE h = FindFirstFileA(col_glob.c_str(), &fd);
+  if (h != INVALID_HANDLE_VALUE) {
+    do {
+      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+          std::strcmp(fd.cFileName, ".") != 0 && std::strcmp(fd.cFileName, "..") != 0) {
+        const std::string full = data_dir + "\\collections\\" + fd.cFileName;
+        NbvHeaderInfo nbv;
+        RelTableHeaderInfo rel;
+        if (inspect_rel_table_dir(full, rel)) {
+          sum.table_collections++;
+        } else if (inspect_nbv_dir(full, nbv)) {
+          sum.vector_collections++;
+        }
+      }
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+#else
+  (void)read_file_bytes(data_dir + "/wal.nbw", &sum.wal_bytes);
+  const std::string col_dir = data_dir + "/collections";
+  DIR *dir = opendir(col_dir.c_str());
+  if (dir) {
+    struct dirent *ent = nullptr;
+    while ((ent = readdir(dir)) != nullptr) {
+      if (std::strcmp(ent->d_name, ".") == 0 || std::strcmp(ent->d_name, "..") == 0) continue;
+      const std::string full = col_dir + "/" + ent->d_name;
+      struct stat sb;
+      if (stat(full.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) {
+        NbvHeaderInfo nbv;
+        RelTableHeaderInfo rel;
+        if (inspect_rel_table_dir(full, rel)) {
+          sum.table_collections++;
+        } else if (inspect_nbv_dir(full, nbv)) {
+          sum.vector_collections++;
+        }
+      }
+    }
+    closedir(dir);
+  }
+#endif
+  return sum;
+}
+
+inline std::string json_escape(const std::string &s) {
+  std::string out;
+  out.reserve(s.size() + 8);
+  for (unsigned char ch : s) {
+    switch (ch) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\b': out += "\\b"; break;
+      case '\f': out += "\\f"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (ch < 0x20) {
+          char hex[8];
+          std::snprintf(hex, sizeof(hex), "\\u%04x", static_cast<unsigned int>(ch));
+          out += hex;
+        } else {
+          out += static_cast<char>(ch);
+        }
+        break;
+    }
+  }
+  return out;
+}
+
+inline std::string build_status_json(const StudioCliOptions &opts) {
+  const DataDirSummary sum = inspect_data_dir(opts.data_dir);
+#ifdef NBASE_HAS_NUI
+  const char *has_nui = "true";
+#else
+  const char *has_nui = "false";
+#endif
+  const std::string esc_dir = json_escape(opts.data_dir);
+  char buf[2048];
+  std::snprintf(
+      buf, sizeof(buf),
+      "{\"name\":\"nbase-studio\",\"version\":\"%s\",\"platform\":\"%s\",\"nui\":%s,"
+      "\"port\":%u,\"dim\":%u,\"data_dir\":\"%s\",\"initialized\":%s,"
+      "\"wal_bytes\":%llu,\"vector_collections\":%u,\"table_collections\":%u,"
+      "\"default_vectors\":{\"present\":%s,\"dim\":%u,\"metric\":\"%s\","
+      "\"active\":%llu,\"slots\":%llu,\"size_bytes\":%llu}}",
+      nbase_version(), platform_name(), has_nui,
+      static_cast<unsigned int>(opts.port), static_cast<unsigned int>(opts.dim),
+      esc_dir.c_str(), sum.initialized ? "true" : "false",
+      static_cast<unsigned long long>(sum.wal_bytes),
+      static_cast<unsigned int>(sum.vector_collections),
+      static_cast<unsigned int>(sum.table_collections),
+      sum.default_vectors.present ? "true" : "false",
+      static_cast<unsigned int>(sum.default_vectors.dim),
+      sum.default_vectors.present ? metric_name(sum.default_vectors.metric) : "none",
+      static_cast<unsigned long long>(sum.default_vectors.active_count),
+      static_cast<unsigned long long>(sum.default_vectors.slot_count),
+      static_cast<unsigned long long>(sum.default_vectors.size_bytes));
+  return std::string(buf);
+}
+
+inline int dump_status(const StudioCliOptions &opts) {
+  const std::string json = build_status_json(opts);
+  std::printf("%s\n", json.c_str());
+  return 0;
+}
+
+}  // namespace nbase_studio_cli
+
+#endif  // NBASE_APPS_STUDIO_CLI_HPP

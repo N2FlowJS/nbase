@@ -12,6 +12,7 @@
 #include <string>
 #include <thread>
 
+#include "../studio_cli.hpp"
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
@@ -147,15 +148,28 @@ inline gboolean on_stats_timer(gpointer) {
 }
 
 inline int run(int argc, char **argv) {
-  uint16_t port = 1307U;
-  uint32_t dim = 128U;
   const char *home = std::getenv("HOME");
-  g_state.data_dir = home ? (std::string(home) + "/.local/share/nbase") : "./nbase-data";
-  for (int i = 1; i + 1 < argc; i++) {
-    if (std::strcmp(argv[i], "--port") == 0) port = static_cast<uint16_t>(std::strtoul(argv[++i], nullptr, 10));
-    else if (std::strcmp(argv[i], "--dim") == 0) dim = static_cast<uint32_t>(std::strtoul(argv[++i], nullptr, 10));
-    else if (std::strcmp(argv[i], "--data-dir") == 0) g_state.data_dir = argv[++i];
+  const std::string default_dir = home ? (std::string(home) + "/.local/share/nbase") : "./nbase-data";
+  nbase_studio_cli::StudioCliOptions cli_opts;
+  std::string cli_err;
+  if (!nbase_studio_cli::parse_studio_args(argc, argv, default_dir, cli_opts, cli_err)) {
+    std::fprintf(stderr, "nbase-studio: %s\n", cli_err.c_str());
+    return 1;
   }
+  if (cli_opts.show_help) {
+    nbase_studio_cli::print_usage(argc > 0 ? argv[0] : "nbase-studio");
+    return 0;
+  }
+  if (cli_opts.show_version) {
+    nbase_studio_cli::print_version();
+    return 0;
+  }
+  if (cli_opts.dump_status) {
+    return nbase_studio_cli::dump_status(cli_opts);
+  }
+  const uint16_t port = cli_opts.port;
+  const uint32_t dim = cli_opts.dim;
+  g_state.data_dir = cli_opts.data_dir;
   if (home) {
     mkdir((std::string(home) + "/.local").c_str(), 0755);
     mkdir((std::string(home) + "/.local/share").c_str(), 0755);
