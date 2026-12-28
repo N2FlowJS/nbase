@@ -562,6 +562,88 @@ static void test_rel_table_sweep_preserves_rows_on_wal_failure(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_upsert_delete_wal_failure(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 7000000LL;
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 10LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0, NULL), NBASE_OK);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+  struct stat wal_before;
+  ASSERT_EQ_I64(stat(wal_path, &wal_before), 0);
+
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t0 + 1, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+
+  /* Simulate WAL append failure for insert, update, and delete. */
+  nbase_rel_table_test_set_wal_append_fail(true);
+  f[0].value.as.i64 = 20LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k2", f, 1U, NULL, t0 + 2, NULL), NBASE_ERR_IO);
+  f[0].value.as.i64 = 99LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0 + 3, NULL), NBASE_ERR_IO);
+  ASSERT_STATUS(nbase_rel_table_delete(tbl, "k1", t0 + 4), NBASE_ERR_IO);
+  nbase_rel_table_test_set_wal_append_fail(false);
+
+  /* table.nbwt and in-memory state must remain untouched. */
+  struct stat wal_after_fail;
+  ASSERT_EQ_I64(stat(wal_path, &wal_after_fail), 0);
+  ASSERT_EQ_I64((int64_t)wal_after_fail.st_size, (int64_t)wal_before.st_size);
+
+  nbase_rel_table_stats(tbl, t0 + 5, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k1", t0 + 5, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 10LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t0 + 5, &row), NBASE_ERR_NOT_FOUND);
+
+  /* Once WAL writes succeed again, insert, update, and delete commit cleanly. */
+  f[0].value.as.i64 = 20LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k2", f, 1U, NULL, t0 + 6, NULL), NBASE_OK);
+  f[0].value.as.i64 = 99LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0 + 7, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_delete(tbl, "k1", t0 + 8), NBASE_OK);
+
+  struct stat wal_after_ok;
+  ASSERT_EQ_I64(stat(wal_path, &wal_after_ok), 0);
+  ASSERT_TRUE(wal_after_ok.st_size > wal_before.st_size);
+
+  nbase_rel_table_stats(tbl, t0 + 9, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.tombstones, 1ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k1", t0 + 9, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t0 + 9, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 20LL);
+  nbase_rel_row_free(&row);
+
+  nbase_rel_table_close(tbl);
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats(tbl, t0 + 9, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k1", t0 + 9, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t0 + 9, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 20LL);
+  nbase_rel_row_free(&row);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
@@ -570,4 +652,5 @@ void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_disk_headroom_guard);
   RUN_TEST(test_rel_table_compact_disk_headroom_guard);
   RUN_TEST(test_rel_table_sweep_preserves_rows_on_wal_failure);
+  RUN_TEST(test_rel_table_upsert_delete_wal_failure);
 }
