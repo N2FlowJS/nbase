@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **WAL Failure Guard Test for `nbase_rel_table_sweep_expired()` (`src/rel_table.h`, `src/rel_table.c`, `tests/test_rel_table.c`)**: Added thread-local internal test hook `nbase_rel_table_test_set_wal_append_fail()` (no public ABI change) and `test_rel_table_sweep_preserves_rows_on_wal_failure()` verifying that `nbase_rel_table_sweep_expired()` returns `0` and preserves expired in-memory TTL row slots and `table.nbwt` when `rel_wal_append_frame()` fails, then sweeps and persists tombstones cleanly once WAL appends succeed.
 - **Low-Disk Recovery Test for `nbase_rel_table_compact()` (`tests/test_rel_table.c`)**: Audited `nbase_rel_table_compact()` and `nbase_rel_table_sweep_expired()` under low-disk conditions (confirmed safe rollback/no data loss and WAL tombstone guard) and added `test_rel_table_compact_disk_headroom_guard()` verifying that failed compact snapshots return `NBASE_ERR_IO` with no leftover `table.nbt.tmp`, preserve existing `table.nbt`/`table.nbwt` and in-memory consistency, recover cleanly on reopen, and compact cleanly once disk space is restored.
 
 ### Fixed

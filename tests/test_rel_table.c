@@ -472,6 +472,96 @@ static void test_rel_table_compact_disk_headroom_guard(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_sweep_preserves_rows_on_wal_failure(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 6000000LL;
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+
+  f[0].value.as.i64 = 1LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "keep", f, 1U, NULL, t0, NULL), NBASE_OK);
+
+  nbase_rel_upsert_opts_t exp_opts;
+  memset(&exp_opts, 0, sizeof(exp_opts));
+  exp_opts.ttl_sec = 5;
+  f[0].value.as.i64 = 2LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "exp1", f, 1U, &exp_opts, t0, NULL), NBASE_OK);
+  f[0].value.as.i64 = 3LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "exp2", f, 1U, &exp_opts, t0, NULL), NBASE_OK);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+  struct stat wal_before;
+  ASSERT_EQ_I64(stat(wal_path, &wal_before), 0);
+
+  int64_t t_exp = t0 + 10000LL;
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t_exp, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.total_slots, 3ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+
+  /* Simulate WAL append failure during sweep: expired rows must remain intact in memory. */
+  nbase_rel_table_test_set_wal_append_fail(true);
+  uint32_t swept = nbase_rel_table_sweep_expired(tbl, t_exp, 0U);
+  nbase_rel_table_test_set_wal_append_fail(false);
+  ASSERT_EQ_U64(swept, 0ULL);
+
+  struct stat wal_after_fail;
+  ASSERT_EQ_I64(stat(wal_path, &wal_after_fail), 0);
+  ASSERT_EQ_I64((int64_t)wal_after_fail.st_size, (int64_t)wal_before.st_size);
+
+  nbase_rel_table_stats(tbl, t_exp, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.total_slots, 3ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+
+  /* Confirm row slots and hash entries were preserved (still visible before expiry). */
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp1", t0 + 1000LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 2LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp2", t0 + 1000LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 3LL);
+  nbase_rel_row_free(&row);
+
+  /* Once WAL persistence recovers, sweep removes both expired rows and appends tombstones. */
+  swept = nbase_rel_table_sweep_expired(tbl, t_exp, 0U);
+  ASSERT_EQ_U64(swept, 2ULL);
+
+  struct stat wal_after_ok;
+  ASSERT_EQ_I64(stat(wal_path, &wal_after_ok), 0);
+  ASSERT_TRUE(wal_after_ok.st_size > wal_before.st_size);
+
+  nbase_rel_table_stats(tbl, t_exp, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_EQ_U64(st.total_slots, 3ULL);
+  ASSERT_EQ_U64(st.tombstones, 2ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp1", t0 + 1000LL, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp2", t0 + 1000LL, &row), NBASE_ERR_NOT_FOUND);
+
+  nbase_rel_table_close(tbl);
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats(tbl, t_exp, &st);
+  ASSERT_EQ_U64(st.active_rows, 1ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "keep", t_exp, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 1LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp1", t0 + 1000LL, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "exp2", t0 + 1000LL, &row), NBASE_ERR_NOT_FOUND);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
@@ -479,4 +569,5 @@ void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_partial_wal_recovery_and_append);
   RUN_TEST(test_rel_table_disk_headroom_guard);
   RUN_TEST(test_rel_table_compact_disk_headroom_guard);
+  RUN_TEST(test_rel_table_sweep_preserves_rows_on_wal_failure);
 }

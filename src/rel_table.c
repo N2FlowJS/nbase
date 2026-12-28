@@ -499,8 +499,19 @@ static nbase_status_t rel_row_decode(
   return NBASE_OK;
 }
 
+#ifdef _MSC_VER
+static __declspec(thread) bool g_rel_wal_append_fail = false;
+#else
+static _Thread_local bool g_rel_wal_append_fail = false;
+#endif
+
+void nbase_rel_table_test_set_wal_append_fail(bool enabled) {
+  g_rel_wal_append_fail = enabled;
+}
+
 static nbase_status_t rel_wal_append_frame(nbase_rel_table_t *tbl, uint32_t op, const uint8_t *payload, uint32_t plen) {
   if (tbl->wal_fd < 0) return NBASE_OK;
+  if (g_rel_wal_append_fail) return NBASE_ERR_IO;
   rel_wal_frame_hdr_t fhdr;
   fhdr.magic = REL_FRAME_MAGIC;
   fhdr.op = op;

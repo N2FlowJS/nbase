@@ -86,4 +86,7 @@ uint64_t nbase_rel_table_memory_bytes(nbase_rel_table_t *tbl);
 
 int64_t nbase_rel_now_ms(void);
 
+/* Internal test hook (thread-local). */
+void nbase_rel_table_test_set_wal_append_fail(bool enabled);
+
 #endif /* NBASE_REL_TABLE_H */
