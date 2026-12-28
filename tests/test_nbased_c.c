@@ -298,6 +298,19 @@ static void test_nbase_mem_auto_tuning(void) {
   nbase_mem_plan_t p_clamp = nbase_mem_plan_compute(&mid, 128U, 99U);
   CHECK(p_clamp.budget_pct == 90U);
 
+  /* Runtime memory pressure tiers */
+  nbase_mem_info_t crit = {512ULL * mib, 96ULL * mib, 0ULL, true};
+  nbase_mem_info_t b128 = {512ULL * mib, 128ULL * mib, 0ULL, true};
+  nbase_mem_info_t b256 = {512ULL * mib, 256ULL * mib, 0ULL, true};
+  nbase_mem_info_t unavail = {0ULL, 0ULL, 0ULL, false};
+  CHECK(nbase_mem_pressure_level(&high) == 0);
+  CHECK(nbase_mem_pressure_level(&b256) == 0);
+  CHECK(nbase_mem_pressure_level(&low) == 1);
+  CHECK(nbase_mem_pressure_level(&b128) == 1);
+  CHECK(nbase_mem_pressure_level(&crit) == 2);
+  CHECK(nbase_mem_pressure_level(&unavail) == 0);
+  CHECK(nbase_mem_pressure_level(NULL) == 0);
+
   /* Live host probe sanity */
   nbase_mem_info_t real_info;
   if (nbase_mem_probe(&real_info)) {

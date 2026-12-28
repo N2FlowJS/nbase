@@ -386,4 +386,20 @@ static inline nbase_mem_plan_t nbase_mem_plan_compute(
   return plan;
 }
 
+/* 0 = normal (>=256 MiB), 1 = elevated (128..255 MiB), 2 = critical (<128 MiB). */
+static inline int nbase_mem_pressure_level(const nbase_mem_info_t *info) {
+  const uint64_t mib = 1024ULL * 1024ULL;
+  if (!info || !info->available) {
+    return 0;
+  }
+  uint64_t avail = (info->available_bytes > 0ULL) ? info->available_bytes : info->total_bytes;
+  if (avail == 0ULL || avail >= 256ULL * mib) {
+    return 0;
+  }
+  if (avail < 128ULL * mib) {
+    return 2;
+  }
+  return 1;
+}
+
 #endif /* NBASE_MEM_H */

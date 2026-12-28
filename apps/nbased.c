@@ -568,6 +568,8 @@ int main(int argc, char **argv) {
     }
   }
   const uint64_t wal_ck_bytes = (uint64_t)wal_checkpoint_mb * 1024ULL * 1024ULL;
+  uint32_t active_cache_size = cache_size;
+  int last_pressure = auto_memory ? nbase_mem_pressure_level(&mem_info) : 0;
   time_t last_maint = time(NULL);
 
   while (!g_stop_requested) {
@@ -582,14 +584,49 @@ int main(int argc, char **argv) {
     if (g_stop_requested) {
       break;
     }
-    if ((wal_ck_bytes > 0ULL && wal_path != NULL) || auto_compact_tombstones > 0U) {
+    if (auto_memory || (wal_ck_bytes > 0ULL && wal_path != NULL) || auto_compact_tombstones > 0U) {
       time_t now = time(NULL);
       if (now != (time_t)-1 && last_maint != (time_t)-1 && difftime(now, last_maint) >= 60.0) {
         last_maint = now;
-        if (auto_compact_tombstones > 0U) {
+        uint64_t eff_wal_bytes = wal_ck_bytes;
+        uint32_t eff_compact = auto_compact_tombstones;
+        if (auto_memory) {
+          nbase_mem_info_t cur_mem;
+          if (nbase_mem_probe(&cur_mem)) {
+            int pressure = nbase_mem_pressure_level(&cur_mem);
+            nbase_mem_plan_t cur_plan = nbase_mem_plan_compute(&cur_mem, db_st.dim, mem_budget_pct);
+            if (!cache_explicit && cur_plan.cache_size != active_cache_size) {
+              if (nbase_cache_configure(db, cur_plan.cache_size) == NBASE_OK) {
+                printf("nbased memory adjust: pressure=%d avail=%llu MiB cache=%u->%u\n",
+                       pressure,
+                       (unsigned long long)(cur_mem.available_bytes / (1024ULL * 1024ULL)),
+                       active_cache_size,
+                       cur_plan.cache_size);
+                fflush(stdout);
+                active_cache_size = cur_plan.cache_size;
+              }
+            } else if (pressure != last_pressure) {
+              printf("nbased memory pressure=%d avail=%llu MiB\n",
+                     pressure,
+                     (unsigned long long)(cur_mem.available_bytes / (1024ULL * 1024ULL)));
+              fflush(stdout);
+            }
+            last_pressure = pressure;
+            if (!wal_ck_explicit && pressure > 0) {
+              eff_wal_bytes = (pressure >= 2) ? (64ULL * 1024ULL) : (256ULL * 1024ULL);
+            }
+            if (!auto_compact_explicit && pressure > 0) {
+              uint32_t p_compact = (pressure >= 2) ? 10U : 100U;
+              if (eff_compact == 0U || p_compact < eff_compact) {
+                eff_compact = p_compact;
+              }
+            }
+          }
+        }
+        if (eff_compact > 0U) {
           nbase_stats_t cur_st;
           if (nbase_stats(db, &cur_st) == NBASE_OK &&
-              cur_st.tombstones >= (uint64_t)auto_compact_tombstones) {
+              cur_st.tombstones >= (uint64_t)eff_compact) {
             nbase_status_t cs = nbase_compact(db);
             printf("nbased auto-compact: tombstones=%llu status=%s\n",
                    (unsigned long long)cur_st.tombstones, nbase_strerror(cs));
@@ -599,10 +636,10 @@ int main(int argc, char **argv) {
             }
           }
         }
-        if (wal_ck_bytes > 0ULL && wal_path != NULL) {
+        if (eff_wal_bytes > 0ULL && wal_path != NULL) {
           struct stat wst;
           if (stat(wal_path, &wst) == 0 && wst.st_size >= 0 &&
-              (uint64_t)wst.st_size >= wal_ck_bytes) {
+              (uint64_t)wst.st_size >= eff_wal_bytes) {
             nbase_status_t ck = nbase_wal_checkpoint(db);
             printf("nbased auto-checkpoint: wal_bytes=%lld status=%s\n",
                    (long long)wst.st_size, nbase_strerror(ck));
