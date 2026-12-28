@@ -60,6 +60,8 @@ static void print_usage(const char *prog) {
       "  --auto-memory        Auto-tune cache/limits from server/cgroup available RAM (default on, env NBASE_AUTO_MEMORY=0/1)\n"
       "  --no-auto-memory     Disable automatic RAM-based tuning\n"
       "  --memory-budget-pct <n> Target RAM budget %% of available memory (env NBASE_MEMORY_BUDGET_PCT, 5..90, default 70)\n"
+      "  --wal-checkpoint-mb <n> Auto-checkpoint WAL when >= n MiB (env NBASE_WAL_CHECKPOINT_MB, 0=off, 1..1024)\n"
+      "  --auto-compact-tombstones <n> Auto-compact when tombstones >= n (env NBASE_AUTO_COMPACT_TOMBSTONES, 0=off)\n"
       "  --version            Print version and exit\n"
       "  --help               Show this help\n",
       prog);
@@ -146,6 +148,8 @@ int main(int argc, char **argv) {
   const char *max_colls_env = getenv_nonempty("NBASE_MAX_ACTIVE_COLLECTIONS", NULL);
   const char *auto_mem_env = getenv_nonempty("NBASE_AUTO_MEMORY", NULL);
   const char *mem_budget_env = getenv_nonempty("NBASE_MEMORY_BUDGET_PCT", NULL);
+  const char *wal_ck_env = getenv_nonempty("NBASE_WAL_CHECKPOINT_MB", NULL);
+  const char *auto_compact_env = getenv_nonempty("NBASE_AUTO_COMPACT_TOMBSTONES", NULL);
 
   if (!host || host[0] == '\0') {
     host = "127.0.0.1";
@@ -199,8 +203,12 @@ int main(int argc, char **argv) {
   bool body_explicit = false;
   bool response_explicit = false;
   bool max_colls_explicit = false;
+  bool wal_ck_explicit = false;
+  bool auto_compact_explicit = false;
   bool auto_memory = true;
   uint32_t mem_budget_pct = 70U;
+  uint32_t wal_checkpoint_mb = 0U;
+  uint32_t auto_compact_tombstones = 0U;
 
   if (auto_mem_env && auto_mem_env[0] != '\0') {
     if (strcmp(auto_mem_env, "0") == 0 || strcmp(auto_mem_env, "false") == 0 ||
@@ -219,6 +227,20 @@ int main(int argc, char **argv) {
       fprintf(stderr, "Invalid NBASE_MEMORY_BUDGET_PCT (must be 5..90): %s\n", mem_budget_env);
       return 1;
     }
+  }
+  if (wal_ck_env && wal_ck_env[0] != '\0') {
+    if (!parse_u32_arg(wal_ck_env, &wal_checkpoint_mb) || wal_checkpoint_mb > 1024U) {
+      fprintf(stderr, "Invalid NBASE_WAL_CHECKPOINT_MB (must be 0..1024): %s\n", wal_ck_env);
+      return 1;
+    }
+    wal_ck_explicit = true;
+  }
+  if (auto_compact_env && auto_compact_env[0] != '\0') {
+    if (!parse_u32_arg(auto_compact_env, &auto_compact_tombstones)) {
+      fprintf(stderr, "Invalid NBASE_AUTO_COMPACT_TOMBSTONES: %s\n", auto_compact_env);
+      return 1;
+    }
+    auto_compact_explicit = true;
   }
   if (body_env && body_env[0] != '\0') {
     body_explicit = true;
@@ -341,6 +363,18 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Invalid --memory-budget-pct (must be 5..90)\n");
         return 1;
       }
+    } else if (strcmp(argv[i], "--wal-checkpoint-mb") == 0) {
+      if (!parse_u32_arg(argv[++i], &wal_checkpoint_mb) || wal_checkpoint_mb > 1024U) {
+        fprintf(stderr, "Invalid --wal-checkpoint-mb (must be 0..1024)\n");
+        return 1;
+      }
+      wal_ck_explicit = true;
+    } else if (strcmp(argv[i], "--auto-compact-tombstones") == 0) {
+      if (!parse_u32_arg(argv[++i], &auto_compact_tombstones)) {
+        fprintf(stderr, "Invalid --auto-compact-tombstones\n");
+        return 1;
+      }
+      auto_compact_explicit = true;
     } else {
       fprintf(stderr, "Unknown option: %s\n", argv[i]);
       print_usage(argv[0]);
@@ -458,6 +492,12 @@ int main(int argc, char **argv) {
     if (!response_explicit) {
       max_response_bytes = mem_plan.max_response_bytes;
     }
+    if (!wal_ck_explicit) {
+      wal_checkpoint_mb = mem_plan.wal_checkpoint_mb;
+    }
+    if (!auto_compact_explicit) {
+      auto_compact_tombstones = mem_plan.auto_compact_tombstones;
+    }
   }
 
   if (cache_size > 0U && nbase_cache_configure(db, cache_size) != NBASE_OK) {
@@ -503,7 +543,7 @@ int main(int argc, char **argv) {
   if (auto_memory && mem_info.available) {
     const unsigned long long mib = 1024ULL * 1024ULL;
     printf(
-        "nbased memory: avail=%llu MiB total=%llu MiB budget=%llu MiB (%u%%) cache=%u max_colls=%u max_body=%llu MiB max_resp=%llu MiB%s%s\n",
+        "nbased memory: avail=%llu MiB total=%llu MiB budget=%llu MiB (%u%%) cache=%u max_colls=%u max_body=%llu MiB max_resp=%llu MiB wal_ck=%uMiB auto_compact=%u%s%s\n",
         (unsigned long long)(mem_info.available_bytes / mib),
         (unsigned long long)(mem_info.total_bytes / mib),
         (unsigned long long)(mem_plan.budget_bytes / mib),
@@ -512,10 +552,23 @@ int main(int argc, char **argv) {
         max_active_collections,
         (unsigned long long)(max_body_bytes / mib),
         (unsigned long long)(max_response_bytes / mib),
+        wal_checkpoint_mb,
+        auto_compact_tombstones,
         mem_info.cgroup_limit_bytes > 0ULL ? " [cgroup]" : "",
         mem_plan.low_memory ? " [low-mem]" : "");
   }
   fflush(stdout);
+
+  char *wal_path = NULL;
+  if (has_wal && data_dir != NULL && data_dir[0] != '\0') {
+    size_t wcap = strlen(data_dir) + 16U;
+    wal_path = malloc(wcap);
+    if (wal_path) {
+      snprintf(wal_path, wcap, "%s/wal.nbw", data_dir);
+    }
+  }
+  const uint64_t wal_ck_bytes = (uint64_t)wal_checkpoint_mb * 1024ULL * 1024ULL;
+  time_t last_maint = time(NULL);
 
   while (!g_stop_requested) {
 #ifdef _WIN32
@@ -526,7 +579,40 @@ int main(int argc, char **argv) {
     ts.tv_nsec = 100000000L;
     (void)nanosleep(&ts, NULL);
 #endif
+    if (g_stop_requested) {
+      break;
+    }
+    if ((wal_ck_bytes > 0ULL && wal_path != NULL) || auto_compact_tombstones > 0U) {
+      time_t now = time(NULL);
+      if (now != (time_t)-1 && last_maint != (time_t)-1 && difftime(now, last_maint) >= 60.0) {
+        last_maint = now;
+        if (auto_compact_tombstones > 0U) {
+          nbase_stats_t cur_st;
+          if (nbase_stats(db, &cur_st) == NBASE_OK &&
+              cur_st.tombstones >= (uint64_t)auto_compact_tombstones) {
+            nbase_status_t cs = nbase_compact(db);
+            printf("nbased auto-compact: tombstones=%llu status=%s\n",
+                   (unsigned long long)cur_st.tombstones, nbase_strerror(cs));
+            fflush(stdout);
+            if (cs == NBASE_OK && has_wal) {
+              (void)nbase_wal_checkpoint(db);
+            }
+          }
+        }
+        if (wal_ck_bytes > 0ULL && wal_path != NULL) {
+          struct stat wst;
+          if (stat(wal_path, &wst) == 0 && wst.st_size >= 0 &&
+              (uint64_t)wst.st_size >= wal_ck_bytes) {
+            nbase_status_t ck = nbase_wal_checkpoint(db);
+            printf("nbased auto-checkpoint: wal_bytes=%lld status=%s\n",
+                   (long long)wst.st_size, nbase_strerror(ck));
+            fflush(stdout);
+          }
+        }
+      }
+    }
   }
+  free(wal_path);
 
   printf("nbased shutting down...\n");
   fflush(stdout);

@@ -225,6 +225,11 @@ static void test_nbased_invalid_flags(const char *bin) {
   run_expect_fail(bin, "--memory-budget-pct 91", "Invalid --memory-budget-pct");
   run_expect_fail(bin, "--memory-budget-pct abc", "Invalid --memory-budget-pct");
   run_expect_fail(bin, "--memory-budget-pct", "Missing value for --memory-budget-pct");
+  run_expect_fail(bin, "--wal-checkpoint-mb 1025", "Invalid --wal-checkpoint-mb");
+  run_expect_fail(bin, "--wal-checkpoint-mb -1", "Invalid --wal-checkpoint-mb");
+  run_expect_fail(bin, "--wal-checkpoint-mb abc", "Invalid --wal-checkpoint-mb");
+  run_expect_fail(bin, "--auto-compact-tombstones -1", "Invalid --auto-compact-tombstones");
+  run_expect_fail(bin, "--auto-compact-tombstones abc", "Invalid --auto-compact-tombstones");
   run_expect_fail(bin, "--host \"\"", "Invalid --host");
   run_expect_fail(bin, "--unknown-flag 1", "Unknown option");
 }
@@ -268,12 +273,16 @@ static void test_nbase_mem_auto_tuning(void) {
   CHECK(p_low.max_active_collections == 1U);
   CHECK(p_low.max_body_bytes == (size_t)(2ULL * mib));
   CHECK(p_low.max_response_bytes == (size_t)(8ULL * mib));
+  CHECK(p_low.wal_checkpoint_mb == 1U);
+  CHECK(p_low.auto_compact_tombstones == 500U);
 
   nbase_mem_info_t mid = {4ULL * gib, 2ULL * gib, 0ULL, true};
   nbase_mem_plan_t p_mid = nbase_mem_plan_compute(&mid, 128U, 70U);
   CHECK(!p_mid.low_memory);
   CHECK(p_mid.cache_size == 512U);
   CHECK(p_mid.max_active_collections == 16U);
+  CHECK(p_mid.wal_checkpoint_mb == 4U);
+  CHECK(p_mid.auto_compact_tombstones == 1000U);
 
   nbase_mem_plan_t p_mid_hd = nbase_mem_plan_compute(&mid, 8192U, 70U);
   CHECK(p_mid_hd.cache_size == 128U);

@@ -24,6 +24,8 @@ Usage: nbased [options]
   --auto-memory        Auto-tune cache/limits from server/cgroup available RAM (default on, env NBASE_AUTO_MEMORY=0/1)
   --no-auto-memory     Disable automatic RAM-based tuning
   --memory-budget-pct <n> Target RAM budget % of available memory (env NBASE_MEMORY_BUDGET_PCT, 5..90, default 70)
+  --wal-checkpoint-mb <n> Auto-checkpoint WAL when >= n MiB (env NBASE_WAL_CHECKPOINT_MB, 0=off, 1..1024)
+  --auto-compact-tombstones <n> Auto-compact when tombstones >= n (env NBASE_AUTO_COMPACT_TOMBSTONES, 0=off)
   --version            Print version and exit
   --help               Show this help
 ```

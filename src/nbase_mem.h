@@ -35,6 +35,8 @@ typedef struct nbase_mem_plan {
   size_t max_body_bytes;
   size_t max_response_bytes;
   uint32_t recommended_workers;
+  uint32_t wal_checkpoint_mb;
+  uint32_t auto_compact_tombstones;
   bool low_memory;
 } nbase_mem_plan_t;
 
@@ -315,12 +317,16 @@ static inline nbase_mem_plan_t nbase_mem_plan_compute(
     plan.max_body_bytes = (size_t)(8ULL * mib);
     plan.max_response_bytes = (size_t)(64ULL * mib);
     plan.recommended_workers = 4U;
+    plan.wal_checkpoint_mb = 4U;
+    plan.auto_compact_tombstones = 1000U;
     return plan;
   }
 
   plan.budget_bytes = (avail / 100ULL) * (uint64_t)budget_pct +
                       ((avail % 100ULL) * (uint64_t)budget_pct) / 100ULL;
   plan.low_memory = (avail < 256ULL * mib);
+  plan.wal_checkpoint_mb = (avail < 512ULL * mib) ? 1U : 4U;
+  plan.auto_compact_tombstones = (avail < 512ULL * mib) ? 500U : 1000U;
 
   if (avail < 256ULL * mib) {
     plan.max_active_collections = 1U;
