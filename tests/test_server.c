@@ -4595,6 +4595,18 @@ static void test_http_server_table_collections(void) {
   ASSERT_EQ_I64(r.status, 404);
   free(r.body);
 
+  /* Obstruct table.nbt.tmp across threads to verify admin/checkpoint & admin/compact return 500 cleanly. */
+  char kv_tmp[328];
+  snprintf(kv_tmp, sizeof(kv_tmp), "%s/collections/kv_state/table.nbt.tmp", tmpdir);
+  ASSERT_EQ_I64(mkdir(kv_tmp, 0755), 0);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/checkpoint", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 500);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/compact", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 500);
+  free(r.body);
+  ASSERT_EQ_I64(rmdir(kv_tmp), 0);
+
   ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/compact", NULL, "{}", &r));
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);
