@@ -119,20 +119,42 @@ static bool write_or_check(const char *path, const strbuf_t *sb, bool check_mode
   return true;
 }
 
-static void extract_version(const char *cmake_text, char out_ver[64]) {
-  const char *p = strstr(cmake_text, "project(libnbase");
-  if (p) {
-    const char *v = strstr(p, "VERSION ");
-    if (v) {
-      v += 8;
-      size_t i = 0U;
-      while (v[i] != '\0' && (isdigit((unsigned char)v[i]) || v[i] == '.') && i + 1U < 64U) {
-        out_ver[i] = v[i];
-        i++;
+static bool parse_version_token(const char *v, char out_ver[64]) {
+  size_t i = 0U;
+  while (v[i] != '\0' && (isdigit((unsigned char)v[i]) || v[i] == '.') && i + 1U < 64U) {
+    out_ver[i] = v[i];
+    i++;
+  }
+  out_ver[i] = '\0';
+  return i > 0U;
+}
+
+static void extract_version(char out_ver[64]) {
+  char *conf = read_file_all("project.conf", NULL);
+  if (conf) {
+    const char *line = conf;
+    while (line && *line != '\0') {
+      if (strncmp(line, "VERSION=", 8) == 0 && parse_version_token(line + 8, out_ver)) {
+        free(conf);
+        return;
       }
-      out_ver[i] = '\0';
-      if (i > 0U) return;
+      const char *nl = strchr(line, '\n');
+      line = nl ? (nl + 1) : NULL;
     }
+    free(conf);
+  }
+
+  char *cmake = read_file_all("CMakeLists.txt", NULL);
+  if (cmake) {
+    const char *p = strstr(cmake, "project(libnbase");
+    if (p) {
+      const char *v = strstr(p, "VERSION ");
+      if (v && parse_version_token(v + 8, out_ver)) {
+        free(cmake);
+        return;
+      }
+    }
+    free(cmake);
   }
   snprintf(out_ver, 64U, "unknown");
 }
@@ -223,7 +245,7 @@ static bool generate_c_api(const char *ver, bool check_mode) {
 
   strbuf_t out;
   sb_init(&out);
-  char hdr[256];
+  char hdr[512];
   snprintf(
       hdr,
       sizeof(hdr),
@@ -298,7 +320,7 @@ static bool generate_http_api(const char *ver, bool check_mode) {
 
   strbuf_t out;
   sb_init(&out);
-  char hdr[256];
+  char hdr[512];
   snprintf(
       hdr,
       sizeof(hdr),
@@ -324,6 +346,15 @@ static bool generate_http_api(const char *ver, bool check_mode) {
       "|---|---|---|\n"
       "| `/api/collections/:name/*` | `ANY` | Scoped multi-collection proxy (all `/api/*` and `/stats` routes apply to `:name`; supports LRU unload & lazy reload) |\n"
       "| `/api/collections/:name` | `GET, DELETE` | Get collection info (without waking unloaded collections) or delete a non-default collection |\n"
+      "| `/api/collections/:name/rows/upsert` | `POST` | Upsert a `dim: 0` table row (`pk`, columns, `ttl_sec`, `if_absent` / `if_match`, `atomic_inc`) |\n"
+      "| `/api/collections/:name/rows/query` | `POST` | Query `dim: 0` table rows with structured metadata filter, sorting, and pagination |\n"
+      "| `/api/collections/:name/rows` | `GET, POST` | List/sort paginated `dim: 0` table rows or upsert a row |\n"
+      "| `/api/collections/:name/rows/:pk` | `GET, DELETE` | Get or delete a `dim: 0` table row by primary key |\n"
+      "| `/api/collections/:name/stats` | `GET` | Get `dim: 0` table row, slot, tombstone, and memory statistics |\n"
+      "| `/api/collections/:name/health` | `GET` | Check `dim: 0` table collection readiness |\n"
+      "| `/api/collections/:name/admin/checkpoint` | `POST` | Snapshot `table.nbt` and truncate `table.nbwt` WAL |\n"
+      "| `/api/collections/:name/admin/compact` | `POST` | Rewrite `table.nbt` reclaiming deleted/expired tombstones |\n"
+      "| `/api/collections/:name/admin/sweep` | `POST` | Sweep expired TTL rows and persist WAL tombstones |\n"
       "| `/api/vectors/:id` | `GET, HEAD, PUT, PATCH, DELETE` | Single vector record CRUD |\n"
       "| `/api/vectors/:id/exists` | `GET` | Check whether vector ID exists |\n"
       "| `/api/vectors/:id/similar` | `GET, POST` | Find vectors similar to `:id` |\n"
@@ -398,7 +429,7 @@ static bool extract_usage(const char *file_path, const char *prog_name, strbuf_t
 static bool generate_cli_docs(const char *ver, bool check_mode) {
   strbuf_t out;
   sb_init(&out);
-  char hdr[256];
+  char hdr[512];
   snprintf(
       hdr,
       sizeof(hdr),
@@ -437,14 +468,8 @@ int main(int argc, char **argv) {
     }
   }
 
-  char *cmake = read_file_all("CMakeLists.txt", NULL);
-  if (!cmake) {
-    fprintf(stderr, "Failed to read CMakeLists.txt\n");
-    return 1;
-  }
   char ver[64];
-  extract_version(cmake, ver);
-  free(cmake);
+  extract_version(ver);
 
   bool ok1 = generate_c_api(ver, check_mode);
   bool ok2 = generate_http_api(ver, check_mode);

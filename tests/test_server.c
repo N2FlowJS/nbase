@@ -4629,6 +4629,17 @@ static void test_http_server_table_collections(void) {
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/health", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(r.body && strstr(r.body, "\"kind\":\"table\"") != NULL);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/health", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/search", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
   ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/kv_state", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 200);
   free(r.body);

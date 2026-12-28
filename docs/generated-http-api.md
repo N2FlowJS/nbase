@@ -1,4 +1,4 @@
-# HTTP/1.1 REST API Reference (`vunknown`)
+# HTTP/1.1 REST API Reference (`v1.35.52`)
 
 > **Auto-generated** from [`src/http_server.c`](../src/http_server.c) by `tools/generate_docs.c` (pure C11). Do not edit manually.
 
@@ -53,6 +53,15 @@
 |---|---|---|
 | `/api/collections/:name/*` | `ANY` | Scoped multi-collection proxy (all `/api/*` and `/stats` routes apply to `:name`; supports LRU unload & lazy reload) |
 | `/api/collections/:name` | `GET, DELETE` | Get collection info (without waking unloaded collections) or delete a non-default collection |
+| `/api/collections/:name/rows/upsert` | `POST` | Upsert a `dim: 0` table row (`pk`, columns, `ttl_sec`, `if_absent` / `if_match`, `atomic_inc`) |
+| `/api/collections/:name/rows/query` | `POST` | Query `dim: 0` table rows with structured metadata filter, sorting, and pagination |
+| `/api/collections/:name/rows` | `GET, POST` | List/sort paginated `dim: 0` table rows or upsert a row |
+| `/api/collections/:name/rows/:pk` | `GET, DELETE` | Get or delete a `dim: 0` table row by primary key |
+| `/api/collections/:name/stats` | `GET` | Get `dim: 0` table row, slot, tombstone, and memory statistics |
+| `/api/collections/:name/health` | `GET` | Check `dim: 0` table collection readiness |
+| `/api/collections/:name/admin/checkpoint` | `POST` | Snapshot `table.nbt` and truncate `table.nbwt` WAL |
+| `/api/collections/:name/admin/compact` | `POST` | Rewrite `table.nbt` reclaiming deleted/expired tombstones |
+| `/api/collections/:name/admin/sweep` | `POST` | Sweep expired TTL rows and persist WAL tombstones |
 | `/api/vectors/:id` | `GET, HEAD, PUT, PATCH, DELETE` | Single vector record CRUD |
 | `/api/vectors/:id/exists` | `GET` | Check whether vector ID exists |
 | `/api/vectors/:id/similar` | `GET, POST` | Find vectors similar to `:id` |
