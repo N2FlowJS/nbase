@@ -116,14 +116,8 @@ static bool json_esc_exact(const char *src, char *dst, size_t cap) {
   return true;
 }
 
-static bool json_str(const char *json, const char *key, char *out, size_t cap) {
-  char pat[96];
-  snprintf(pat, sizeof(pat), "\"%s\"", key);
-  const char *p = strstr(json, pat);
-  if (!p) return false;
-  p += strlen(pat);
-  while (*p == ' ' || *p == '\t' || *p == ':') p++;
-  if (*p != '"') return false;
+static bool decode_json_str_literal(const char *p, char *out, size_t cap) {
+  if (!p || *p != '"' || !out || cap == 0U) return false;
   p++;
   size_t j = 0;
   while (*p != '\0' && *p != '"' && j + 1 < cap) {
@@ -141,7 +135,17 @@ static bool json_str(const char *json, const char *key, char *out, size_t cap) {
     }
   }
   out[j] = '\0';
-  return true;
+  return *p == '"';
+}
+
+static bool json_str(const char *json, const char *key, char *out, size_t cap) {
+  char pat[96];
+  snprintf(pat, sizeof(pat), "\"%s\"", key);
+  const char *p = strstr(json, pat);
+  if (!p) return false;
+  p += strlen(pat);
+  while (*p == ' ' || *p == '\t' || *p == ':') p++;
+  return decode_json_str_literal(p, out, cap);
 }
 
 static bool json_u64(const char *json, const char *key, uint64_t *out) {
@@ -207,12 +211,12 @@ static char *http_call(const char *method, const char *path, const char *body, i
   int hlen = snprintf(
       hdr,
       sizeof(hdr),
-      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n%s%s%s\r\n",
+      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %llu\r\n%s%s%s\r\n",
       method,
       path,
       g_host,
       (unsigned int)g_port,
-      blen,
+      (unsigned long long)blen,
       g_api_key[0] ? "Authorization: Bearer " : "",
       g_api_key[0] ? g_api_key : "",
       g_api_key[0] ? "\r\n" : "");
@@ -274,28 +278,234 @@ static void dispatch_http(const char *id_raw, const char *method, const char *pa
   free(resp);
 }
 
-static bool extract_json_array_raw(const char *json, const char *key, char *out, size_t cap) {
-  char pat[96];
-  snprintf(pat, sizeof(pat), "\"%s\"", key);
-  const char *p = strstr(json, pat);
-  if (!p) return false;
-  p += strlen(pat);
-  while (*p == ' ' || *p == '\t' || *p == ':') p++;
-  if (*p != '[') return false;
-  size_t j = 0;
-  int depth = 0;
-  while (*p != '\0' && j + 1 < cap) {
-    if (*p == '[') depth++;
-    else if (*p == ']') {
-      depth--;
-      out[j++] = *p++;
-      if (depth == 0) break;
+static const char *skip_ws(const char *p) {
+  while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
+  return p;
+}
+
+static const char *skip_json_string(const char *p) {
+  if (!p || *p != '"') return NULL;
+  p++;
+  while (*p != '\0') {
+    if (*p == '\\') {
+      p++;
+      if (*p == '\0') return NULL;
+      p++;
       continue;
     }
-    out[j++] = *p++;
+    if (*p == '"') return p + 1;
+    p++;
   }
-  out[j] = '\0';
-  return depth == 0 && j >= 2;
+  return NULL;
+}
+
+static const char *skip_json_compound(const char *p, char open_ch, char close_ch) {
+  if (!p || *p != open_ch) return NULL;
+  int depth = 0;
+  while (*p != '\0') {
+    if (*p == '"') {
+      p = skip_json_string(p);
+      if (!p) return NULL;
+      continue;
+    }
+    if (*p == open_ch) depth++;
+    else if (*p == close_ch) {
+      depth--;
+      p++;
+      if (depth == 0) return p;
+      continue;
+    }
+    p++;
+  }
+  return NULL;
+}
+
+static const char *skip_json_value(const char *p) {
+  p = skip_ws(p);
+  if (!p || *p == '\0') return NULL;
+  if (*p == '"') return skip_json_string(p);
+  if (*p == '{') return skip_json_compound(p, '{', '}');
+  if (*p == '[') return skip_json_compound(p, '[', ']');
+  while (*p != '\0' && *p != ',' && *p != '}' && *p != ']' &&
+         *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+    p++;
+  }
+  return p;
+}
+
+static const char *find_json_top_value(const char *obj, const char *key) {
+  if (!obj || !key) return NULL;
+  const char *p = skip_ws(obj);
+  if (*p != '{') return NULL;
+  p++;
+  size_t klen = strlen(key);
+  while (*p != '\0') {
+    p = skip_ws(p);
+    if (*p == '}') return NULL;
+    if (*p == ',') { p++; p = skip_ws(p); }
+    if (*p == '}') return NULL;
+    if (*p != '"') return NULL;
+    const char *ks = p + 1;
+    const char *ke = skip_json_string(p);
+    if (!ke) return NULL;
+    size_t raw_len = (size_t)((ke - 1) - ks);
+    bool match = (raw_len == klen && memcmp(ks, key, klen) == 0);
+    p = skip_ws(ke);
+    if (*p != ':') return NULL;
+    p = skip_ws(p + 1);
+    if (*p == '\0') return NULL;
+    if (match) return p;
+    p = skip_json_value(p);
+    if (!p) return NULL;
+  }
+  return NULL;
+}
+
+static bool json_top_str(const char *obj, const char *key, char *out, size_t cap) {
+  const char *val = find_json_top_value(obj, key);
+  if (!val || *val != '"') return false;
+  return decode_json_str_literal(val, out, cap);
+}
+
+static bool extract_json_compound_raw(
+    const char *json,
+    const char *key,
+    char open_ch,
+    char close_ch,
+    char *out,
+    size_t cap) {
+  const char *val = find_json_top_value(json, key);
+  if (!val || *val != open_ch) return false;
+  const char *end = skip_json_compound(val, open_ch, close_ch);
+  if (!end) return false;
+  size_t len = (size_t)(end - val);
+  if (len == 0 || len >= cap) return false;
+  memcpy(out, val, len);
+  out[len] = '\0';
+  return true;
+}
+
+static bool extract_json_array_raw(const char *json, const char *key, char *out, size_t cap) {
+  return extract_json_compound_raw(json, key, '[', ']', out, cap);
+}
+
+static bool is_valid_collection_name(const char *s) {
+  if (!s || s[0] == '\0') return false;
+  size_t n = strlen(s);
+  if (n > 64U) return false;
+  for (size_t i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static bool url_encode_component(const char *src, char *dst, size_t cap) {
+  static const char hex[] = "0123456789ABCDEF";
+  if (!src || !dst || cap == 0U) return false;
+  size_t j = 0U;
+  for (size_t i = 0U; src[i] != '\0'; i++) {
+    unsigned char c = (unsigned char)src[i];
+    bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+                      c == '.' || c == '~';
+    if (unreserved) {
+      if (j + 1U >= cap) return false;
+      dst[j++] = (char)c;
+    } else {
+      if (j + 3U >= cap) return false;
+      dst[j++] = '%';
+      dst[j++] = hex[(c >> 4) & 0x0FU];
+      dst[j++] = hex[c & 0x0FU];
+    }
+  }
+  dst[j] = '\0';
+  return true;
+}
+
+static bool parse_top_bool_opt(const char *args, const char *key, bool *out, bool *found) {
+  *found = false;
+  const char *v = find_json_top_value(args, key);
+  if (!v) return true;
+  if (strncmp(v, "null", 4) == 0 && (v[4] == ',' || v[4] == '}' || v[4] == ' ' || v[4] == '\t' || v[4] == '\r' || v[4] == '\n')) {
+    return true;
+  }
+  *found = true;
+  if (strncmp(v, "true", 4) == 0 && (v[4] == ',' || v[4] == '}' || v[4] == ' ' || v[4] == '\t' || v[4] == '\r' || v[4] == '\n')) {
+    *out = true;
+    return true;
+  }
+  if (strncmp(v, "false", 5) == 0 && (v[5] == ',' || v[5] == '}' || v[5] == ' ' || v[5] == '\t' || v[5] == '\r' || v[5] == '\n')) {
+    *out = false;
+    return true;
+  }
+  return false;
+}
+
+static bool parse_top_i64_opt(const char *args, const char *key, int64_t *out, bool *found) {
+  *found = false;
+  const char *v = find_json_top_value(args, key);
+  if (!v) return true;
+  if (strncmp(v, "null", 4) == 0 && (v[4] == ',' || v[4] == '}' || v[4] == ' ' || v[4] == '\t' || v[4] == '\r' || v[4] == '\n')) {
+    return true;
+  }
+  *found = true;
+  if (*v != '-' && !isdigit((unsigned char)*v)) return false;
+  char *end = NULL;
+  long long parsed = strtoll(v, &end, 10);
+  if (!end || end == v) return false;
+  if (*end != '\0' && *end != ',' && *end != '}' && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') {
+    return false;
+  }
+  *out = (int64_t)parsed;
+  return true;
+}
+
+static bool parse_top_u64_opt(const char *args, const char *key, uint64_t *out, bool *found) {
+  *found = false;
+  const char *v = find_json_top_value(args, key);
+  if (!v) return true;
+  if (strncmp(v, "null", 4) == 0 && (v[4] == ',' || v[4] == '}' || v[4] == ' ' || v[4] == '\t' || v[4] == '\r' || v[4] == '\n')) {
+    return true;
+  }
+  *found = true;
+  if (!isdigit((unsigned char)*v)) return false;
+  char *end = NULL;
+  unsigned long long parsed = strtoull(v, &end, 10);
+  if (!end || end == v) return false;
+  if (*end != '\0' && *end != ',' && *end != '}' && *end != ' ' && *end != '\t' && *end != '\r' && *end != '\n') {
+    return false;
+  }
+  *out = (uint64_t)parsed;
+  return true;
+}
+
+static bool append_raw_json_obj_field(
+    const char *args,
+    const char *key,
+    char *body,
+    size_t cap,
+    size_t *off,
+    bool *has_err) {
+  const char *v = find_json_top_value(args, key);
+  if (!v) return false;
+  if (strncmp(v, "null", 4) == 0 && (v[4] == ',' || v[4] == '}' || v[4] == ' ' || v[4] == '\t' || v[4] == '\r' || v[4] == '\n')) {
+    return false;
+  }
+  char raw[32768];
+  if (!extract_json_compound_raw(args, key, '{', '}', raw, sizeof(raw))) {
+    *has_err = true;
+    return false;
+  }
+  int w = snprintf(body + *off, cap - *off, ",\"%s\":%s", key, raw);
+  if (w < 0 || (size_t)w >= cap - *off) {
+    *has_err = true;
+    return false;
+  }
+  *off += (size_t)w;
+  return true;
 }
 
 static void build_memory_filter(const char *ecat, const char *eaid, char *out, size_t cap) {
@@ -336,7 +546,14 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_save\",\"description\":\"Persist database snapshot to disk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_compact\",\"description\":\"Compact tombstones and reclaim memory/storage\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
       "{\"name\":\"nbase_checkpoint\",\"description\":\"Checkpoint WAL log into durable snapshot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-      "{\"name\":\"nbase_rebuild_hnsw\",\"description\":\"Rebuild the HNSW vector index to restore optimal recall/latency\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
+      "{\"name\":\"nbase_rebuild_hnsw\",\"description\":\"Rebuild the HNSW vector index to restore optimal recall/latency\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+      "{\"name\":\"nbase_create_table\",\"description\":\"Create a dim=0 relational/key-value table collection with O(1) primary-key lookup and WAL+snapshot durability\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}},"
+      "{\"name\":\"nbase_upsert_row\",\"description\":\"Upsert a row in a dim=0 table collection by primary key pk (supports fields, ttl_sec, if_absent, if_match, atomic_inc, replace_all)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"},\"fields\":{\"type\":\"object\"},\"ttl_sec\":{\"type\":\"integer\"},\"if_absent\":{\"type\":\"boolean\"},\"if_match\":{\"type\":\"object\"},\"atomic_inc\":{\"type\":\"object\"},\"replace_all\":{\"type\":\"boolean\"}},\"required\":[\"table\",\"pk\"]}},"
+      "{\"name\":\"nbase_get_row\",\"description\":\"Fetch a single row from a dim=0 table collection by primary key pk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"}},\"required\":[\"table\",\"pk\"]}},"
+      "{\"name\":\"nbase_delete_row\",\"description\":\"Delete a row from a dim=0 table collection by primary key pk\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"pk\":{\"type\":\"string\"}},\"required\":[\"table\",\"pk\"]}},"
+      "{\"name\":\"nbase_query_rows\",\"description\":\"Query or list rows in a dim=0 table collection with optional structured filter, sort_by, sort_desc, limit (1..1000), and offset\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"},\"filter\":{\"type\":\"object\"},\"sort_by\":{\"type\":\"string\"},\"sort_desc\":{\"type\":\"boolean\"},\"limit\":{\"type\":\"integer\"},\"offset\":{\"type\":\"integer\"}},\"required\":[\"table\"]}},"
+      "{\"name\":\"nbase_table_stats\",\"description\":\"Get active_rows, total_slots, tombstones, and memory_bytes for a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
+      "{\"name\":\"nbase_sweep_rows\",\"description\":\"Sweep expired TTL rows in a dim=0 table collection and persist tombstones to table.nbwt\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}}"
       "]}}\n",
       stdout);
   fflush(stdout);
@@ -344,13 +561,13 @@ static void handle_tools_list(const char *id_raw) {
 
 static void handle_tools_call(const char *id_raw, const char *line) {
   char name[64] = {0};
-  const char *params = strstr(line, "\"params\"");
-  if (!params || !json_str(params, "name", name, sizeof(name))) {
+  const char *params = find_json_top_value(line, "params");
+  if (!params || *params != '{' || !json_top_str(params, "name", name, sizeof(name))) {
     write_result(id_raw, "Missing tool name", true);
     return;
   }
-  const char *args = strstr(params, "\"arguments\"");
-  if (!args) args = "{}";
+  const char *args = find_json_top_value(params, "arguments");
+  if (!args || *args != '{') args = "{}";
 
   if (strcmp(name, "nbase_health") == 0) {
     dispatch_http(id_raw, "GET", "/health", NULL);
@@ -582,6 +799,171 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_http(id_raw, "POST", "/api/admin/checkpoint", "{}");
   } else if (strcmp(name, "nbase_rebuild_hnsw") == 0) {
     dispatch_http(id_raw, "POST", "/api/admin/rebuild", "{}");
+  } else if (strcmp(name, "nbase_create_table") == 0) {
+    char tname[128] = {0};
+    (void)json_top_str(args, "name", tname, sizeof(tname));
+    if (!is_valid_collection_name(tname)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    char body[256];
+    snprintf(body, sizeof(body), "{\"name\":\"%s\",\"dim\":0,\"kind\":\"table\"}", tname);
+    dispatch_http(id_raw, "POST", "/api/collections", body);
+  } else if (strcmp(name, "nbase_upsert_row") == 0) {
+    char tbl[128] = {0}, pk[260] = {0}, epk[520];
+    (void)json_top_str(args, "table", tbl, sizeof(tbl));
+    (void)json_top_str(args, "pk", pk, sizeof(pk));
+    if (!is_valid_collection_name(tbl)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    if (pk[0] == '\0' || strlen(pk) >= 256U || !json_esc_exact(pk, epk, sizeof(epk))) {
+      write_result(id_raw, "Invalid or too-large row pk (1-255 bytes)", true);
+      return;
+    }
+    bool has_ttl = false, has_if_absent = false, has_replace = false;
+    bool if_absent = false, replace_all = false;
+    int64_t ttl_sec = -1LL;
+    if (!parse_top_i64_opt(args, "ttl_sec", &ttl_sec, &has_ttl) || (has_ttl && ttl_sec < -1LL)) {
+      write_result(id_raw, "Invalid ttl_sec", true);
+      return;
+    }
+    if (!parse_top_bool_opt(args, "if_absent", &if_absent, &has_if_absent)) {
+      write_result(id_raw, "Invalid if_absent boolean", true);
+      return;
+    }
+    if (!parse_top_bool_opt(args, "replace_all", &replace_all, &has_replace)) {
+      write_result(id_raw, "Invalid replace_all boolean", true);
+      return;
+    }
+    size_t body_cap = 65536U;
+    char *body = (char *)malloc(body_cap);
+    if (!body) {
+      write_result(id_raw, "Out of memory", true);
+      return;
+    }
+    size_t off = (size_t)snprintf(body, body_cap, "{\"pk\":\"%s\"", epk);
+    bool obj_err = false;
+    (void)append_raw_json_obj_field(args, "fields", body, body_cap, &off, &obj_err);
+    (void)append_raw_json_obj_field(args, "if_match", body, body_cap, &off, &obj_err);
+    (void)append_raw_json_obj_field(args, "atomic_inc", body, body_cap, &off, &obj_err);
+    if (!obj_err && has_ttl) {
+      int w = snprintf(body + off, body_cap - off, ",\"ttl_sec\":%lld", (long long)ttl_sec);
+      if (w < 0 || (size_t)w >= body_cap - off) obj_err = true;
+      else off += (size_t)w;
+    }
+    if (!obj_err && has_if_absent) {
+      int w = snprintf(body + off, body_cap - off, ",\"if_absent\":%s", if_absent ? "true" : "false");
+      if (w < 0 || (size_t)w >= body_cap - off) obj_err = true;
+      else off += (size_t)w;
+    }
+    if (!obj_err && has_replace) {
+      int w = snprintf(body + off, body_cap - off, ",\"replace_all\":%s", replace_all ? "true" : "false");
+      if (w < 0 || (size_t)w >= body_cap - off) obj_err = true;
+      else off += (size_t)w;
+    }
+    if (obj_err || off + 2U >= body_cap) {
+      free(body);
+      write_result(id_raw, "Invalid or too-large table upsert payload", true);
+      return;
+    }
+    body[off++] = '}';
+    body[off] = '\0';
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s/rows/upsert", tbl);
+    dispatch_http(id_raw, "POST", path, body);
+    free(body);
+  } else if (strcmp(name, "nbase_get_row") == 0 || strcmp(name, "nbase_delete_row") == 0) {
+    char tbl[128] = {0}, pk[260] = {0}, enc_pk[800];
+    (void)json_top_str(args, "table", tbl, sizeof(tbl));
+    (void)json_top_str(args, "pk", pk, sizeof(pk));
+    if (!is_valid_collection_name(tbl)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    if (pk[0] == '\0' || strlen(pk) >= 256U || !url_encode_component(pk, enc_pk, sizeof(enc_pk))) {
+      write_result(id_raw, "Invalid or too-large row pk (1-255 bytes)", true);
+      return;
+    }
+    char path[960];
+    snprintf(path, sizeof(path), "/api/collections/%s/rows/%s", tbl, enc_pk);
+    dispatch_http(id_raw, (strcmp(name, "nbase_get_row") == 0) ? "GET" : "DELETE", path, NULL);
+  } else if (strcmp(name, "nbase_query_rows") == 0) {
+    char tbl[128] = {0}, sort_by[128] = {0}, esort[256];
+    (void)json_top_str(args, "table", tbl, sizeof(tbl));
+    if (!is_valid_collection_name(tbl)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    bool has_sort = json_top_str(args, "sort_by", sort_by, sizeof(sort_by)) && sort_by[0] != '\0';
+    if (has_sort && !json_esc_exact(sort_by, esort, sizeof(esort))) {
+      write_result(id_raw, "Invalid sort_by field", true);
+      return;
+    }
+    bool has_desc = false, sort_desc = false, has_lim = false, has_off = false;
+    uint64_t limit = 50ULL, offset = 0ULL;
+    if (!parse_top_bool_opt(args, "sort_desc", &sort_desc, &has_desc)) {
+      write_result(id_raw, "Invalid sort_desc boolean", true);
+      return;
+    }
+    if (!parse_top_u64_opt(args, "limit", &limit, &has_lim) || (has_lim && (limit == 0ULL || limit > 1000ULL))) {
+      write_result(id_raw, "Invalid limit (expected 1..1000)", true);
+      return;
+    }
+    if (!parse_top_u64_opt(args, "offset", &offset, &has_off)) {
+      write_result(id_raw, "Invalid offset", true);
+      return;
+    }
+    size_t body_cap = 40960U;
+    char *body = (char *)malloc(body_cap);
+    if (!body) {
+      write_result(id_raw, "Out of memory", true);
+      return;
+    }
+    size_t off = (size_t)snprintf(body, body_cap, "{\"limit\":%llu,\"offset\":%llu", (unsigned long long)limit, (unsigned long long)offset);
+    bool obj_err = false;
+    (void)append_raw_json_obj_field(args, "filter", body, body_cap, &off, &obj_err);
+    if (!obj_err && has_sort) {
+      int w = snprintf(body + off, body_cap - off, ",\"sort_by\":\"%s\"", esort);
+      if (w < 0 || (size_t)w >= body_cap - off) obj_err = true;
+      else off += (size_t)w;
+    }
+    if (!obj_err && has_desc) {
+      int w = snprintf(body + off, body_cap - off, ",\"sort_desc\":%s", sort_desc ? "true" : "false");
+      if (w < 0 || (size_t)w >= body_cap - off) obj_err = true;
+      else off += (size_t)w;
+    }
+    if (obj_err || off + 2U >= body_cap) {
+      free(body);
+      write_result(id_raw, "Invalid or too-large query_rows payload", true);
+      return;
+    }
+    body[off++] = '}';
+    body[off] = '\0';
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s/rows/query", tbl);
+    dispatch_http(id_raw, "POST", path, body);
+    free(body);
+  } else if (strcmp(name, "nbase_table_stats") == 0) {
+    char tbl[128] = {0};
+    (void)json_top_str(args, "table", tbl, sizeof(tbl));
+    if (!is_valid_collection_name(tbl)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s/stats", tbl);
+    dispatch_http(id_raw, "GET", path, NULL);
+  } else if (strcmp(name, "nbase_sweep_rows") == 0) {
+    char tbl[128] = {0};
+    (void)json_top_str(args, "table", tbl, sizeof(tbl));
+    if (!is_valid_collection_name(tbl)) {
+      write_result(id_raw, "Invalid table name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s/admin/sweep", tbl);
+    dispatch_http(id_raw, "POST", path, "{}");
   } else {
     write_result(id_raw, "Unknown tool", true);
   }

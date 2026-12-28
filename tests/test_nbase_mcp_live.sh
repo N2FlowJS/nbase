@@ -56,13 +56,25 @@ OUT="$(printf '%s\n' \
   '{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"nbase_search_text","arguments":{"query":"escaped_engine","k":1}}}' \
   '{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"nbase_forget","arguments":{"id":1003}}}' \
   '{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"nbase_forget","arguments":{"id":1001}}}' \
+  '{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"nbase_create_table","arguments":{"name":"mcp_kv"}}}' \
+  '{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"nbase_upsert_row","arguments":{"fields":{"role":"admin","score":10,"table":"nested","pk":"nested_pk"},"table":"mcp_kv","pk":"user:alice/role","ttl_sec":120}}}' \
+  '{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"nbase_upsert_row","arguments":{"table":"mcp_kv","pk":"user:alice/role","atomic_inc":{"score":5},"if_match":{"key":"role","value":"admin"}}}}' \
+  '{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"nbase_get_row","arguments":{"table":"mcp_kv","pk":"user:alice/role"}}}' \
+  '{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"nbase_query_rows","arguments":{"table":"mcp_kv","filter":{"role":"admin"},"sort_by":"score","sort_desc":true,"limit":10}}}' \
+  '{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"nbase_table_stats","arguments":{"table":"mcp_kv"}}}' \
+  '{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"nbase_sweep_rows","arguments":{"table":"mcp_kv"}}}' \
+  '{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"nbase_delete_row","arguments":{"table":"mcp_kv","pk":"user:alice/role"}}}' \
   | "$MCP_BIN" --url "http://127.0.0.1:$PORT/")"
 
 ERR_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":true' || true)"
 OK_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":false' || true)"
-if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 22 ]]; then
-  echo "Expected 22 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
+if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 30 ]]; then
+  echo "Expected 30 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
   echo "$OUT" >&2
+  exit 1
+fi
+if ! printf '%s\n' "$OUT" | grep -q '"id":26,.*15'; then
+  echo "Expected atomic_inc row score=15 in nbase_get_row output: $OUT" >&2
   exit 1
 fi
 
@@ -94,4 +106,4 @@ if [[ "$UNAUTH_OUT" != *'"isError":true'* ]]; then
   echo "Expected missing --api-key call to fail on protected nbased: $UNAUTH_OUT" >&2
   exit 1
 fi
-echo "nbase-mcp live integration test passed (24/24 calls)"
+echo "nbase-mcp live integration test passed (32/32 calls)"

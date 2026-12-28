@@ -79,7 +79,7 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
 | `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
 
-## Available Tools (17)
+## Available Tools (27)
 
 ### Health & Telemetry
 
@@ -88,17 +88,32 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `nbase_health` | — | Probe `GET /health` to verify `nbased` liveness. |
 | `nbase_stats` | — | Retrieve vector count, HNSW stats, memory usage, and LRU cache telemetry. |
 | `nbase_count` | — | Return total stored vector count (`GET /api/vectors/count`). |
+| `nbase_list_collections` | — | List all vector and `dim: 0` table collections (`GET /api/collections`). |
 | `nbase_list_vectors` | — | List stored vector IDs with pagination (`limit`, `offset`). |
 
 ### Memory Read / Write
 
 | Tool | Required Args | Optional Args | Purpose |
 | --- | --- | --- | --- |
-| `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id` | Upsert a memory (`kind="agent_memory"`). Pass `vector` to create a new ID. |
-| `nbase_recall` | `query` | `vector`, `k`, `category`, `agent_id` | Smart Agent Memory recall (Hybrid RRF with `vector`, or BM25 text-only, auto-filtered to `kind="agent_memory"`). |
+| `nbase_remember` | `id`, `text` | `vector`, `category`, `agent_id`, `importance`, `ttl_sec` | Upsert a memory (`kind="agent_memory"`). Pass `vector` to create a new ID. |
+| `nbase_patch_memory` | `id`, `text` | — | Update text on an existing agent memory record by ID (`POST /api/vectors/text`). |
+| `nbase_recall` | `query` | `vector`, `k`, `alpha`, `rrf_k`, `category`, `agent_id` | Smart Agent Memory recall (Hybrid RRF with `vector`, or BM25 text-only, auto-filtered to `kind="agent_memory"`). |
 | `nbase_list_memories` | — | `limit`, `offset`, `category`, `agent_id` | Browse stored agent memories (`POST /api/search/metadata`, auto-filtered to `kind="agent_memory"`). |
 | `nbase_get_vector` | `id` | — | Fetch a single stored vector, text, and metadata by ID. |
-| `nbase_delete_vector` | `id` | — | Delete a vector by ID (`DELETE /api/vectors/:id`). |
+| `nbase_delete_vector` | `id` | — | Delete a vector by ID (`POST /api/vectors/delete`). |
+| `nbase_forget` | `id` | — | Alias for `nbase_delete_vector` to remove an agent memory by ID. |
+
+### `dim: 0` Relational & Key-Value Table Collections
+
+| Tool | Required Args | Optional Args | Purpose |
+| --- | --- | --- | --- |
+| `nbase_create_table` | `name` | — | Create a `dim: 0` (`kind="table"`) collection (`POST /api/collections`). |
+| `nbase_upsert_row` | `table`, `pk` | `fields`, `ttl_sec`, `if_absent`, `if_match`, `atomic_inc`, `replace_all` | Upsert a primary-key row with atomic increments and CAS/TTL options (`POST /api/collections/<table>/rows/upsert`). |
+| `nbase_get_row` | `table`, `pk` | — | Fetch a row by primary key (`GET /api/collections/<table>/rows/<pk>`). |
+| `nbase_delete_row` | `table`, `pk` | — | Delete a row by primary key (`DELETE /api/collections/<table>/rows/<pk>`). |
+| `nbase_query_rows` | `table` | `filter`, `sort_by`, `sort_desc`, `limit`, `offset` | Query/sort paginated table rows (`POST /api/collections/<table>/rows/query`). |
+| `nbase_table_stats` | `table` | — | Get row, slot, tombstone, and memory statistics (`GET /api/collections/<table>/stats`). |
+| `nbase_sweep_rows` | `table` | — | Sweep expired TTL rows and persist tombstones (`POST /api/collections/<table>/admin/sweep`). |
 
 ### Retrieval & Graph
 

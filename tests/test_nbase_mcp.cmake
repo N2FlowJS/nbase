@@ -25,6 +25,10 @@ file(WRITE "${REQ_FILE}"
   "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_search_text\",\"arguments\":{\"query\":\"\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_patch_memory\",\"arguments\":{\"id\":1,\"text\":\"\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_search_hybrid\",\"arguments\":{\"vector\":[1,0,0],\"query\":\"\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_create_table\",\"arguments\":{\"name\":\"bad/table\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_upsert_row\",\"arguments\":{\"table\":\"kv_state\",\"pk\":\"\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_upsert_row\",\"arguments\":{\"table\":\"kv_state\",\"pk\":\"k1\",\"fields\":\"bad\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_query_rows\",\"arguments\":{\"table\":\"kv_state\",\"limit\":5000}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"unknown/method\"}\n"
 )
 
@@ -48,8 +52,8 @@ if(NOT MCP_OUT MATCHES "\"id\":2,\"result\":\\{\\}")
 endif()
 string(REGEX MATCHALL "\"name\":\"nbase_[^\"]+\"" TOOL_MATCHES "${MCP_OUT}")
 list(LENGTH TOOL_MATCHES TOOL_COUNT)
-if(NOT TOOL_COUNT EQUAL 20)
-  message(FATAL_ERROR "Expected 20 MCP tools, got ${TOOL_COUNT}:\n${MCP_OUT}")
+if(NOT TOOL_COUNT EQUAL 27)
+  message(FATAL_ERROR "Expected 27 MCP tools, got ${TOOL_COUNT}:\n${MCP_OUT}")
 endif()
 if(NOT MCP_OUT MATCHES "\"id\":4,\"result\":\\{\"content\":\\[\\{\"type\":\"text\",\"text\":\"Unknown tool\"\\}\\],\"isError\":true\\}")
   message(FATAL_ERROR "Missing unknown tool error response in output:\n${MCP_OUT}")
@@ -65,6 +69,18 @@ if(NOT MCP_OUT MATCHES "\"id\":7,.*Invalid or too-large text")
 endif()
 if(NOT MCP_OUT MATCHES "\"id\":8,.*Invalid or too-large hybrid query")
   message(FATAL_ERROR "Missing empty search_hybrid query rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":9,.*Invalid table name")
+  message(FATAL_ERROR "Missing invalid table name rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":10,.*Invalid or too-large row pk")
+  message(FATAL_ERROR "Missing empty row pk rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":11,.*Invalid or too-large table upsert payload")
+  message(FATAL_ERROR "Missing malformed fields object rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":12,.*Invalid limit")
+  message(FATAL_ERROR "Missing out-of-range query_rows limit rejection in output:\n${MCP_OUT}")
 endif()
 
 execute_process(COMMAND "${PROG}" --url "http://" RESULT_VARIABLE BAD_URL_RC ERROR_VARIABLE BAD_URL_ERR)
