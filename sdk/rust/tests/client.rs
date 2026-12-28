@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use nbase::{
-    json, AddOptions, ExportOptions, GetManyOptions, ImportOptions, Map, NBaseClient, Patch,
-    RerankCandidate, RerankOptions, SearchOptions, Value, VectorRecord,
+    json, AddOptions, ExportOptions, GetManyOptions, ImportOptions, ListRowsOptions, Map,
+    Metadata, NBaseClient, Patch, QueryRowsOptions, RerankCandidate, RerankOptions, RowIfMatch,
+    SearchOptions, UpsertRowOptions, Value, VectorRecord,
 };
 
 #[derive(Clone, Debug)]
@@ -583,4 +584,113 @@ fn agent_memory_and_mcp_config() {
     let b3: serde_json::Value = serde_json::from_str(&requests[3].body).unwrap();
     assert_eq!(b3["filters"]["agent_id"], "codex");
     assert_eq!(b3["alpha"], 0.5);
+}
+
+#[test]
+fn table_collections_and_rows_api() {
+    let server = server(|req| {
+        if req.method == "GET" && req.path == "/api/collections/sessions" {
+            (404, r#"{"error":"not found"}"#.to_string())
+        } else if req.method == "POST" && req.path == "/api/collections" {
+            (201, r#"{"success":true,"kind":"table","dim":0}"#.to_string())
+        } else {
+            (200, r#"{"success":true}"#.to_string())
+        }
+    });
+    let client = NBaseClient::new(&server.url).with_api_key("secret");
+
+    client.create_table("sessions").expect("create table");
+    let ensured = client.ensure_table("sessions").expect("ensure table");
+    assert_eq!(ensured["kind"], "table");
+
+    let tbl = client.collection("sessions");
+    let mut fields = Metadata::new();
+    fields.insert("user".to_string(), Value::from("alice"));
+    let mut inc = Metadata::new();
+    inc.insert("visits".to_string(), Value::from(1));
+    tbl.upsert_row(
+        "user:a/b?c",
+        Some(fields),
+        UpsertRowOptions::default()
+            .ttl_sec(60)
+            .if_absent(false)
+            .if_match(RowIfMatch::new("tier", "pro"))
+            .atomic_inc(inc)
+            .replace_all(false),
+    )
+    .expect("upsert row");
+    tbl.get_row("user:a/b?c").expect("get row");
+    tbl.list_rows(
+        ListRowsOptions::default()
+            .limit(10)
+            .offset(2)
+            .sort_by("visits")
+            .sort_desc(true),
+    )
+    .expect("list rows");
+    tbl.query_rows(
+        QueryRowsOptions::default()
+            .filter(serde_json::json!([{"key":"user","op":"eq","value":"alice"}]))
+            .sort_by("visits")
+            .sort_desc(false)
+            .limit(5)
+            .offset(1),
+    )
+    .expect("query rows");
+    tbl.sweep_expired().expect("sweep expired");
+    tbl.delete_row("user:a/b?c").expect("delete row");
+
+    let requests = server.requests.lock().expect("requests lock");
+    let routes: Vec<String> = requests
+        .iter()
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    assert_eq!(
+        routes,
+        vec![
+            "POST /api/collections",
+            "GET /api/collections/sessions",
+            "POST /api/collections",
+            "POST /api/collections/sessions/rows/upsert",
+            "GET /api/collections/sessions/rows/user%3Aa%2Fb%3Fc",
+            "GET /api/collections/sessions/rows?limit=10&offset=2&sort_by=visits&sort_desc=true",
+            "POST /api/collections/sessions/rows/query",
+            "POST /api/collections/sessions/admin/sweep",
+            "DELETE /api/collections/sessions/rows/user%3Aa%2Fb%3Fc",
+        ]
+    );
+    let create_body: serde_json::Value = serde_json::from_str(&requests[0].body).unwrap();
+    assert_eq!(create_body["dim"], 0);
+    assert_eq!(create_body["kind"], "table");
+    assert!(create_body.get("metric").is_none());
+
+    let upsert_body: serde_json::Value = serde_json::from_str(&requests[3].body).unwrap();
+    assert_eq!(upsert_body["pk"], "user:a/b?c");
+    assert_eq!(upsert_body["ttl_sec"], 60);
+    assert_eq!(upsert_body["if_match"]["key"], "tier");
+    assert_eq!(upsert_body["atomic_inc"]["visits"], 1);
+
+    // Client-side validation checks
+    assert!(client.upsert_row("k", None, Default::default()).is_err());
+    assert!(client.collection("default").get_row("k").is_err());
+    assert!(tbl.get_row("").is_err());
+    assert!(tbl.get_row(&"a".repeat(256)).is_err());
+    assert!(tbl.get_row("bad\npk").is_err());
+    assert!(tbl
+        .upsert_row("u", None, UpsertRowOptions::default().ttl_sec(-2))
+        .is_err());
+    let mut bad_inc = Metadata::new();
+    bad_inc.insert("bad".to_string(), Value::from(true));
+    assert!(tbl
+        .upsert_row("u", None, UpsertRowOptions::default().atomic_inc(bad_inc))
+        .is_err());
+    assert!(tbl
+        .list_rows(ListRowsOptions::default().limit(1001))
+        .is_err());
+    assert!(client
+        .create_collection_with_kind("bad_tbl", 4, Some("table"), "cosine", None)
+        .is_err());
+    assert!(client
+        .create_collection_with_kind("bad_kind", 4, Some("graph"), "cosine", None)
+        .is_err());
 }

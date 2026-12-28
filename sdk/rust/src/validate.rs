@@ -250,3 +250,54 @@ pub(crate) fn validate_rerank_options(
     }
     Ok(())
 }
+
+pub(crate) fn validate_row_pk(pk: &str) -> Result<(), NBaseError> {
+    if pk.is_empty() || pk.len() >= 256 || pk.bytes().any(|b| b == 0 || b == b'\r' || b == b'\n') {
+        return Err(NBaseError::validation(
+            "Row primary key must be 1..=255 bytes without NUL/CR/LF",
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_row_atomic_inc(atomic_inc: &Metadata) -> Result<(), NBaseError> {
+    validate_metadata(atomic_inc, "atomic_inc")?;
+    for (key, value) in atomic_inc {
+        if !value.is_number() {
+            return Err(NBaseError::validation(format!(
+                "atomic_inc.{key} must be numeric"
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_row_if_match(key: &str, value: &Value) -> Result<(), NBaseError> {
+    if key.is_empty() {
+        return Err(NBaseError::validation("if_match.key must not be empty"));
+    }
+    let mut single = Map::new();
+    single.insert(key.to_string(), value.clone());
+    validate_metadata(&single, "if_match")
+}
+
+pub(crate) fn validate_row_pagination(
+    limit: Option<u32>,
+    sort_by: Option<&str>,
+) -> Result<(), NBaseError> {
+    if let Some(limit) = limit {
+        if limit > 1000 {
+            return Err(NBaseError::validation(
+                "limit must be an integer in 0..=1000",
+            ));
+        }
+    }
+    if let Some(sort_by) = sort_by {
+        if sort_by.is_empty() || sort_by.len() >= 64 {
+            return Err(NBaseError::validation(
+                "sort_by must be a non-empty string (< 64 bytes)",
+            ));
+        }
+    }
+    Ok(())
+}

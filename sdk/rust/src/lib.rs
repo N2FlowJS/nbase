@@ -27,8 +27,9 @@ pub use client::NBaseClient;
 pub use error::NBaseError;
 pub use options::{
     AddManyOptions, AddOptions, ExportOptions, GetManyOptions, GetOptions, HybridQuery,
-    ImportOptions, MetadataItem, MetadataSearchOptions, Patch, PatchValue, RerankCandidate,
-    RerankOptions, SearchOptions, TextItem, VectorRecord,
+    ImportOptions, ListRowsOptions, MetadataItem, MetadataSearchOptions, Patch, PatchValue,
+    QueryRowsOptions, RerankCandidate, RerankOptions, RowIfMatch, SearchOptions, TextItem,
+    UpsertRowOptions, VectorRecord,
 };
 pub use serde_json::{json, Map, Value};
 

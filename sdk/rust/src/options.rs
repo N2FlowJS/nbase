@@ -491,3 +491,139 @@ impl TextItem {
         }
     }
 }
+
+/// Conditional compare-and-swap check on an existing row field for [`crate::NBaseClient::upsert_row`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RowIfMatch {
+    pub key: String,
+    pub value: Value,
+}
+
+impl RowIfMatch {
+    /// Create an `if_match` precondition checking `key == value`.
+    pub fn new(key: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self {
+            key: key.into(),
+            value: value.into(),
+        }
+    }
+}
+
+/// Options for [`crate::NBaseClient::upsert_row`].
+#[derive(Debug, Clone, Default)]
+pub struct UpsertRowOptions {
+    pub ttl_sec: Option<i64>,
+    pub if_absent: Option<bool>,
+    pub if_match: Option<RowIfMatch>,
+    pub atomic_inc: Option<Metadata>,
+    pub replace_all: Option<bool>,
+}
+
+impl UpsertRowOptions {
+    /// Set row TTL in seconds (`0` removes expiration, `-1` preserves existing TTL on updates).
+    pub fn ttl_sec(mut self, ttl_sec: i64) -> Self {
+        self.ttl_sec = Some(ttl_sec);
+        self
+    }
+
+    /// Only insert when the primary key does not already exist.
+    pub fn if_absent(mut self, if_absent: bool) -> Self {
+        self.if_absent = Some(if_absent);
+        self
+    }
+
+    /// Only apply the update when field `key` currently equals `value`.
+    pub fn if_match(mut self, cond: RowIfMatch) -> Self {
+        self.if_match = Some(cond);
+        self
+    }
+
+    /// Atomically increment numeric fields by signed deltas.
+    pub fn atomic_inc(mut self, atomic_inc: Metadata) -> Self {
+        self.atomic_inc = Some(atomic_inc);
+        self
+    }
+
+    /// Replace all existing fields instead of merging on update.
+    pub fn replace_all(mut self, replace_all: bool) -> Self {
+        self.replace_all = Some(replace_all);
+        self
+    }
+}
+
+/// Options for [`crate::NBaseClient::list_rows`].
+#[derive(Debug, Clone, Default)]
+pub struct ListRowsOptions {
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+    pub sort_by: Option<String>,
+    pub sort_desc: Option<bool>,
+}
+
+impl ListRowsOptions {
+    /// Maximum rows to return (`0..=1000`).
+    pub fn limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Pagination offset.
+    pub fn offset(mut self, offset: u32) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+
+    /// Field name to sort by.
+    pub fn sort_by(mut self, sort_by: impl Into<String>) -> Self {
+        self.sort_by = Some(sort_by.into());
+        self
+    }
+
+    /// Sort descending when `true`.
+    pub fn sort_desc(mut self, sort_desc: bool) -> Self {
+        self.sort_desc = Some(sort_desc);
+        self
+    }
+}
+
+/// Options for [`crate::NBaseClient::query_rows`].
+#[derive(Debug, Clone, Default)]
+pub struct QueryRowsOptions {
+    pub filter: Option<Value>,
+    pub sort_by: Option<String>,
+    pub sort_desc: Option<bool>,
+    pub limit: Option<u32>,
+    pub offset: Option<u32>,
+}
+
+impl QueryRowsOptions {
+    /// Metadata filter object or condition array.
+    pub fn filter(mut self, filter: Value) -> Self {
+        self.filter = Some(filter);
+        self
+    }
+
+    /// Field name to sort by.
+    pub fn sort_by(mut self, sort_by: impl Into<String>) -> Self {
+        self.sort_by = Some(sort_by.into());
+        self
+    }
+
+    /// Sort descending when `true`.
+    pub fn sort_desc(mut self, sort_desc: bool) -> Self {
+        self.sort_desc = Some(sort_desc);
+        self
+    }
+
+    /// Maximum rows to return (`0..=1000`).
+    pub fn limit(mut self, limit: u32) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// Pagination offset.
+    pub fn offset(mut self, offset: u32) -> Self {
+        self.offset = Some(offset);
+        self
+    }
+}

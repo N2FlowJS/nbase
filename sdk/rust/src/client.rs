@@ -8,8 +8,9 @@ use ureq::Agent;
 use crate::error::NBaseError;
 use crate::options::{
     AddManyOptions, AddOptions, ExportOptions, GetManyOptions, GetOptions, HybridQuery,
-    ImportOptions, MetadataItem, MetadataSearchOptions, Patch, PatchValue, RerankCandidate,
-    RerankOptions, SearchOptions, TextItem, VectorRecord,
+    ImportOptions, ListRowsOptions, MetadataItem, MetadataSearchOptions, Patch, PatchValue,
+    QueryRowsOptions, RerankCandidate, RerankOptions, SearchOptions, TextItem, UpsertRowOptions,
+    VectorRecord,
 };
 use crate::validate;
 use crate::Metadata;
@@ -109,7 +110,54 @@ impl NBaseClient {
         self.request_json("GET", &format!("/api/collections/{name}"), None)
     }
 
-    /// Create a collection (`POST /api/collections`).
+    /// Create a collection (`POST /api/collections`) with explicit kind (`"vector"` or `"table"`).
+    pub fn create_collection_with_kind(
+        &self,
+        name: &str,
+        dim: u32,
+        kind: Option<&str>,
+        metric: &str,
+        cache_size: Option<u64>,
+    ) -> Result<Value, NBaseError> {
+        validate_collection_name(name)?;
+        let is_table = match kind {
+            None | Some("vector") => {
+                if dim == 0 || dim > 65536 {
+                    return Err(NBaseError::validation("dim must be in 1..=65536"));
+                }
+                validate_metric(metric)?;
+                false
+            }
+            Some("table") => {
+                if dim != 0 {
+                    return Err(NBaseError::validation(
+                        "Table collections must use dim = 0",
+                    ));
+                }
+                true
+            }
+            Some(other) => {
+                return Err(NBaseError::validation(format!(
+                    "Unsupported collection kind: {other}"
+                )));
+            }
+        };
+        let mut body = Map::new();
+        body.insert("name".to_string(), Value::from(name));
+        body.insert("dim".to_string(), Value::from(dim));
+        if let Some(kind_str) = kind {
+            body.insert("kind".to_string(), Value::from(kind_str));
+        }
+        if !is_table {
+            body.insert("metric".to_string(), Value::from(metric));
+        }
+        if let Some(cache_size) = cache_size {
+            body.insert("cacheSize".to_string(), Value::from(cache_size));
+        }
+        self.request_json("POST", "/api/collections", Some(&Value::Object(body)))
+    }
+
+    /// Create a vector collection (`POST /api/collections`).
     pub fn create_collection(
         &self,
         name: &str,
@@ -117,19 +165,12 @@ impl NBaseClient {
         metric: &str,
         cache_size: Option<u64>,
     ) -> Result<Value, NBaseError> {
-        validate_collection_name(name)?;
-        if dim == 0 || dim > 65536 {
-            return Err(NBaseError::validation("dim must be in 1..=65536"));
-        }
-        validate_metric(metric)?;
-        let mut body = Map::new();
-        body.insert("name".to_string(), Value::from(name));
-        body.insert("dim".to_string(), Value::from(dim));
-        body.insert("metric".to_string(), Value::from(metric));
-        if let Some(cache_size) = cache_size {
-            body.insert("cacheSize".to_string(), Value::from(cache_size));
-        }
-        self.request_json("POST", "/api/collections", Some(&Value::Object(body)))
+        self.create_collection_with_kind(name, dim, None, metric, cache_size)
+    }
+
+    /// Create a vectorless state/relational table collection (`dim = 0`, `kind = "table"`).
+    pub fn create_table(&self, name: &str) -> Result<Value, NBaseError> {
+        self.create_collection_with_kind(name, 0, Some("table"), "cosine", None)
     }
 
     /// Delete a non-default collection (`DELETE /api/collections/:name`).
@@ -165,6 +206,136 @@ impl NBaseClient {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Get an existing table collection, or create a `dim = 0` table if it returns HTTP 404.
+    pub fn ensure_table(&self, name: &str) -> Result<Value, NBaseError> {
+        match self.get_collection(name) {
+            Ok(val) => Ok(val),
+            Err(err) if err.status() == Some(404) => self.create_table(name),
+            Err(err) => Err(err),
+        }
+    }
+
+    fn require_named_collection(&self) -> Result<(), NBaseError> {
+        match &self.collection {
+            Some(col) if !col.is_empty() && col != "default" => Ok(()),
+            _ => Err(NBaseError::validation(
+                "Table rows API requires selecting a named table collection via client.collection(name)",
+            )),
+        }
+    }
+
+    /// Insert or update a row in the selected `dim = 0` table collection (`POST /api/rows/upsert`).
+    pub fn upsert_row(
+        &self,
+        pk: &str,
+        fields: Option<Metadata>,
+        options: UpsertRowOptions,
+    ) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        validate::validate_row_pk(pk)?;
+        let mut body = Map::new();
+        body.insert("pk".to_string(), Value::from(pk));
+        if let Some(fields) = fields {
+            validate::validate_metadata(&fields, "fields")?;
+            body.insert("fields".to_string(), Value::Object(fields));
+        }
+        if let Some(ttl_sec) = options.ttl_sec {
+            if ttl_sec < -1 {
+                return Err(NBaseError::validation("ttl_sec must be >= -1"));
+            }
+            body.insert("ttl_sec".to_string(), Value::from(ttl_sec));
+        }
+        if let Some(if_absent) = options.if_absent {
+            body.insert("if_absent".to_string(), Value::from(if_absent));
+        }
+        if let Some(if_match) = &options.if_match {
+            validate::validate_row_if_match(&if_match.key, &if_match.value)?;
+            let mut mobj = Map::new();
+            mobj.insert("key".to_string(), Value::from(if_match.key.as_str()));
+            mobj.insert("value".to_string(), if_match.value.clone());
+            body.insert("if_match".to_string(), Value::Object(mobj));
+        }
+        if let Some(atomic_inc) = &options.atomic_inc {
+            validate::validate_row_atomic_inc(atomic_inc)?;
+            body.insert("atomic_inc".to_string(), Value::Object(atomic_inc.clone()));
+        }
+        if let Some(replace_all) = options.replace_all {
+            body.insert("replace_all".to_string(), Value::from(replace_all));
+        }
+        self.request_json("POST", "/api/rows/upsert", Some(&Value::Object(body)))
+    }
+
+    /// Fetch a single row by primary key (`GET /api/rows/:pk`).
+    pub fn get_row(&self, pk: &str) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        validate::validate_row_pk(pk)?;
+        let enc = encode_uri_component(pk);
+        self.request_json("GET", &format!("/api/rows/{enc}"), None)
+    }
+
+    /// Delete a single row by primary key (`DELETE /api/rows/:pk`).
+    pub fn delete_row(&self, pk: &str) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        validate::validate_row_pk(pk)?;
+        let enc = encode_uri_component(pk);
+        self.request_json("DELETE", &format!("/api/rows/{enc}"), None)
+    }
+
+    /// List/paginate rows from the selected table (`GET /api/rows`).
+    pub fn list_rows(&self, options: ListRowsOptions) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        validate::validate_row_pagination(options.limit, options.sort_by.as_deref())?;
+        let mut params = Vec::new();
+        if let Some(limit) = options.limit {
+            params.push(format!("limit={limit}"));
+        }
+        if let Some(offset) = options.offset {
+            params.push(format!("offset={offset}"));
+        }
+        if let Some(sort_by) = &options.sort_by {
+            params.push(format!("sort_by={}", encode_uri_component(sort_by)));
+        }
+        if let Some(sort_desc) = options.sort_desc {
+            params.push(format!("sort_desc={sort_desc}"));
+        }
+        let path = if params.is_empty() {
+            "/api/rows".to_string()
+        } else {
+            format!("/api/rows?{}", params.join("&"))
+        };
+        self.request_json("GET", &path, None)
+    }
+
+    /// Query rows with a metadata filter, sort, and pagination (`POST /api/rows/query`).
+    pub fn query_rows(&self, options: QueryRowsOptions) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        validate::validate_row_pagination(options.limit, options.sort_by.as_deref())?;
+        let mut body = Map::new();
+        if let Some(filter) = options.filter {
+            validate::validate_filter(&filter, "filter", true)?;
+            body.insert("filter".to_string(), filter);
+        }
+        if let Some(sort_by) = options.sort_by {
+            body.insert("sort_by".to_string(), Value::from(sort_by));
+        }
+        if let Some(sort_desc) = options.sort_desc {
+            body.insert("sort_desc".to_string(), Value::from(sort_desc));
+        }
+        if let Some(limit) = options.limit {
+            body.insert("limit".to_string(), Value::from(limit));
+        }
+        if let Some(offset) = options.offset {
+            body.insert("offset".to_string(), Value::from(offset));
+        }
+        self.request_json("POST", "/api/rows/query", Some(&Value::Object(body)))
+    }
+
+    /// Sweep expired TTL rows on the selected table collection (`POST /api/admin/sweep`).
+    pub fn sweep_expired(&self) -> Result<Value, NBaseError> {
+        self.require_named_collection()?;
+        self.request_json("POST", "/api/admin/sweep", Some(&serde_json::json!({})))
     }
 
     // -- agent memory & MCP ------------------------------------------------
@@ -1378,4 +1549,19 @@ fn validate_search_options(options: &SearchOptions) -> Result<(), NBaseError> {
         }
     }
     validate::validate_threads(options.threads)
+}
+
+fn encode_uri_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &b in input.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    out
 }
