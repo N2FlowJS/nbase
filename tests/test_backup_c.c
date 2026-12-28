@@ -2,12 +2,14 @@
 
 #include "nbase.h"
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -282,6 +284,155 @@ static void test_verify_manifest_and_missing_file(const char *backup_bin) {
   rm_rf(dir);
 }
 
+static int http_req_simple(uint16_t port, const char *method, const char *path,
+                           const char *body, char *out, size_t out_cap) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  struct sockaddr_in sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(port);
+  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
+    close(fd);
+    return -1;
+  }
+  size_t blen = body ? strlen(body) : 0U;
+  char req[2048];
+  int rlen = snprintf(
+      req, sizeof(req),
+      "%s %s HTTP/1.1\r\nHost: 127.0.0.1:%u\r\nContent-Type: application/json\r\n"
+      "Content-Length: %zu\r\nConnection: close\r\n\r\n%s",
+      method, path, (unsigned)port, blen, body ? body : "");
+  if (rlen <= 0 || (size_t)rlen >= sizeof(req)) {
+    close(fd);
+    return -1;
+  }
+  size_t sent = 0U;
+  while (sent < (size_t)rlen) {
+    ssize_t w = send(fd, req + sent, (size_t)rlen - sent, 0);
+    if (w <= 0) { close(fd); return -1; }
+    sent += (size_t)w;
+  }
+  size_t tot = 0U;
+  char buf[4096];
+  while (tot + 1U < sizeof(buf)) {
+    ssize_t r = recv(fd, buf + tot, sizeof(buf) - 1U - tot, 0);
+    if (r <= 0) break;
+    tot += (size_t)r;
+  }
+  close(fd);
+  buf[tot] = '\0';
+  int status = 0;
+  (void)sscanf(buf, "HTTP/%*d.%*d %d", &status);
+  if (out && out_cap > 0U) {
+    const char *sep = strstr(buf, "\r\n\r\n");
+    const char *b = sep ? (sep + 4) : "";
+    snprintf(out, out_cap, "%s", b);
+  }
+  return status;
+}
+
+static void test_backup_multi_collection_and_cli(const char *backup_bin) {
+  char cmd[1024];
+  snprintf(cmd, sizeof(cmd), "\"%s\" --version >/dev/null", backup_bin);
+  CHECK(run_prog(cmd) == 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" --help >/dev/null", backup_bin);
+  CHECK(run_prog(cmd) == 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:1 /tmp --collection \"../bad\" >/dev/null 2>&1", backup_bin);
+  CHECK(run_prog(cmd) == 2);
+  snprintf(cmd, sizeof(cmd), "\"%s\" backup http://127.0.0.1:1 /tmp --collection >/dev/null 2>&1", backup_bin);
+  CHECK(run_prog(cmd) == 2);
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify /tmp/x.ndjson --collection docs >/dev/null 2>&1", backup_bin);
+  CHECK(run_prog(cmd) == 2);
+
+  char bdir_tpl[] = "/tmp/nbase-bkp-col-XXXXXX";
+  char sdir_tpl[] = "/tmp/nbase-bkp-srcd-XXXXXX";
+  char ddir_tpl[] = "/tmp/nbase-bkp-dstd-XXXXXX";
+  char *bdir = mkdtemp(bdir_tpl);
+  char *sdir = mkdtemp(sdir_tpl);
+  char *ddir = mkdtemp(ddir_tpl);
+  CHECK(bdir != NULL && sdir != NULL && ddir != NULL);
+
+  nbase_config_t cfg = nbase_config_default(3U);
+  nbase_db_t *src = NULL;
+  CHECK(nbase_create(&cfg, &src) == NBASE_OK);
+  nbase_http_config_t hcfg = nbase_http_config_default();
+  hcfg.port = 0U;
+  hcfg.num_workers = 2U;
+  hcfg.save_dir = sdir;
+  nbase_http_server_t *srv_src = NULL;
+  CHECK(nbase_http_server_start(src, &hcfg, &srv_src) == NBASE_OK);
+  uint16_t src_port = nbase_http_server_port(srv_src);
+
+  char body[512];
+  CHECK(http_req_simple(src_port, "POST", "/api/collections",
+                        "{\"name\":\"docs\",\"dim\":3,\"metric\":\"cosine\"}",
+                        body, sizeof(body)) == 201);
+  CHECK(http_req_simple(src_port, "POST", "/api/collections",
+                        "{\"name\":\"kv_tbl\",\"dim\":0,\"kind\":\"table\"}",
+                        body, sizeof(body)) == 201);
+  CHECK(http_req_simple(src_port, "POST", "/api/collections/docs/vectors",
+                        "{\"id\":77,\"vector\":[1.0,2.0,3.0],\"text\":\"secondary doc\"}",
+                        body, sizeof(body)) == 201);
+
+  /* Table collection (dim=0) rejects vector backup cleanly with EXIT_INVALID_DATA (3) */
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" backup http://127.0.0.1:%u \"%s\" --collection kv_tbl >/dev/null 2>&1",
+           backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 3);
+
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" backup http://127.0.0.1:%u \"%s\" --collection docs >/dev/null",
+           backup_bin, src_port, bdir);
+  CHECK(run_prog(cmd) == 0);
+
+  char ndjson_path[512];
+  CHECK(find_ndjson_file(bdir, ndjson_path));
+  CHECK(strstr(ndjson_path, "nbase-backup-docs-") != NULL);
+
+  char man_path[544];
+  snprintf(man_path, sizeof(man_path), "%s.manifest.json", ndjson_path);
+  FILE *mfp = fopen(man_path, "rb");
+  CHECK(mfp != NULL);
+  char mbuf[512] = {0};
+  size_t mread = fread(mbuf, 1U, sizeof(mbuf) - 1U, mfp);
+  fclose(mfp);
+  mbuf[mread] = '\0';
+  CHECK(strstr(mbuf, "\"collection\":\"docs\"") != NULL);
+
+  /* Restore into fresh target server's secondary collection */
+  nbase_db_t *dst = NULL;
+  CHECK(nbase_create(&cfg, &dst) == NBASE_OK);
+  nbase_http_config_t dhcfg = nbase_http_config_default();
+  dhcfg.port = 0U;
+  dhcfg.num_workers = 2U;
+  dhcfg.save_dir = ddir;
+  nbase_http_server_t *srv_dst = NULL;
+  CHECK(nbase_http_server_start(dst, &dhcfg, &srv_dst) == NBASE_OK);
+  uint16_t dst_port = nbase_http_server_port(srv_dst);
+
+  CHECK(http_req_simple(dst_port, "POST", "/api/collections",
+                        "{\"name\":\"docs\",\"dim\":3,\"metric\":\"cosine\"}",
+                        body, sizeof(body)) == 201);
+  snprintf(cmd, sizeof(cmd),
+           "\"%s\" restore http://127.0.0.1:%u \"%s\" --collection docs >/dev/null",
+           backup_bin, dst_port, ndjson_path);
+  CHECK(run_prog(cmd) == 0);
+
+  CHECK(http_req_simple(dst_port, "GET", "/api/collections/docs/vectors/77?includeText=true",
+                        NULL, body, sizeof(body)) == 200);
+  CHECK(strstr(body, "secondary doc") != NULL);
+
+  nbase_http_server_stop(srv_dst);
+  nbase_close(dst);
+  nbase_http_server_stop(srv_src);
+  nbase_close(src);
+  rm_rf(bdir);
+  rm_rf(sdir);
+  rm_rf(ddir);
+}
+
 int main(void) {
   const char *backup_bin = getenv("NBASE_BACKUP_BIN");
   if (!backup_bin || backup_bin[0] == '\0') {
@@ -291,6 +442,7 @@ int main(void) {
   test_verify_invalid_and_legacy(backup_bin);
   test_backup_auth_and_url_validation(backup_bin);
   test_verify_manifest_and_missing_file(backup_bin);
+  test_backup_multi_collection_and_cli(backup_bin);
   if (g_failures > 0) {
     fprintf(stderr, "test_backup_c: %d failure(s)\n", g_failures);
     return 1;

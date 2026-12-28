@@ -184,6 +184,29 @@ static bool valid_header_value(const char *s) {
   return true;
 }
 
+static bool valid_collection_name(const char *s) {
+  if (!s || s[0] == '\0') return false;
+  size_t len = strlen(s);
+  if (len == 0U || len > 64U) return false;
+  for (size_t i = 0U; i < len; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (!(isalnum(c) || c == '_' || c == '-')) return false;
+  }
+  return true;
+}
+
+static bool build_collection_path(char *out, size_t cap, const char *collection, const char *subpath) {
+  if (!out || cap == 0U || !subpath) return false;
+  int n = 0;
+  if (!collection || collection[0] == '\0' || strcmp(collection, "default") == 0) {
+    n = snprintf(out, cap, "%s", subpath);
+  } else {
+    const char *rel = (strncmp(subpath, "/api/", 5U) == 0) ? (subpath + 4U) : subpath;
+    n = snprintf(out, cap, "/api/collections/%s%s", collection, rel);
+  }
+  return n >= 0 && (size_t)n < cap;
+}
+
 static bool valid_port_str(const char *s, size_t len) {
   if (len == 0U || len > 5U) return false;
   unsigned long v = 0UL;
@@ -496,6 +519,11 @@ static bool verify_ndjson_file(
     const nbase_json_t *msha = nbase_json_obj_get(mobj, "sha256");
     const nbase_json_t *mcnt = nbase_json_obj_get(mobj, "record_count");
     const nbase_json_t *mdim = nbase_json_obj_get(mobj, "dim");
+    const nbase_json_t *mcol = nbase_json_obj_get(mobj, "collection");
+    if (mcol && (mcol->type != NBASE_JSON_STRING || !valid_collection_name(mcol->str))) {
+      fprintf(stderr, "Invalid manifest collection: %s\n", mpath);
+      goto manifest_done;
+    }
     if (msha) {
       if (msha->type != NBASE_JSON_STRING || !msha->str) {
         fprintf(stderr, "Invalid manifest sha256 type: %s\n", mpath);
@@ -539,7 +567,8 @@ manifest_done:
   return true;
 }
 
-static int cmd_backup(const char *base_url, const char *backup_dir, const char *api_key) {
+static int cmd_backup(const char *base_url, const char *backup_dir, const char *collection, const char *api_key) {
+  const char *eff_coll = (collection && collection[0] != '\0') ? collection : "default";
   (void)nb_mkdir(backup_dir);
   nb_http_resp_t hr;
   if (!nb_http_request(base_url, api_key, "GET", "/health", NULL, 0U, &hr) || hr.status != 200) {
@@ -556,28 +585,47 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   nbase_json_free(hobj);
   free(hr.body);
 
+  char stats_path[160];
+  char export_path[224];
+  if (!build_collection_path(stats_path, sizeof(stats_path), eff_coll, "/stats") ||
+      !build_collection_path(export_path, sizeof(export_path), eff_coll,
+                             "/api/vectors/export?includeVectors=true&includeMetadata=true&includeText=true")) {
+    fprintf(stderr, "Collection path too long: %s\n", eff_coll);
+    return EXIT_USAGE;
+  }
+
   nb_http_resp_t sr;
-  if (!nb_http_request(base_url, api_key, "GET", "/stats", NULL, 0U, &sr) || sr.status != 200) {
+  if (!nb_http_request(base_url, api_key, "GET", stats_path, NULL, 0U, &sr) || sr.status != 200) {
     free(sr.body);
-    fprintf(stderr, "Failed to fetch /stats from %s\n", base_url);
+    fprintf(stderr, "Failed to fetch %s from %s\n", stats_path, base_url);
     return EXIT_SERVER_ERR;
   }
   uint32_t dim = 0U;
   char metric[64] = "euclidean";
+  bool is_table = false;
   nbase_json_t *sobj = NULL;
   if (nbase_json_parse(sr.body, sr.body_len, &sobj) == NBASE_OK && sobj) {
     const nbase_json_t *jd = nbase_json_obj_get(sobj, "dim");
     const nbase_json_t *jm = nbase_json_obj_get(sobj, "metric");
-    if (jd && jd->type == NBASE_JSON_NUMBER) dim = (uint32_t)jd->num;
+    const nbase_json_t *jk = nbase_json_obj_get(sobj, "kind");
+    if (jd && jd->type == NBASE_JSON_NUMBER && isfinite(jd->num) && jd->num >= 0.0) {
+      dim = (uint32_t)jd->num;
+    }
     if (jm && jm->type == NBASE_JSON_STRING) snprintf(metric, sizeof(metric), "%s", jm->str);
+    if (jk && jk->type == NBASE_JSON_STRING && strcmp(jk->str, "table") == 0) is_table = true;
   }
   nbase_json_free(sobj);
   free(sr.body);
 
+  if (is_table || dim == 0U) {
+    fprintf(stderr, "Collection '%s' does not store vector records (dim=%u)\n", eff_coll, dim);
+    return EXIT_INVALID_DATA;
+  }
+
   nb_http_resp_t er;
-  if (!nb_http_request(base_url, api_key, "GET", "/api/vectors/export?includeVectors=true&includeMetadata=true&includeText=true", NULL, 0U, &er) || er.status != 200) {
+  if (!nb_http_request(base_url, api_key, "GET", export_path, NULL, 0U, &er) || er.status != 200) {
     free(er.body);
-    fprintf(stderr, "Export request failed at %s\n", base_url);
+    fprintf(stderr, "Export request failed at %s%s\n", base_url, export_path);
     return EXIT_SERVER_ERR;
   }
 
@@ -596,9 +644,17 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   time_t now = time(NULL);
   char ndjson_path[1024];
   char manifest_path[1056];
-  int np_len = snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%llu.ndjson", backup_dir, (unsigned long long)now);
+  char manifest_tmp[1072];
+  int np_len = (strcmp(eff_coll, "default") == 0)
+                   ? snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%llu.ndjson",
+                              backup_dir, (unsigned long long)now)
+                   : snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%s-%llu.ndjson",
+                              backup_dir, eff_coll, (unsigned long long)now);
   int mp_len = snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", ndjson_path);
-  if (np_len < 0 || (size_t)np_len >= sizeof(ndjson_path) || mp_len < 0 || (size_t)mp_len >= sizeof(manifest_path)) {
+  int mt_len = snprintf(manifest_tmp, sizeof(manifest_tmp), "%s.tmp", manifest_path);
+  if (np_len < 0 || (size_t)np_len >= sizeof(ndjson_path) ||
+      mp_len < 0 || (size_t)mp_len >= sizeof(manifest_path) ||
+      mt_len < 0 || (size_t)mt_len >= sizeof(manifest_tmp)) {
     free(er.body);
     fprintf(stderr, "Backup path too long under %s\n", backup_dir);
     return EXIT_IO_ERR;
@@ -616,7 +672,11 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
     (void)remove(ndjson_path);
     return EXIT_IO_ERR;
   }
-  fclose(fp);
+  if (fclose(fp) != 0) {
+    free(er.body);
+    (void)remove(ndjson_path);
+    return EXIT_IO_ERR;
+  }
   free(er.body);
 
   uint64_t count = 0ULL;
@@ -628,15 +688,28 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   }
   if (vdim != 0U) dim = vdim;
 
-  FILE *mfp = fopen(manifest_path, "wb");
-  if (!mfp) return EXIT_IO_ERR;
-  fprintf(
+  FILE *mfp = fopen(manifest_tmp, "wb");
+  if (!mfp) {
+    (void)remove(ndjson_path);
+    return EXIT_IO_ERR;
+  }
+  int mf_rc = fprintf(
       mfp,
-      "{\"server_version\":\"%s\",\"dim\":%u,\"metric\":\"%s\",\"record_count\":%llu,\"sha256\":\"%s\"}\n",
-      version, dim, metric, (unsigned long long)count, sha);
-  fclose(mfp);
-  printf("Backup created: %s (%llu records, dim=%u, sha256=%s)\n",
-         ndjson_path, (unsigned long long)count, dim, sha);
+      "{\"server_version\":\"%s\",\"collection\":\"%s\",\"dim\":%u,\"metric\":\"%s\",\"record_count\":%llu,\"sha256\":\"%s\"}\n",
+      version, eff_coll, dim, metric, (unsigned long long)count, sha);
+  if (mf_rc < 0 || fflush(mfp) != 0) {
+    fclose(mfp);
+    (void)remove(manifest_tmp);
+    (void)remove(ndjson_path);
+    return EXIT_IO_ERR;
+  }
+  if (fclose(mfp) != 0 || nbase_rename_replace(manifest_tmp, manifest_path) != 0) {
+    (void)remove(manifest_tmp);
+    (void)remove(ndjson_path);
+    return EXIT_IO_ERR;
+  }
+  printf("Backup created: %s (collection=%s, %llu records, dim=%u, sha256=%s)\n",
+         ndjson_path, eff_coll, (unsigned long long)count, dim, sha);
   return EXIT_OK;
 }
 
@@ -652,7 +725,8 @@ static int cmd_verify(const char *ndjson_path) {
   return EXIT_OK;
 }
 
-static int cmd_restore(const char *base_url, const char *ndjson_path, bool upsert, const char *api_key) {
+static int cmd_restore(const char *base_url, const char *ndjson_path, bool upsert,
+                       const char *collection, const char *api_key) {
   uint64_t count = 0ULL;
   uint32_t dim = 0U;
   char sha[65];
@@ -678,7 +752,12 @@ static int cmd_restore(const char *base_url, const char *ndjson_path, bool upser
     return EXIT_OK;
   }
 
-  const char *path = upsert ? "/api/vectors/import?upsert=true" : "/api/vectors/import";
+  char path[200];
+  const char *subpath = upsert ? "/api/vectors/import?upsert=true" : "/api/vectors/import";
+  if (!build_collection_path(path, sizeof(path), collection, subpath)) {
+    free(buf);
+    return EXIT_USAGE;
+  }
   nb_http_resp_t ir;
   bool ok = nb_http_request(base_url, api_key, "POST", path, buf, (size_t)sz, &ir);
   free(buf);
@@ -698,8 +777,22 @@ static int cmd_restore(const char *base_url, const char *ndjson_path, bool upser
     return EXIT_PARTIAL;
   }
   free(ir.body);
-  printf("Restore OK: %llu records restored to %s\n", (unsigned long long)count, base_url);
+  printf("Restore OK: %llu records restored to %s%s%s\n",
+         (unsigned long long)count, base_url,
+         (collection && collection[0] != '\0') ? " (collection=" : "",
+         (collection && collection[0] != '\0') ? collection : "");
   return EXIT_OK;
+}
+
+static void print_backup_usage(const char *prog) {
+  fprintf(
+      stderr,
+      "Usage:\n"
+      "  %s backup <base_url> <backup_dir> [--collection <name>] [--api-key <key>]\n"
+      "  %s verify <file.ndjson>\n"
+      "  %s restore <base_url> <file.ndjson> [--collection <name>] [--upsert] [--api-key <key>]\n"
+      "  %s --version\n",
+      prog, prog, prog, prog);
 }
 
 int main(int argc, char **argv) {
@@ -708,12 +801,19 @@ int main(int argc, char **argv) {
   (void)WSAStartup(MAKEWORD(2, 2), &wsa);
 #endif
   const char *api_key = getenv("NBASE_API_KEY");
+  const char *collection = NULL;
   const char *pos[8];
   int npos = 0;
   bool upsert = false;
   bool usage_err = false;
+  bool show_help = false;
+  bool show_version = false;
   for (int i = 1; i < argc; i++) {
-    if (strcmp(argv[i], "--api-key") == 0) {
+    if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+      show_help = true;
+    } else if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
+      show_version = true;
+    } else if (strcmp(argv[i], "--api-key") == 0) {
       if (i + 1 >= argc) {
         fprintf(stderr, "Missing value for --api-key\n");
         usage_err = true;
@@ -722,6 +822,25 @@ int main(int argc, char **argv) {
       api_key = argv[++i];
     } else if (strncmp(argv[i], "--api-key=", 10U) == 0) {
       api_key = argv[i] + 10;
+    } else if (strcmp(argv[i], "--collection") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "Missing value for --collection\n");
+        usage_err = true;
+        break;
+      }
+      collection = argv[++i];
+      if (!valid_collection_name(collection)) {
+        fprintf(stderr, "Invalid --collection name: %s\n", collection);
+        usage_err = true;
+        break;
+      }
+    } else if (strncmp(argv[i], "--collection=", 13U) == 0) {
+      collection = argv[i] + 13;
+      if (!valid_collection_name(collection)) {
+        fprintf(stderr, "Invalid --collection name: %s\n", collection);
+        usage_err = true;
+        break;
+      }
     } else if (strcmp(argv[i], "--upsert") == 0) {
       upsert = true;
     } else if (argv[i][0] == '-') {
@@ -737,20 +856,20 @@ int main(int argc, char **argv) {
   }
 
   int rc = EXIT_USAGE;
-  if (!usage_err && npos == 3 && strcmp(pos[0], "backup") == 0 && !upsert) {
-    rc = cmd_backup(pos[1], pos[2], api_key);
-  } else if (!usage_err && npos == 2 && strcmp(pos[0], "verify") == 0 && !upsert) {
+  if (!usage_err && show_version) {
+    printf("nbase-backup %s\n", nbase_version());
+    rc = EXIT_OK;
+  } else if (!usage_err && show_help) {
+    print_backup_usage(argv[0]);
+    rc = EXIT_OK;
+  } else if (!usage_err && npos == 3 && strcmp(pos[0], "backup") == 0 && !upsert) {
+    rc = cmd_backup(pos[1], pos[2], collection, api_key);
+  } else if (!usage_err && npos == 2 && strcmp(pos[0], "verify") == 0 && !upsert && !collection) {
     rc = cmd_verify(pos[1]);
   } else if (!usage_err && npos == 3 && strcmp(pos[0], "restore") == 0) {
-    rc = cmd_restore(pos[1], pos[2], upsert, api_key);
+    rc = cmd_restore(pos[1], pos[2], upsert, collection, api_key);
   } else if (!usage_err) {
-    fprintf(
-        stderr,
-        "Usage:\n"
-        "  %s backup <base_url> <backup_dir> [--api-key <key>]\n"
-        "  %s verify <file.ndjson>\n"
-        "  %s restore <base_url> <file.ndjson> [--upsert] [--api-key <key>]\n",
-        argv[0], argv[0], argv[0]);
+    print_backup_usage(argv[0]);
   }
 
 #ifdef _WIN32
