@@ -185,6 +185,45 @@ inline void on_maintain(GtkWidget *, gpointer data) {
   s->set_status(msg.c_str());
 }
 
+inline void on_inspect(GtkWidget *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->col_list));
+  int idx = row ? gtk_list_box_row_get_index(row) : -1;
+  if (idx < 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
+    s->set_status("Select a collection to inspect.");
+    return;
+  }
+  const std::string &cname = s->col_names[static_cast<size_t>(idx)];
+  std::string title, body, err;
+  if (!nbase_studio_cli::inspect_collection_ui(
+          s->data_dir, cname, s->active_collection, s->db, 20U, title, body, err)) {
+    s->set_status(err.empty() ? "Failed to inspect collection." : err.c_str());
+    return;
+  }
+  GtkWidget *dlg = gtk_dialog_new_with_buttons(
+      title.c_str(),
+      GTK_WINDOW(s->window),
+      GTK_DIALOG_MODAL,
+      "_Close", GTK_RESPONSE_CLOSE,
+      nullptr);
+  gtk_window_set_default_size(GTK_WINDOW(dlg), 680, 420);
+  GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+  GtkWidget *sw = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_widget_set_hexpand(sw, TRUE);
+  gtk_widget_set_vexpand(sw, TRUE);
+  GtkWidget *tv = gtk_text_view_new();
+  gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
+  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
+  ui::add_class(tv, "nb-mono");
+  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), body.c_str(), -1);
+  gtk_container_add(GTK_CONTAINER(sw), tv);
+  gtk_box_pack_start(GTK_BOX(content), sw, TRUE, TRUE, 8);
+  gtk_widget_show_all(dlg);
+  gtk_dialog_run(GTK_DIALOG(dlg));
+  gtk_widget_destroy(dlg);
+  s->set_status(("Inspected collection '" + cname + "'.").c_str());
+}
+
 inline void on_open_web(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   ui::open_url(s->url + "/#collections");
@@ -248,16 +287,19 @@ inline void on_delete(GtkWidget *, gpointer data) {
 inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *btn_switch = ui::make_button("Set Active", true);
+  GtkWidget *btn_insp = ui::make_button("Inspect");
   GtkWidget *btn_maint = ui::make_button("Maintain");
   GtkWidget *btn_open = ui::make_button("Open Web");
   GtkWidget *btn_del = ui::make_button("Delete Selected");
   GtkWidget *btn_ref = ui::make_button("Refresh");
   g_signal_connect(btn_switch, "clicked", G_CALLBACK(on_switch), &s);
+  g_signal_connect(btn_insp, "clicked", G_CALLBACK(on_inspect), &s);
   g_signal_connect(btn_maint, "clicked", G_CALLBACK(on_maintain), &s);
   g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_web), &s);
   g_signal_connect(btn_del, "clicked", G_CALLBACK(on_delete), &s);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);
   gtk_box_pack_start(GTK_BOX(actions), btn_switch, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(actions), btn_insp, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_maint, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_open, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_del, FALSE, FALSE, 0);

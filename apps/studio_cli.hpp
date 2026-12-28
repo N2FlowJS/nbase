@@ -666,6 +666,163 @@ inline bool maintain_collection_ui(
   return false;
 }
 
+inline bool preview_table_collection_dir(
+    const std::string &dir,
+    uint32_t max_rows,
+    std::string &out_text,
+    std::string &err_out) {
+  out_text.clear();
+  err_out.clear();
+  RelTableHeaderInfo rel;
+  if (!inspect_rel_table_dir(dir, rel)) {
+    err_out = "Not a dim: 0 table collection.";
+    return false;
+  }
+  nbase_rel_table_t *tbl = nullptr;
+  nbase_status_t st = nbase_rel_table_open(dir.c_str(), &tbl);
+  if (st != NBASE_OK || !tbl) {
+    err_out = std::string("Failed to open table: ") + nbase_strerror(st);
+    return false;
+  }
+  const int64_t now = nbase_rel_now_ms();
+  nbase_rel_table_stats_t rstats;
+  std::memset(&rstats, 0, sizeof(rstats));
+  nbase_rel_table_stats(tbl, now, &rstats);
+
+  const uint32_t limit = (max_rows == 0U) ? 20U : ((max_rows > 100U) ? 100U : max_rows);
+  nbase_rel_row_t *rows = nullptr;
+  uint32_t count = 0U;
+  uint64_t total = 0ULL;
+  st = nbase_rel_table_query(tbl, nullptr, nullptr, false, limit, 0U, now, &rows, &count, &total);
+  if (st != NBASE_OK) {
+    nbase_rel_table_close(tbl);
+    err_out = std::string("Failed to query table rows: ") + nbase_strerror(st);
+    return false;
+  }
+
+  out_text = "Kind: Table (dim: 0)\n";
+  out_text += "Active rows: " + std::to_string(static_cast<unsigned long long>(rstats.active_rows)) +
+              "  |  Slots: " + std::to_string(static_cast<unsigned long long>(rstats.total_slots)) +
+              "  |  Tombstones: " + std::to_string(static_cast<unsigned long long>(rstats.tombstones)) + "\n";
+  out_text += "Memory: " + format_size_human(rstats.memory_bytes) +
+              "  |  Disk: " + format_size_human(rel.size_bytes) +
+              " (WAL: " + format_size_human(rel.wal_bytes) + ")\n\n";
+
+  if (count == 0U) {
+    out_text += "(no active rows)\n";
+  } else {
+    out_text += "Showing " + std::to_string(count) + " of " +
+                std::to_string(static_cast<unsigned long long>(total)) + " row(s):\n";
+    for (uint32_t i = 0U; i < count; i++) {
+      const nbase_rel_row_t &row = rows[i];
+      out_text += "  [" + std::to_string(i + 1U) + "] pk=\"" + (row.pk ? row.pk : "") + "\"";
+      if (row.expires_at_ms > 0LL) {
+        int64_t rem_s = (row.expires_at_ms > now) ? ((row.expires_at_ms - now + 999LL) / 1000LL) : 0LL;
+        out_text += " (ttl=" + std::to_string(static_cast<long long>(rem_s)) + "s)";
+      }
+      out_text += " {";
+      for (uint32_t j = 0U; j < row.field_count; j++) {
+        if (j > 0U) out_text += ", ";
+        const nbase_meta_field_t &fld = row.fields[j];
+        out_text += (fld.key ? fld.key : "");
+        out_text += "=";
+        switch (fld.value.type) {
+          case NBASE_META_INT64:
+            out_text += std::to_string(static_cast<long long>(fld.value.as.i64));
+            break;
+          case NBASE_META_DOUBLE: {
+            char fbuf[64];
+            std::snprintf(fbuf, sizeof(fbuf), "%.6g", fld.value.as.f64);
+            out_text += fbuf;
+            break;
+          }
+          case NBASE_META_BOOL:
+            out_text += (fld.value.as.b ? "true" : "false");
+            break;
+          case NBASE_META_STRING:
+            out_text += "\"";
+            out_text += (fld.value.as.str ? fld.value.as.str : "");
+            out_text += "\"";
+            break;
+          default:
+            out_text += "?";
+            break;
+        }
+      }
+      out_text += "}\n";
+    }
+  }
+  nbase_rel_rows_free(rows, count);
+  nbase_rel_table_close(tbl);
+  return true;
+}
+
+inline bool inspect_collection_ui(
+    const std::string &data_dir,
+    const std::string &cname,
+    const std::string &active_collection,
+    nbase_db_t *active_db,
+    uint32_t max_rows,
+    std::string &out_title,
+    std::string &out_body,
+    std::string &err_out) {
+  out_title.clear();
+  out_body.clear();
+  err_out.clear();
+  if (cname.empty()) {
+    err_out = "Select a collection to inspect.";
+    return false;
+  }
+#ifdef _WIN32
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "\\collections\\" + cname);
+#else
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "/collections/" + cname);
+#endif
+  RelTableHeaderInfo rel;
+  if (cname != "default" && inspect_rel_table_dir(target_dir, rel)) {
+    out_title = "Table Collection: " + cname;
+    return preview_table_collection_dir(target_dir, max_rows, out_body, err_out);
+  }
+  NbvHeaderInfo nbv;
+  if (inspect_nbv_dir(target_dir, nbv)) {
+    uint64_t wal_bytes = 0ULL;
+#ifdef _WIN32
+    (void)read_file_bytes(target_dir + "\\wal.nbw", &wal_bytes);
+#else
+    (void)read_file_bytes(target_dir + "/wal.nbw", &wal_bytes);
+#endif
+    out_title = "Vector Collection: " + cname;
+    if (cname == active_collection && active_db != nullptr) {
+      nbase_stats_t st;
+      std::memset(&st, 0, sizeof(st));
+      if (nbase_stats(active_db, &st) == NBASE_OK) {
+        out_body = "Kind: Vector (ACTIVE)\n";
+        out_body += "Dim: " + std::to_string(st.dim) +
+                    "  |  Metric: " + metric_name(static_cast<uint32_t>(st.metric)) + "\n";
+        out_body += "Active vectors: " + std::to_string(static_cast<unsigned long long>(st.active_vectors)) +
+                    "  |  Slots: " + std::to_string(static_cast<unsigned long long>(st.total_slots)) +
+                    "  |  HNSW nodes: " + std::to_string(static_cast<unsigned long long>(st.hnsw_active_nodes)) + "\n";
+        out_body += "Tombstones: " + std::to_string(static_cast<unsigned long long>(st.tombstones)) +
+                    "  |  Text docs: " + std::to_string(static_cast<unsigned long long>(st.text_docs)) + "\n";
+        out_body += "Memory: " + format_size_human(st.memory_bytes) +
+                    "  |  Disk: " + format_size_human(nbv.size_bytes) +
+                    " (WAL: " + format_size_human(wal_bytes) + ")\n";
+        return true;
+      }
+    }
+    out_body = "Kind: Vector (on-disk)\n";
+    out_body += "Dim: " + std::to_string(nbv.dim) +
+                "  |  Metric: " + metric_name(nbv.metric) + "\n";
+    out_body += "Active vectors (snapshot): " + std::to_string(static_cast<unsigned long long>(nbv.active_count)) +
+                "  |  Slots: " + std::to_string(static_cast<unsigned long long>(nbv.slot_count)) + "\n";
+    out_body += "Disk: " + format_size_human(nbv.size_bytes) +
+                " (WAL: " + format_size_human(wal_bytes) + ")\n";
+    return true;
+  }
+  err_out = "Selected collection has no initialized table or vector snapshot.";
+  return false;
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

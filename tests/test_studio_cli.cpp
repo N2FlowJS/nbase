@@ -329,12 +329,76 @@ static void test_maintain_table_collection_dir() {
   std::remove((tdir + sep + "table.nbwt").c_str());
 }
 
+static void test_preview_table_and_inspect_collection() {
+#ifdef _WIN32
+  std::string base = ".\\nb_studio_inspect_test_dir";
+  const char sep = '\\';
+#else
+  std::string base = "/tmp/nb_studio_inspect_test_dir";
+  const char sep = '/';
+#endif
+  (void)nb_mkdir(base.c_str());
+  std::string err;
+  CHECK(nbase_studio_cli::create_collection_dir(base, "insp_tbl", 0U, NBASE_METRIC_COSINE, err));
+  CHECK(nbase_studio_cli::create_collection_dir(base, "insp_vec", 16U, NBASE_METRIC_COSINE, err));
+  std::string tdir = base + sep + "collections" + sep + "insp_tbl";
+  std::string vdir = base + sep + "collections" + sep + "insp_vec";
+
+  nbase_rel_table_t *tbl = nullptr;
+  CHECK(nbase_rel_table_open(tdir.c_str(), &tbl) == NBASE_OK && tbl != nullptr);
+  nbase_meta_field_t flds[4];
+  std::memset(flds, 0, sizeof(flds));
+  flds[0].key = "name";
+  flds[0].value.type = NBASE_META_STRING;
+  flds[0].value.as.str = "alice";
+  flds[1].key = "score";
+  flds[1].value.type = NBASE_META_INT64;
+  flds[1].value.as.i64 = 42LL;
+  flds[2].key = "ratio";
+  flds[2].value.type = NBASE_META_DOUBLE;
+  flds[2].value.as.f64 = 0.75;
+  flds[3].key = "active";
+  flds[3].value.type = NBASE_META_BOOL;
+  flds[3].value.as.b = true;
+  nbase_rel_upsert_opts_t opts;
+  std::memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = 60LL;
+  CHECK(nbase_rel_table_upsert(tbl, "user:alice", flds, 4U, &opts, nbase_rel_now_ms(), nullptr) == NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  std::string title, body;
+  CHECK(nbase_studio_cli::inspect_collection_ui(base, "insp_tbl", "default", nullptr, 20U, title, body, err));
+  CHECK(title == "Table Collection: insp_tbl");
+  CHECK(body.find("Kind: Table (dim: 0)") != std::string::npos);
+  CHECK(body.find("pk=\"user:alice\"") != std::string::npos);
+  CHECK(body.find("name=\"alice\"") != std::string::npos);
+  CHECK(body.find("score=42") != std::string::npos);
+  CHECK(body.find("ratio=0.75") != std::string::npos);
+  CHECK(body.find("active=true") != std::string::npos);
+
+  CHECK(nbase_studio_cli::inspect_collection_ui(base, "insp_vec", "default", nullptr, 20U, title, body, err));
+  CHECK(title == "Vector Collection: insp_vec");
+  CHECK(body.find("Kind: Vector (on-disk)") != std::string::npos);
+  CHECK(body.find("Dim: 16") != std::string::npos);
+
+  CHECK(!nbase_studio_cli::inspect_collection_ui(base, "nonexistent", "default", nullptr, 20U, title, body, err) && !err.empty());
+  CHECK(!nbase_studio_cli::preview_table_collection_dir(vdir, 20U, body, err) && !err.empty());
+
+  std::remove((tdir + sep + "table.nbwt").c_str());
+  std::remove((vdir + sep + "vectors.nbv").c_str());
+  std::remove((vdir + sep + "hnsw.nbi").c_str());
+  std::remove((vdir + sep + "meta.nbm").c_str());
+  std::remove((vdir + sep + "bm25.nbbm").c_str());
+  std::remove((vdir + sep + "snapshot.man").c_str());
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
   test_dir_inspection_and_json();
   test_create_collection_dir();
   test_maintain_table_collection_dir();
+  test_preview_table_and_inspect_collection();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

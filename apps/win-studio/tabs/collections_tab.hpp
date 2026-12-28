@@ -127,6 +127,7 @@ inline void refresh(State &s) {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "COLLECTIONS", 40, 192, 180, 20, s.theme.font_bold));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_INSPECT, "Inspect", 238, 188, 84, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_MAINTAIN, "Maintain", 330, 188, 98, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_SWITCH, "Set Active", 436, 188, 94, 26, s.theme.font_bold));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 538, 188, 92, 26, s.theme.font_ui));
@@ -223,6 +224,30 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
         s.data_dir, cname, s.active_collection, s.db, s.srv, msg);
     if (ok) refresh(s);
     s.set_status(msg.c_str());
+    return true;
+  }
+  if (id == ID_BTN_COL_INSPECT) {
+    int sel = s.col_list ? static_cast<int>(SendMessageA(s.col_list, LB_GETCURSEL, 0, 0)) : LB_ERR;
+    if (sel == LB_ERR) {
+      s.set_status("Select a collection to inspect.");
+      return true;
+    }
+    char buf[256] = {0};
+    SendMessageA(s.col_list, LB_GETTEXT, static_cast<WPARAM>(sel), reinterpret_cast<LPARAM>(buf));
+    char cname[64] = {0};
+    int ci = 0;
+    while (buf[ci] && buf[ci] != ' ' && buf[ci] != '|' && ci < 63) {
+      cname[ci] = buf[ci];
+      ci++;
+    }
+    std::string title, body, err;
+    if (!nbase_studio_cli::inspect_collection_ui(
+            s.data_dir, cname, s.active_collection, s.db, 20U, title, body, err)) {
+      s.set_status(err.empty() ? "Failed to inspect collection." : err.c_str());
+      return true;
+    }
+    MessageBoxA(hwnd, body.c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
+    s.set_status(("Inspected collection '" + std::string(cname) + "'.").c_str());
     return true;
   }
   if (id == ID_BTN_COL_OPEN) {
