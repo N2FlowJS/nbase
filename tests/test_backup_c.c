@@ -222,6 +222,66 @@ static void test_backup_auth_and_url_validation(const char *backup_bin) {
   rm_rf(bdir);
 }
 
+static void test_verify_manifest_and_missing_file(const char *backup_bin) {
+  char tpl[] = "/tmp/nbase-bkp-man-XXXXXX";
+  char *dir = mkdtemp(tpl);
+  CHECK(dir != NULL);
+
+  char missing[512];
+  snprintf(missing, sizeof(missing), "%s/does-not-exist.ndjson", dir);
+  char cmd[1024];
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, missing);
+  CHECK(run_prog(cmd) == 3);
+
+  char valid[512];
+  char manifest[544];
+  snprintf(valid, sizeof(valid), "%s/valid.ndjson", dir);
+  snprintf(manifest, sizeof(manifest), "%s.manifest.json", valid);
+  FILE *fp = fopen(valid, "wb");
+  CHECK(fp != NULL);
+  fprintf(fp, "{\"id\":1,\"vector\":[1,2,3]}\n{\"id\":2,\"vector\":[4,5,6]}\n");
+  fclose(fp);
+
+  const char *bad_manifests[] = {
+      "",
+      "{\"sha256\":\"truncated",
+      "[]",
+      "{\"sha256\":123}",
+      "{\"sha256\":\"0000000000000000000000000000000000000000000000000000000000000000\"}",
+      "{\"record_count\":-1}",
+      "{\"record_count\":2.5}",
+      "{\"record_count\":\"2\"}",
+      "{\"record_count\":99}",
+      "{\"dim\":\"3\"}",
+      "{\"dim\":-3}",
+      "{\"dim\":4}",
+  };
+  for (size_t i = 0U; i < sizeof(bad_manifests) / sizeof(bad_manifests[0]); i++) {
+    fp = fopen(manifest, "wb");
+    CHECK(fp != NULL);
+    if (bad_manifests[i][0] != '\0') {
+      fputs(bad_manifests[i], fp);
+    }
+    fclose(fp);
+    snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, valid);
+    CHECK(run_prog(cmd) == 3);
+  }
+
+  /* Restore must also reject a backup with a corrupt manifest before sending HTTP requests */
+  snprintf(cmd, sizeof(cmd), "\"%s\" restore http://127.0.0.1:1 \"%s\" >/dev/null 2>&1", backup_bin, valid);
+  CHECK(run_prog(cmd) == 3);
+
+  /* Valid matching manifest passes */
+  fp = fopen(manifest, "wb");
+  CHECK(fp != NULL);
+  fprintf(fp, "{\"record_count\":2,\"dim\":3}\n");
+  fclose(fp);
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null", backup_bin, valid);
+  CHECK(run_prog(cmd) == 0);
+
+  rm_rf(dir);
+}
+
 int main(void) {
   const char *backup_bin = getenv("NBASE_BACKUP_BIN");
   if (!backup_bin || backup_bin[0] == '\0') {
@@ -230,6 +290,7 @@ int main(void) {
   test_backup_verify_restore_roundtrip(backup_bin);
   test_verify_invalid_and_legacy(backup_bin);
   test_backup_auth_and_url_validation(backup_bin);
+  test_verify_manifest_and_missing_file(backup_bin);
   if (g_failures > 0) {
     fprintf(stderr, "test_backup_c: %d failure(s)\n", g_failures);
     return 1;

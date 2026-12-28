@@ -37,6 +37,7 @@ typedef int nb_sock_t;
 
 #include <ctype.h>
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -448,6 +449,10 @@ static bool verify_ndjson_file(
     nbase_json_free(obj);
     count++;
   }
+  if (ok && ferror(fp)) {
+    fprintf(stderr, "Read error in backup file: %s\n", ndjson_path);
+    ok = false;
+  }
   free(line);
   fclose(fp);
   if (!ok) return false;
@@ -459,44 +464,74 @@ static bool verify_ndjson_file(
 
   /* Verify sidecar manifest if present */
   char mpath[1024];
-  snprintf(mpath, sizeof(mpath), "%s.manifest.json", ndjson_path);
+  int mlen = snprintf(mpath, sizeof(mpath), "%s.manifest.json", ndjson_path);
+  if (mlen < 0 || (size_t)mlen >= sizeof(mpath)) {
+    fprintf(stderr, "Manifest path too long: %s.manifest.json\n", ndjson_path);
+    return false;
+  }
   FILE *mfp = fopen(mpath, "rb");
   if (mfp) {
-    if (fseek(mfp, 0, SEEK_END) == 0) {
-      long msz = ftell(mfp);
-      if (msz > 0 && fseek(mfp, 0, SEEK_SET) == 0) {
-        char *mbuf = (char *)malloc((size_t)msz + 1U);
-        if (mbuf && fread(mbuf, 1U, (size_t)msz, mfp) == (size_t)msz) {
-          mbuf[msz] = '\0';
-          nbase_json_t *mobj = NULL;
-          if (nbase_json_parse(mbuf, (size_t)msz, &mobj) != NBASE_OK || !mobj || mobj->type != NBASE_JSON_OBJECT) {
-            fprintf(stderr, "Invalid manifest JSON: %s\n", mpath);
-            nbase_json_free(mobj);
-            free(mbuf);
-            fclose(mfp);
-            return false;
-          }
-          const nbase_json_t *msha = nbase_json_obj_get(mobj, "sha256");
-          const nbase_json_t *mcnt = nbase_json_obj_get(mobj, "record_count");
-          const nbase_json_t *mdim = nbase_json_obj_get(mobj, "dim");
-          if (msha && msha->type == NBASE_JSON_STRING && strcmp(msha->str, out_sha) != 0) {
-            fprintf(stderr, "Manifest SHA-256 mismatch (expected %s, got %s)\n", msha->str, out_sha);
-            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
-          }
-          if (mcnt && mcnt->type == NBASE_JSON_NUMBER && (uint64_t)mcnt->num != count) {
-            fprintf(stderr, "Manifest record_count mismatch\n");
-            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
-          }
-          if (mdim && mdim->type == NBASE_JSON_NUMBER && (uint32_t)mdim->num != dim) {
-            fprintf(stderr, "Manifest dim mismatch\n");
-            nbase_json_free(mobj); free(mbuf); fclose(mfp); return false;
-          }
-          nbase_json_free(mobj);
-        }
-        free(mbuf);
+    bool mok = false;
+    char *mbuf = NULL;
+    nbase_json_t *mobj = NULL;
+    if (fseek(mfp, 0, SEEK_END) != 0) {
+      fprintf(stderr, "Failed to seek manifest: %s\n", mpath);
+      goto manifest_done;
+    }
+    long msz = ftell(mfp);
+    if (msz <= 0 || msz > (16L * 1024L * 1024L) || fseek(mfp, 0, SEEK_SET) != 0) {
+      fprintf(stderr, "Empty or unreadable manifest: %s\n", mpath);
+      goto manifest_done;
+    }
+    mbuf = (char *)malloc((size_t)msz + 1U);
+    if (!mbuf || fread(mbuf, 1U, (size_t)msz, mfp) != (size_t)msz) {
+      fprintf(stderr, "Failed to read manifest: %s\n", mpath);
+      goto manifest_done;
+    }
+    mbuf[msz] = '\0';
+    if (nbase_json_parse(mbuf, (size_t)msz, &mobj) != NBASE_OK || !mobj || mobj->type != NBASE_JSON_OBJECT) {
+      fprintf(stderr, "Invalid manifest JSON: %s\n", mpath);
+      goto manifest_done;
+    }
+    const nbase_json_t *msha = nbase_json_obj_get(mobj, "sha256");
+    const nbase_json_t *mcnt = nbase_json_obj_get(mobj, "record_count");
+    const nbase_json_t *mdim = nbase_json_obj_get(mobj, "dim");
+    if (msha) {
+      if (msha->type != NBASE_JSON_STRING || !msha->str) {
+        fprintf(stderr, "Invalid manifest sha256 type: %s\n", mpath);
+        goto manifest_done;
+      }
+      if (strcmp(msha->str, out_sha) != 0) {
+        fprintf(stderr, "Manifest SHA-256 mismatch (expected %s, got %s)\n", msha->str, out_sha);
+        goto manifest_done;
       }
     }
+    if (mcnt) {
+      if (mcnt->type != NBASE_JSON_NUMBER || !isfinite(mcnt->num) || mcnt->num < 0.0 || floor(mcnt->num) != mcnt->num) {
+        fprintf(stderr, "Invalid manifest record_count: %s\n", mpath);
+        goto manifest_done;
+      }
+      if ((uint64_t)mcnt->num != count) {
+        fprintf(stderr, "Manifest record_count mismatch\n");
+        goto manifest_done;
+      }
+    }
+    if (mdim) {
+      if (mdim->type != NBASE_JSON_NUMBER || !isfinite(mdim->num) || mdim->num < 0.0 || mdim->num > (double)UINT32_MAX || floor(mdim->num) != mdim->num) {
+        fprintf(stderr, "Invalid manifest dim: %s\n", mpath);
+        goto manifest_done;
+      }
+      if ((uint32_t)mdim->num != dim) {
+        fprintf(stderr, "Manifest dim mismatch\n");
+        goto manifest_done;
+      }
+    }
+    mok = true;
+manifest_done:
+    nbase_json_free(mobj);
+    free(mbuf);
     fclose(mfp);
+    if (!mok) return false;
   }
 
   *out_count = count;
@@ -561,8 +596,13 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   time_t now = time(NULL);
   char ndjson_path[1024];
   char manifest_path[1056];
-  snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%llu.ndjson", backup_dir, (unsigned long long)now);
-  snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", ndjson_path);
+  int np_len = snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%llu.ndjson", backup_dir, (unsigned long long)now);
+  int mp_len = snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", ndjson_path);
+  if (np_len < 0 || (size_t)np_len >= sizeof(ndjson_path) || mp_len < 0 || (size_t)mp_len >= sizeof(manifest_path)) {
+    free(er.body);
+    fprintf(stderr, "Backup path too long under %s\n", backup_dir);
+    return EXIT_IO_ERR;
+  }
 
   FILE *fp = fopen(ndjson_path, "wb");
   if (!fp) {
@@ -573,6 +613,7 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   if (er.body_len > 0U && fwrite(er.body, 1U, er.body_len, fp) != er.body_len) {
     fclose(fp);
     free(er.body);
+    (void)remove(ndjson_path);
     return EXIT_IO_ERR;
   }
   fclose(fp);
@@ -582,6 +623,7 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   uint32_t vdim = 0U;
   char sha[65];
   if (!verify_ndjson_file(ndjson_path, &count, &vdim, sha)) {
+    (void)remove(ndjson_path);
     return EXIT_INVALID_DATA;
   }
   if (vdim != 0U) dim = vdim;
