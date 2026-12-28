@@ -21,6 +21,9 @@ Usage: nbased [options]
   --cors-origin <orig> CORS Access-Control-Allow-Origin (env NBASE_CORS_ORIGIN / NBASE_CORS_ORIGINS)
   --studio-dir <dir>   Serve nbase Studio static files from directory (env NBASE_STUDIO_DIR)
   --max-active-collections <n> Max loaded non-default collections in RAM (env NBASE_MAX_ACTIVE_COLLECTIONS, 0=unlimited)
+  --auto-memory        Auto-tune cache/limits from server/cgroup available RAM (default on, env NBASE_AUTO_MEMORY=0/1)
+  --no-auto-memory     Disable automatic RAM-based tuning
+  --memory-budget-pct <n> Target RAM budget % of available memory (env NBASE_MEMORY_BUDGET_PCT, 5..90, default 70)
   --version            Print version and exit
   --help               Show this help
 ```
