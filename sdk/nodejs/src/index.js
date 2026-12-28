@@ -64,6 +64,12 @@ function validateMaxDistance(value, name = "maxDistance") {
   if (typeof value !== "number" || !Number.isFinite(value) || Math.abs(value) > 3.4028234663852886e38) throw new TypeError(`${name} must be a finite float32 value.`);
 }
 
+function validateRowPk(pk) {
+  if (typeof pk !== "string" || pk.length === 0 || new TextEncoder().encode(pk).length >= 256) {
+    throw new TypeError("pk must be a non-empty string under 256 UTF-8 bytes.");
+  }
+}
+
 function validateSearchOptions(options) {
   if (options && Object.hasOwn(options, "filters") && options.filters !== undefined) validateMetadataFilter(options.filters);
   for (const key of ["includeVectors", "includeMetadata", "includeText", "skipCache"]) {
@@ -346,17 +352,29 @@ export class NBaseClient {
     return this.request("GET", `/api/collections/${encodeURIComponent(name)}`);
   }
 
-  createCollection({ name, dim, metric = "cosine", cacheSize } = {}) {
+  createCollection({ name, dim, kind, metric = "cosine", cacheSize } = {}) {
     if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name)) {
       throw new TypeError("Collection name must match [A-Za-z0-9_-]{1,64}.");
     }
-    if (!Number.isInteger(dim) || dim < 1 || dim > 65536) {
-      throw new RangeError("dim must be an integer in 1..65536.");
+    if (kind !== undefined && kind !== "vector" && kind !== "table") {
+      throw new TypeError(`Invalid collection kind: ${kind}`);
     }
-    if (!VALID_METRICS.has(metric)) {
+    const effectiveDim = (dim === undefined && kind === "table") ? 0 : dim;
+    if (!Number.isInteger(effectiveDim) || effectiveDim < 0 || effectiveDim > 65536) {
+      throw new RangeError("dim must be an integer in 0..65536.");
+    }
+    if (kind === "table" && effectiveDim !== 0) {
+      throw new RangeError("Table collections require dim === 0.");
+    }
+    if (kind === "vector" && effectiveDim === 0) {
+      throw new RangeError("Vector collections require dim >= 1.");
+    }
+    if (effectiveDim > 0 && !VALID_METRICS.has(metric)) {
       throw new TypeError(`Invalid metric: ${metric}`);
     }
-    const body = { name, dim, metric };
+    const body = { name, dim: effectiveDim };
+    if (kind !== undefined) body.kind = kind;
+    if (effectiveDim > 0) body.metric = metric;
     if (cacheSize !== undefined) {
       if (!Number.isInteger(cacheSize) || cacheSize < 0) {
         throw new RangeError("cacheSize must be a non-negative integer.");
@@ -364,6 +382,10 @@ export class NBaseClient {
       body.cacheSize = cacheSize;
     }
     return this.request("POST", "/api/collections", body);
+  }
+
+  createTable(name) {
+    return this.createCollection({ name, dim: 0, kind: "table" });
   }
 
   deleteCollection(name) {
@@ -386,15 +408,132 @@ export class NBaseClient {
     }
   }
 
-  async ensureCollection({ name, dim, metric = "cosine", cacheSize } = {}) {
+  async ensureCollection({ name, dim, kind, metric = "cosine", cacheSize } = {}) {
     try {
       return await this.getCollection(name);
     } catch (err) {
       if (err instanceof NBaseError && err.status === 404) {
-        return this.createCollection({ name, dim, metric, cacheSize });
+        return this.createCollection({ name, dim, kind, metric, cacheSize });
       }
       throw err;
     }
+  }
+
+  ensureTable(name) {
+    return this.ensureCollection({ name, dim: 0, kind: "table" });
+  }
+
+  _requireNamedCollection() {
+    if (!this.collectionName || this.collectionName === "default") {
+      throw new TypeError("Table rows API requires selecting a named table collection via client.collection(name).");
+    }
+  }
+
+  upsertRow(pk, fields = {}, { ttlSec, ifAbsent, ifMatch, atomicInc, replaceAll } = {}) {
+    this._requireNamedCollection();
+    validateRowPk(pk);
+    const body = { pk };
+    if (fields !== undefined && fields !== null) {
+      validateMetadataObject(fields, "fields");
+      body.fields = fields;
+    }
+    if (ttlSec !== undefined) {
+      if (!Number.isInteger(ttlSec) || ttlSec < -1) {
+        throw new RangeError("ttlSec must be an integer >= -1.");
+      }
+      body.ttl_sec = ttlSec;
+    }
+    if (ifAbsent !== undefined) {
+      if (typeof ifAbsent !== "boolean") throw new TypeError("ifAbsent must be a boolean.");
+      body.if_absent = ifAbsent;
+    }
+    if (ifMatch !== undefined && ifMatch !== null) {
+      if (typeof ifMatch !== "object" || Array.isArray(ifMatch) || typeof ifMatch.key !== "string" || !ifMatch.key || !Object.hasOwn(ifMatch, "value")) {
+        throw new TypeError("ifMatch must be an object with non-empty string key and value.");
+      }
+      validateMetadataObject({ [ifMatch.key]: ifMatch.value }, "ifMatch");
+      body.if_match = { key: ifMatch.key, value: ifMatch.value };
+    }
+    if (atomicInc !== undefined && atomicInc !== null) {
+      validateMetadataObject(atomicInc, "atomicInc");
+      for (const [k, v] of Object.entries(atomicInc)) {
+        if (typeof v !== "number" && typeof v !== "bigint") {
+          throw new TypeError(`atomicInc.${k} must be numeric.`);
+        }
+      }
+      body.atomic_inc = atomicInc;
+    }
+    if (replaceAll !== undefined) {
+      if (typeof replaceAll !== "boolean") throw new TypeError("replaceAll must be a boolean.");
+      body.replace_all = replaceAll;
+    }
+    return this.request("POST", "/api/rows/upsert", body);
+  }
+
+  getRow(pk) {
+    this._requireNamedCollection();
+    validateRowPk(pk);
+    return this.request("GET", `/api/rows/${encodeURIComponent(pk)}`);
+  }
+
+  deleteRow(pk) {
+    this._requireNamedCollection();
+    validateRowPk(pk);
+    return this.request("DELETE", `/api/rows/${encodeURIComponent(pk)}`);
+  }
+
+  listRows({ limit, offset, sortBy, sortDesc } = {}) {
+    this._requireNamedCollection();
+    const qs = new URLSearchParams();
+    if (limit !== undefined) {
+      if (!Number.isInteger(limit) || limit < 0 || limit > 1000) throw new RangeError("limit must be an integer in 0..1000.");
+      qs.set("limit", String(limit));
+    }
+    if (offset !== undefined) {
+      if (!Number.isInteger(offset) || offset < 0) throw new RangeError("offset must be a non-negative integer.");
+      qs.set("offset", String(offset));
+    }
+    if (sortBy !== undefined && sortBy !== null) {
+      if (typeof sortBy !== "string" || !sortBy) throw new TypeError("sortBy must be a non-empty string.");
+      qs.set("sort_by", sortBy);
+    }
+    if (sortDesc !== undefined) {
+      if (typeof sortDesc !== "boolean") throw new TypeError("sortDesc must be a boolean.");
+      qs.set("sort_desc", sortDesc ? "true" : "false");
+    }
+    const q = qs.toString();
+    return this.request("GET", q ? `/api/rows?${q}` : "/api/rows");
+  }
+
+  queryRows({ filter, sortBy, sortDesc, limit, offset } = {}) {
+    this._requireNamedCollection();
+    const body = {};
+    if (filter !== undefined && filter !== null) {
+      validateMetadataFilter(filter);
+      body.filter = filter;
+    }
+    if (sortBy !== undefined && sortBy !== null) {
+      if (typeof sortBy !== "string" || !sortBy) throw new TypeError("sortBy must be a non-empty string.");
+      body.sort_by = sortBy;
+    }
+    if (sortDesc !== undefined) {
+      if (typeof sortDesc !== "boolean") throw new TypeError("sortDesc must be a boolean.");
+      body.sort_desc = sortDesc;
+    }
+    if (limit !== undefined) {
+      if (!Number.isInteger(limit) || limit < 0 || limit > 1000) throw new RangeError("limit must be an integer in 0..1000.");
+      body.limit = limit;
+    }
+    if (offset !== undefined) {
+      if (!Number.isInteger(offset) || offset < 0) throw new RangeError("offset must be a non-negative integer.");
+      body.offset = offset;
+    }
+    return this.request("POST", "/api/rows/query", body);
+  }
+
+  sweepExpired() {
+    this._requireNamedCollection();
+    return this.request("POST", "/api/admin/sweep", {});
   }
 
   health() { return this.request("GET", "/health"); }

@@ -282,7 +282,9 @@ test("Node.js SDK supports multi-collection CRUD and path scoping", async () => 
     );
     assert.throws(() => client.collection("../bad"), TypeError);
     assert.throws(() => client.createCollection({ name: "bad name", dim: 4 }), TypeError);
-    assert.throws(() => client.createCollection({ name: "valid", dim: 0 }), RangeError);
+    assert.throws(() => client.createCollection({ name: "valid", dim: -1 }), RangeError);
+    assert.throws(() => client.createCollection({ name: "valid", dim: 4, kind: "table" }), RangeError);
+    assert.throws(() => client.createCollection({ name: "valid", dim: 0, kind: "vector" }), RangeError);
     assert.throws(() => client.createCollection({ name: "valid", dim: 4, cacheSize: -1 }), RangeError);
     assert.throws(() => client.deleteCollection("default"), TypeError);
   });
@@ -353,5 +355,70 @@ test("Node.js SDK supports Agent Memory helpers and mcpConfig", async () => {
     assert.deepEqual(JSON.parse(requests[3].bodyText).filters, { kind: "agent_memory", agent_id: "codex" });
     assert.equal(JSON.parse(requests[3].bodyText).alpha, 0.5);
     assert.deepEqual(JSON.parse(requests[4].bodyText).filters, { kind: "agent_memory", category: "pref", agent_id: "codex" });
+  });
+});
+
+test("Node.js SDK supports dim=0 table collections and rows CRUD/CAS/TTL/query", async () => {
+  await withMockServer((req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "GET" && req.url === "/api/collections/kv_auto") {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: "not found" }));
+      return;
+    }
+    res.end(JSON.stringify({ success: true, method: req.method, url: req.url }));
+  }, async ({ baseUrl, requests }) => {
+    const client = new NBaseClient({ url: baseUrl, apiKey: "secret" });
+    await client.createCollection({ name: "kv_state", dim: 0 });
+    await client.createTable("sessions");
+    await client.ensureTable("kv_auto");
+
+    const tbl = client.collection("kv_state");
+    await tbl.upsertRow("user:1", { role: "admin", version: 1, hits: 5 }, {
+      ttlSec: 60,
+      ifAbsent: true,
+      ifMatch: { key: "version", value: 1 },
+      atomicInc: { version: 1, hits: 2 },
+      replaceAll: false,
+    });
+    await tbl.getRow("user:1");
+    await tbl.listRows({ limit: 10, offset: 0, sortBy: "hits", sortDesc: true });
+    await tbl.queryRows({ filter: [{ key: "hits", op: "gte", value: 5 }], sortBy: "hits", sortDesc: true, limit: 5, offset: 0 });
+    await tbl.sweepExpired();
+    await tbl.deleteRow("user:1");
+
+    assert.deepEqual(
+      requests.map((r) => `${r.method} ${r.url}`),
+      [
+        "POST /api/collections",
+        "POST /api/collections",
+        "GET /api/collections/kv_auto",
+        "POST /api/collections",
+        "POST /api/collections/kv_state/rows/upsert",
+        "GET /api/collections/kv_state/rows/user%3A1",
+        "GET /api/collections/kv_state/rows?limit=10&offset=0&sort_by=hits&sort_desc=true",
+        "POST /api/collections/kv_state/rows/query",
+        "POST /api/collections/kv_state/admin/sweep",
+        "DELETE /api/collections/kv_state/rows/user%3A1",
+      ],
+    );
+
+    assert.deepEqual(JSON.parse(requests[0].bodyText), { name: "kv_state", dim: 0 });
+    assert.deepEqual(JSON.parse(requests[1].bodyText), { name: "sessions", dim: 0, kind: "table" });
+    assert.deepEqual(JSON.parse(requests[4].bodyText), {
+      pk: "user:1",
+      fields: { role: "admin", version: 1, hits: 5 },
+      ttl_sec: 60,
+      if_absent: true,
+      if_match: { key: "version", value: 1 },
+      atomic_inc: { version: 1, hits: 2 },
+      replace_all: false,
+    });
+
+    assert.throws(() => client.upsertRow("user:1", {}), TypeError);
+    assert.throws(() => tbl.upsertRow("", {}), TypeError);
+    assert.throws(() => tbl.upsertRow("a".repeat(256), {}), TypeError);
+    assert.throws(() => tbl.upsertRow("u", {}, { atomicInc: { note: "bad" } }), TypeError);
+    assert.throws(() => tbl.upsertRow("u", {}, { ttlSec: -2 }), RangeError);
   });
 });

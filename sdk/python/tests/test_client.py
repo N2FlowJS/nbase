@@ -305,7 +305,11 @@ class NBaseClientTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 client.collection("../bad")
             with self.assertRaises(ValueError):
-                client.create_collection("valid", 0)
+                client.create_collection("valid", -1)
+            with self.assertRaises(ValueError):
+                client.create_collection("valid", 4, kind="table")
+            with self.assertRaises(ValueError):
+                client.create_collection("valid", 0, kind="vector")
             with self.assertRaises(ValueError):
                 client.create_collection("valid", 8, metric="invalid")
             with self.assertRaises(ValueError):
@@ -372,6 +376,74 @@ class NBaseClientTests(unittest.TestCase):
                 json.loads(srv.requests[4]["body"])["filters"],
                 {"kind": "agent_memory", "category": "pref", "agent_id": "codex"},
             )
+
+    def test_table_collections_and_rows_api(self):
+        def responder(method, path, _body):
+            if method == "GET" and path == "/api/collections/kv_auto":
+                return 404, {"Content-Type": "application/json"}, json.dumps({"error": "not found"})
+            return 200, {"Content-Type": "application/json"}, json.dumps({"success": True, "method": method, "path": path})
+
+        with _MockServer(responder) as srv:
+            client = NBaseClient(srv.base_url, api_key="secret")
+            client.create_collection("kv_state", 0)
+            client.create_table("sessions")
+            client.ensure_table("kv_auto")
+
+            tbl = client.collection("kv_state")
+            tbl.upsert_row(
+                "user:1",
+                {"role": "admin", "version": 1, "hits": 5},
+                ttl_sec=60,
+                if_absent=True,
+                if_match={"key": "version", "value": 1},
+                atomic_inc={"version": 1, "hits": 2},
+                replace_all=False,
+            )
+            tbl.get_row("user:1")
+            tbl.list_rows(limit=10, offset=0, sort_by="hits", sort_desc=True)
+            tbl.query_rows(filter=[{"key": "hits", "op": "gte", "value": 5}], sort_by="hits", sort_desc=True, limit=5, offset=0)
+            tbl.sweep_expired()
+            tbl.delete_row("user:1")
+
+            self.assertEqual(
+                [f"{r['method']} {r['path']}" for r in srv.requests],
+                [
+                    "POST /api/collections",
+                    "POST /api/collections",
+                    "GET /api/collections/kv_auto",
+                    "POST /api/collections",
+                    "POST /api/collections/kv_state/rows/upsert",
+                    "GET /api/collections/kv_state/rows/user%3A1",
+                    "GET /api/collections/kv_state/rows?limit=10&offset=0&sort_by=hits&sort_desc=true",
+                    "POST /api/collections/kv_state/rows/query",
+                    "POST /api/collections/kv_state/admin/sweep",
+                    "DELETE /api/collections/kv_state/rows/user%3A1",
+                ],
+            )
+            self.assertEqual(json.loads(srv.requests[0]["body"]), {"name": "kv_state", "dim": 0})
+            self.assertEqual(json.loads(srv.requests[1]["body"]), {"name": "sessions", "dim": 0, "kind": "table"})
+            self.assertEqual(
+                json.loads(srv.requests[4]["body"]),
+                {
+                    "pk": "user:1",
+                    "fields": {"role": "admin", "version": 1, "hits": 5},
+                    "ttl_sec": 60,
+                    "if_absent": True,
+                    "if_match": {"key": "version", "value": 1},
+                    "atomic_inc": {"version": 1, "hits": 2},
+                    "replace_all": False,
+                },
+            )
+            with self.assertRaises(ValueError):
+                client.upsert_row("user:1", {})
+            with self.assertRaises(ValueError):
+                tbl.upsert_row("", {})
+            with self.assertRaises(ValueError):
+                tbl.upsert_row("a" * 256, {})
+            with self.assertRaises(TypeError):
+                tbl.upsert_row("u", {}, atomic_inc={"bad": True})
+            with self.assertRaises(ValueError):
+                tbl.upsert_row("u", {}, ttl_sec=-2)
 
 
 if __name__ == "__main__":

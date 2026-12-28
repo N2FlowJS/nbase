@@ -708,18 +708,33 @@ class NBaseClient:
         _validate_collection_name(name)
         return self._request("GET", f"/api/collections/{quote(name, safe='')}")
 
-    def create_collection(self, name, dim, metric="cosine", cache_size=None):
+    def create_collection(self, name, dim=None, metric="cosine", cache_size=None, kind=None):
         _validate_collection_name(name)
-        if isinstance(dim, bool) or not isinstance(dim, int) or not 1 <= dim <= 65536:
-            raise ValueError("dim must be an integer in 1..65536.")
-        if metric not in _VALID_METRICS:
+        if kind is not None and kind not in {"vector", "table"}:
+            raise ValueError(f"Unsupported kind: {kind!r}")
+        effective_dim = 0 if (dim is None and kind == "table") else dim
+        if isinstance(effective_dim, bool) or not isinstance(effective_dim, int) or not 0 <= effective_dim <= 65536:
+            raise ValueError("dim must be an integer in 0..65536.")
+        if kind == "table" and effective_dim != 0:
+            raise ValueError("Table collections require dim == 0.")
+        if kind == "vector" and effective_dim == 0:
+            raise ValueError("Vector collections require dim >= 1.")
+        if effective_dim > 0 and metric not in _VALID_METRICS:
             raise ValueError(f"Unsupported metric: {metric!r}")
-        body = {"name": name, "dim": dim, "metric": metric}
+        body = {"name": name, "dim": effective_dim}
+        if kind is not None:
+            body["kind"] = kind
+        if effective_dim > 0:
+            body["metric"] = metric
         if cache_size is not None:
             if isinstance(cache_size, bool) or not isinstance(cache_size, int) or cache_size < 0:
                 raise ValueError("cache_size must be a non-negative integer.")
             body["cacheSize"] = cache_size
         return self._request("POST", "/api/collections", body)
+
+    def create_table(self, name):
+        """Create a vectorless relational/state table collection (dim=0)."""
+        return self.create_collection(name, dim=0, kind="table")
 
     def delete_collection(self, name):
         _validate_collection_name(name)
@@ -736,13 +751,119 @@ class NBaseClient:
                 return False
             raise
 
-    def ensure_collection(self, name, dim, metric="cosine", cache_size=None):
+    def ensure_collection(self, name, dim=None, metric="cosine", cache_size=None, kind=None):
         try:
             return self.get_collection(name)
         except NBaseError as exc:
             if exc.status == 404:
-                return self.create_collection(name, dim, metric=metric, cache_size=cache_size)
+                return self.create_collection(name, dim=dim, metric=metric, cache_size=cache_size, kind=kind)
             raise
+
+    def ensure_table(self, name):
+        """Return existing table collection or create it with dim=0."""
+        return self.ensure_collection(name, dim=0, kind="table")
+
+    @staticmethod
+    def _validate_row_pk(pk):
+        if not isinstance(pk, str) or not pk or len(pk.encode("utf-8")) >= 256:
+            raise ValueError("pk must be a non-empty string under 256 UTF-8 bytes.")
+
+    def _require_named_collection(self):
+        if not self.collection_name or self.collection_name == "default":
+            raise ValueError("Table rows API requires selecting a named collection via client.collection(name).")
+
+    def upsert_row(self, pk, fields=None, ttl_sec=None, if_absent=None, if_match=None, atomic_inc=None, replace_all=None):
+        """Insert or update a row in a dim=0 table collection with optional CAS/TTL/atomic_inc."""
+        self._require_named_collection()
+        self._validate_row_pk(pk)
+        body = {"pk": pk}
+        if fields is not None:
+            self._validate_metadata(fields, "fields")
+            body["fields"] = fields
+        if ttl_sec is not None:
+            if isinstance(ttl_sec, bool) or not isinstance(ttl_sec, int) or ttl_sec < -1:
+                raise ValueError("ttl_sec must be an integer >= -1.")
+            body["ttl_sec"] = ttl_sec
+        if if_absent is not None:
+            if not isinstance(if_absent, bool):
+                raise TypeError("if_absent must be a bool.")
+            body["if_absent"] = if_absent
+        if if_match is not None:
+            if not isinstance(if_match, dict) or not isinstance(if_match.get("key"), str) or not if_match["key"] or "value" not in if_match:
+                raise ValueError("if_match must be a dict with non-empty 'key' and 'value'.")
+            self._validate_metadata({if_match["key"]: if_match["value"]}, "if_match")
+            body["if_match"] = {"key": if_match["key"], "value": if_match["value"]}
+        if atomic_inc is not None:
+            self._validate_metadata(atomic_inc, "atomic_inc")
+            for k, v in atomic_inc.items():
+                if isinstance(v, bool) or not isinstance(v, (int, float)):
+                    raise TypeError(f"atomic_inc.{k} must be numeric.")
+            body["atomic_inc"] = atomic_inc
+        if replace_all is not None:
+            if not isinstance(replace_all, bool):
+                raise TypeError("replace_all must be a bool.")
+            body["replace_all"] = replace_all
+        return self._request("POST", "/api/rows/upsert", body)
+
+    def get_row(self, pk):
+        self._require_named_collection()
+        self._validate_row_pk(pk)
+        return self._request("GET", f"/api/rows/{quote(pk, safe='')}")
+
+    def delete_row(self, pk):
+        self._require_named_collection()
+        self._validate_row_pk(pk)
+        return self._request("DELETE", f"/api/rows/{quote(pk, safe='')}")
+
+    def list_rows(self, limit=None, offset=None, sort_by=None, sort_desc=None):
+        self._require_named_collection()
+        params = []
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 1000:
+                raise ValueError("limit must be an integer in 0..1000.")
+            params.append(("limit", str(limit)))
+        if offset is not None:
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise ValueError("offset must be a non-negative integer.")
+            params.append(("offset", str(offset)))
+        if sort_by is not None:
+            if not isinstance(sort_by, str) or not sort_by:
+                raise ValueError("sort_by must be a non-empty string.")
+            params.append(("sort_by", sort_by))
+        if sort_desc is not None:
+            if not isinstance(sort_desc, bool):
+                raise TypeError("sort_desc must be a bool.")
+            params.append(("sort_desc", "true" if sort_desc else "false"))
+        qs = f"?{urlencode(params)}" if params else ""
+        return self._request("GET", f"/api/rows{qs}")
+
+    def query_rows(self, filter=None, sort_by=None, sort_desc=None, limit=None, offset=None):
+        self._require_named_collection()
+        body = {}
+        if filter is not None:
+            self._validate_filter(filter, "filter")
+            body["filter"] = filter
+        if sort_by is not None:
+            if not isinstance(sort_by, str) or not sort_by:
+                raise ValueError("sort_by must be a non-empty string.")
+            body["sort_by"] = sort_by
+        if sort_desc is not None:
+            if not isinstance(sort_desc, bool):
+                raise TypeError("sort_desc must be a bool.")
+            body["sort_desc"] = sort_desc
+        if limit is not None:
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 1000:
+                raise ValueError("limit must be an integer in 0..1000.")
+            body["limit"] = limit
+        if offset is not None:
+            if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+                raise ValueError("offset must be a non-negative integer.")
+            body["offset"] = offset
+        return self._request("POST", "/api/rows/query", body)
+
+    def sweep_expired(self):
+        self._require_named_collection()
+        return self._request("POST", "/api/admin/sweep", {})
 
     # -- agent memory & MCP ------------------------------------------------
 
