@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nbase.h"
+#include "nbase_internal.h"
 #include "nbase_json.h"
 
 #ifdef _WIN32
@@ -543,6 +544,18 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
     free(er.body);
     fprintf(stderr, "Export request failed at %s\n", base_url);
     return EXIT_SERVER_ERR;
+  }
+
+  /* Fail fast before creating backup/manifest files when disk headroom is insufficient. */
+  uint64_t need_bytes = (uint64_t)er.body_len + 1024ULL;
+  uint64_t margin = need_bytes / 10ULL;
+  if (margin < 65536ULL) margin = 65536ULL;
+  uint64_t req_bytes = (need_bytes > UINT64_MAX - margin) ? UINT64_MAX : (need_bytes + margin);
+  if (nbase_check_disk_space(backup_dir, req_bytes) != NBASE_OK) {
+    free(er.body);
+    fprintf(stderr, "Insufficient disk space in %s (need at least %llu bytes)\n",
+            backup_dir, (unsigned long long)req_bytes);
+    return EXIT_IO_ERR;
   }
 
   time_t now = time(NULL);

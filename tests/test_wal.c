@@ -1,4 +1,5 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -918,6 +919,69 @@ static void test_wal_partial_tail_truncation_and_append(void) {
   test_rm_rf(dir);
 }
 
+static void test_wal_checkpoint_disk_headroom_guard(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  cfg.seed = 9001ULL;
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  float v1[4] = {1, 0, 0, 0};
+  float v2[4] = {0, 1, 0, 0};
+  float v3[4] = {0, 0, 1, 0};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 3ULL, v3, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 2ULL, "wal headroom check"), NBASE_OK);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  struct stat st_wal_before;
+  ASSERT_EQ_I64(stat(wal_path, &st_wal_before), 0);
+  ASSERT_TRUE(st_wal_before.st_size > 64L);
+
+  /* Low disk headroom: checkpoint MUST fail fast without truncating WAL or creating .tmp files. */
+  nbase_test_set_disk_free_override(true, 1024ULL);
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_ERR_IO);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  struct stat st_wal_after;
+  ASSERT_EQ_I64(stat(wal_path, &st_wal_after), 0);
+  ASSERT_EQ_I64((int64_t)st_wal_after.st_size, (int64_t)st_wal_before.st_size);
+
+  char vtmp[300], htmp[300], mtmp[300], btmp[300];
+  snprintf(vtmp, sizeof(vtmp), "%s/vectors.nbv.tmp", dir);
+  snprintf(htmp, sizeof(htmp), "%s/hnsw.nbi.tmp", dir);
+  snprintf(mtmp, sizeof(mtmp), "%s/meta.nbm.tmp", dir);
+  snprintf(btmp, sizeof(btmp), "%s/bm25.nbbm.tmp", dir);
+  struct stat st_chk;
+  ASSERT_TRUE(stat(vtmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(htmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(mtmp, &st_chk) != 0);
+  ASSERT_TRUE(stat(btmp, &st_chk) != 0);
+
+  /* With normal headroom, checkpoint succeeds and resets WAL to its 64-byte header. */
+  ASSERT_STATUS(nbase_wal_checkpoint(db), NBASE_OK);
+  struct stat st_wal_ckpt;
+  ASSERT_EQ_I64(stat(wal_path, &st_wal_ckpt), 0);
+  ASSERT_EQ_I64((int64_t)st_wal_ckpt.st_size, 64L);
+  nbase_close(db);
+
+  nbase_db_t *reopened = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &reopened), NBASE_OK);
+  nbase_stats_t stats;
+  ASSERT_STATUS(nbase_stats(reopened, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 3ULL);
+  ASSERT_TRUE(nbase_contains(reopened, 1ULL) && nbase_contains(reopened, 2ULL) && nbase_contains(reopened, 3ULL));
+  nbase_close(reopened);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
@@ -929,4 +993,5 @@ void test_wal_run(void) {
   RUN_TEST(test_wal_save_io_fault_preserves_uncheckpointed_wal);
   RUN_TEST(test_wal_open_fast_deferred_hnsw_and_stage_cb);
   RUN_TEST(test_wal_partial_tail_truncation_and_append);
+  RUN_TEST(test_wal_checkpoint_disk_headroom_guard);
 }
