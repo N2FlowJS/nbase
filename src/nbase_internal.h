@@ -658,4 +658,26 @@ void nbase_http_server_maintain(
     uint64_t wal_threshold_bytes,
     uint32_t compact_tombstones);
 
+#define NBASE_SNAP_MAN_MAGIC "NBMAN001"
+#define NBASE_SNAP_MAN_VERSION 1U
+#define NBASE_SNAP_STATE_STAGING 1U
+#define NBASE_SNAP_STATE_COMMITTED 2U
+#define NBASE_SNAP_FLAG_HNSW (1U << 0)
+#define NBASE_SNAP_FLAG_META (1U << 1)
+#define NBASE_SNAP_FLAG_BM25 (1U << 2)
+
+#pragma pack(push, 1)
+typedef struct nb_snap_manifest {
+  char magic[8];
+  uint32_t version;
+  uint32_t state;
+  uint32_t flags;
+  uint32_t reserved;
+  uint64_t generation;
+  uint32_t header_crc32;
+} nb_snap_manifest_t;
+#pragma pack(pop)
+
+void nbase_atomic_set_defer_rename(bool defer);
+
 #endif /* NBASE_INTERNAL_H */

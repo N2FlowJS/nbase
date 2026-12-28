@@ -326,6 +326,16 @@ nbase_status_t nbase_rollback_fd(int fd, off_t offset) {
   return NBASE_OK;
 }
 
+#ifdef _MSC_VER
+static __declspec(thread) bool g_defer_atomic_rename = false;
+#else
+static _Thread_local bool g_defer_atomic_rename = false;
+#endif
+
+void nbase_atomic_set_defer_rename(bool defer) {
+  g_defer_atomic_rename = defer;
+}
+
 nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header, size_t header_len, const nbase_io_chunk_t *chunks, size_t chunk_count) {
   if (!file_path || !header) {
     return NBASE_ERR_INVALID_ARG;
@@ -355,37 +365,20 @@ nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header
   if (close(fd) != 0 && st == NBASE_OK) {
     st = NBASE_ERR_IO;
   }
-  if (st == NBASE_OK && nbase_rename_replace(tmp_path, file_path) != 0) {
-    st = NBASE_ERR_IO;
+  if (st == NBASE_OK) {
+    if (g_defer_atomic_rename) {
+      if (nbase_fsync_parent_dir(tmp_path) != 0) {
+        st = NBASE_ERR_IO;
+      }
+    } else if (nbase_rename_replace(tmp_path, file_path) != 0) {
+      st = NBASE_ERR_IO;
+    }
   }
   if (st != NBASE_OK) {
     unlink(tmp_path);
     free(tmp_path);
     return st;
   }
-
-#ifndef _WIN32
-  /* Best-effort parent directory fsync for crash durability. */
-  const char *slash = strrchr(file_path, '/');
-  if (slash != NULL) {
-    size_t dir_len = (size_t)(slash - file_path);
-    char *dir_path = malloc(dir_len + 2);
-    if (dir_path) {
-      if (dir_len == 0) {
-        strcpy(dir_path, "/");
-      } else {
-        memcpy(dir_path, file_path, dir_len);
-        dir_path[dir_len] = '\0';
-      }
-      int dir_fd = open(dir_path, O_RDONLY);
-      if (dir_fd >= 0) {
-        (void)fsync(dir_fd);
-        close(dir_fd);
-      }
-      free(dir_path);
-    }
-  }
-#endif
 
   free(tmp_path);
   return NBASE_OK;

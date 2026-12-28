@@ -428,6 +428,125 @@ static nbase_status_t db_ensure_bm25_unlocked(nbase_db_t *db) {
   return nbase_bm25_create(1.5f, 0.75f, &db->bm25);
 }
 
+static void unlink_if_regular_tmp(const char *final_path) {
+  size_t len = strlen(final_path);
+  char *tmp = malloc(len + 5U);
+  if (!tmp) {
+    return;
+  }
+  snprintf(tmp, len + 5U, "%s.tmp", final_path);
+  struct stat st;
+  if (stat(tmp, &st) == 0 && S_ISREG(st.st_mode)) {
+    (void)unlink(tmp);
+  }
+  free(tmp);
+}
+
+static bool snap_manifest_read(const char *man_path, nb_snap_manifest_t *out) {
+  FILE *fp = fopen(man_path, "rb");
+  if (!fp) {
+    return false;
+  }
+  nb_snap_manifest_t man;
+  size_t n = fread(&man, 1U, sizeof(man), fp);
+  fclose(fp);
+  if (n != sizeof(man)) {
+    return false;
+  }
+  if (memcmp(man.magic, NBASE_SNAP_MAN_MAGIC, 8U) != 0 || man.version != NBASE_SNAP_MAN_VERSION) {
+    return false;
+  }
+  uint32_t expected_crc = nbase_crc32(&man, offsetof(nb_snap_manifest_t, header_crc32));
+  if (man.header_crc32 != expected_crc) {
+    return false;
+  }
+  *out = man;
+  return true;
+}
+
+static nbase_status_t snap_manifest_write(const char *man_path, uint32_t state, uint32_t flags, uint64_t generation) {
+  nb_snap_manifest_t man;
+  memset(&man, 0, sizeof(man));
+  memcpy(man.magic, NBASE_SNAP_MAN_MAGIC, 8U);
+  man.version = NBASE_SNAP_MAN_VERSION;
+  man.state = state;
+  man.flags = flags;
+  man.generation = generation;
+  man.header_crc32 = nbase_crc32(&man, offsetof(nb_snap_manifest_t, header_crc32));
+  return nbase_write_file_atomic(man_path, &man, sizeof(man), NULL, 0U);
+}
+
+static nbase_status_t db_commit_one_staged(const char *final_path, bool present) {
+  size_t len = strlen(final_path);
+  char *tmp = malloc(len + 5U);
+  if (!tmp) {
+    return NBASE_ERR_NOMEM;
+  }
+  snprintf(tmp, len + 5U, "%s.tmp", final_path);
+
+  nbase_status_t st = NBASE_OK;
+  struct stat st_tmp;
+  if (present) {
+    if (stat(tmp, &st_tmp) == 0 && S_ISREG(st_tmp.st_mode)) {
+      if (nbase_rename_replace(tmp, final_path) != 0) {
+        st = NBASE_ERR_IO;
+      }
+    } else {
+      struct stat st_dst;
+      if (stat(final_path, &st_dst) != 0 || !S_ISREG(st_dst.st_mode)) {
+        st = NBASE_ERR_CORRUPT;
+      }
+    }
+  } else {
+    if (stat(tmp, &st_tmp) == 0 && S_ISREG(st_tmp.st_mode)) {
+      (void)unlink(tmp);
+    }
+    if (unlink(final_path) != 0 && errno != ENOENT) {
+      st = NBASE_ERR_IO;
+    }
+  }
+  free(tmp);
+  return st;
+}
+
+static nbase_status_t reconcile_staged_snapshot(
+    const char *dir_path,
+    const char *vec_path,
+    const char *idx_path,
+    const char *meta_path,
+    const char *bm25_path) {
+  char *man_path = join_path(dir_path, "snapshot.man");
+  if (!man_path) {
+    return NBASE_ERR_NOMEM;
+  }
+  nb_snap_manifest_t man;
+  if (snap_manifest_read(man_path, &man) && man.state == NBASE_SNAP_STATE_STAGING) {
+    nbase_status_t st = db_commit_one_staged(vec_path, true);
+    if (st == NBASE_OK) {
+      st = db_commit_one_staged(idx_path, (man.flags & NBASE_SNAP_FLAG_HNSW) != 0U);
+    }
+    if (st == NBASE_OK) {
+      st = db_commit_one_staged(meta_path, (man.flags & NBASE_SNAP_FLAG_META) != 0U);
+    }
+    if (st == NBASE_OK) {
+      st = db_commit_one_staged(bm25_path, (man.flags & NBASE_SNAP_FLAG_BM25) != 0U);
+    }
+    if (st == NBASE_OK) {
+      st = snap_manifest_write(man_path, NBASE_SNAP_STATE_COMMITTED, man.flags, man.generation);
+    }
+    free(man_path);
+    return st;
+  }
+
+  unlink_if_regular_tmp(vec_path);
+  unlink_if_regular_tmp(idx_path);
+  unlink_if_regular_tmp(meta_path);
+  unlink_if_regular_tmp(bm25_path);
+  unlink_if_regular_tmp(man_path);
+  free(man_path);
+  return NBASE_OK;
+}
+
 static nbase_status_t db_save_unlocked(const nbase_db_t *db, const char *dir_path) {
   nbase_status_t st = nbase_ensure_dir(dir_path);
   if (st != NBASE_OK) {
@@ -438,41 +557,68 @@ static nbase_status_t db_save_unlocked(const nbase_db_t *db, const char *dir_pat
   char *idx_path = join_path(dir_path, "hnsw.nbi");
   char *meta_path = join_path(dir_path, "meta.nbm");
   char *bm25_path = join_path(dir_path, "bm25.nbbm");
-  if (!vec_path || !idx_path || !meta_path || !bm25_path) {
+  char *man_path = join_path(dir_path, "snapshot.man");
+  if (!vec_path || !idx_path || !meta_path || !bm25_path || !man_path) {
     free(vec_path);
     free(idx_path);
     free(meta_path);
     free(bm25_path);
+    free(man_path);
     return NBASE_ERR_NOMEM;
   }
 
+  bool has_hnsw = (db->hnsw != NULL);
+  bool has_meta = (nbase_meta_count(db->meta) > 0ULL);
+  bool has_bm25 = (db->bm25 != NULL && nbase_bm25_doc_count(db->bm25) > 0ULL);
+  uint32_t flags = (has_hnsw ? NBASE_SNAP_FLAG_HNSW : 0U) |
+                   (has_meta ? NBASE_SNAP_FLAG_META : 0U) |
+                   (has_bm25 ? NBASE_SNAP_FLAG_BM25 : 0U);
+
+  nb_snap_manifest_t prev_man;
+  uint64_t next_gen = snap_manifest_read(man_path, &prev_man) ? (prev_man.generation + 1ULL) : 1ULL;
+
+  /* Phase A: Stage every component to its .tmp file without modifying committed files. */
+  nbase_atomic_set_defer_rename(true);
   st = nbase_store_save(db->store, vec_path);
-  if (st == NBASE_OK) {
-    if (db->hnsw != NULL) {
-      st = nbase_hnsw_save(db->hnsw, idx_path);
-    } else if (unlink(idx_path) != 0 && errno != ENOENT) {
-      st = NBASE_ERR_IO;
-    }
+  if (st == NBASE_OK && has_hnsw) {
+    st = nbase_hnsw_save(db->hnsw, idx_path);
   }
-  if (st == NBASE_OK) {
-    if (nbase_meta_count(db->meta) > 0ULL) {
-      st = nbase_meta_save(db->meta, meta_path);
-    } else if (unlink(meta_path) != 0 && errno != ENOENT) {
-      st = NBASE_ERR_IO;
-    }
+  if (st == NBASE_OK && has_meta) {
+    st = nbase_meta_save(db->meta, meta_path);
   }
+  if (st == NBASE_OK && has_bm25) {
+    st = nbase_bm25_save(db->bm25, bm25_path);
+  }
+  nbase_atomic_set_defer_rename(false);
+
+  if (st != NBASE_OK) {
+    unlink_if_regular_tmp(vec_path);
+    unlink_if_regular_tmp(idx_path);
+    unlink_if_regular_tmp(meta_path);
+    unlink_if_regular_tmp(bm25_path);
+    free(vec_path);
+    free(idx_path);
+    free(meta_path);
+    free(bm25_path);
+    free(man_path);
+    return st;
+  }
+
+  /* Phase B: Record STAGING manifest, atomically swap files, then mark COMMITTED. */
+  st = snap_manifest_write(man_path, NBASE_SNAP_STATE_STAGING, flags, next_gen);
+  if (st == NBASE_OK) st = db_commit_one_staged(vec_path, true);
+  if (st == NBASE_OK) st = db_commit_one_staged(idx_path, has_hnsw);
+  if (st == NBASE_OK) st = db_commit_one_staged(meta_path, has_meta);
+  if (st == NBASE_OK) st = db_commit_one_staged(bm25_path, has_bm25);
   if (st == NBASE_OK) {
-    if (db->bm25 != NULL && nbase_bm25_doc_count(db->bm25) > 0ULL) {
-      st = nbase_bm25_save(db->bm25, bm25_path);
-    } else if (unlink(bm25_path) != 0 && errno != ENOENT) {
-      st = NBASE_ERR_IO;
-    }
+    st = snap_manifest_write(man_path, NBASE_SNAP_STATE_COMMITTED, flags, next_gen);
   }
 
   free(vec_path);
   free(idx_path);
   free(meta_path);
   free(bm25_path);
+  free(man_path);
   return st;
 }
 
@@ -530,6 +676,18 @@ static nbase_status_t open_internal(const char *dir_path, bool mmap_mode, bool a
     free(bm25_path);
     free(wal_path);
     return NBASE_ERR_NOMEM;
+  }
+
+  if (!mmap_mode) {
+    nbase_status_t r_st = reconcile_staged_snapshot(dir_path, vec_path, idx_path, meta_path, bm25_path);
+    if (r_st != NBASE_OK) {
+      free(vec_path);
+      free(idx_path);
+      free(meta_path);
+      free(bm25_path);
+      free(wal_path);
+      return r_st;
+    }
   }
 
   /* Load vectors.nbv, hnsw.nbi, meta.nbm, and bm25.nbbm in parallel for faster startup. */
@@ -838,7 +996,7 @@ nbase_status_t nbase_save(const nbase_db_t *db, const char *dir_path) {
   }
 
   nbase_db_t *mutable_db = (nbase_db_t *)(uintptr_t)db;
-  pthread_rwlock_rdlock(&mutable_db->rwlock);
+  pthread_rwlock_wrlock(&mutable_db->rwlock);
   nbase_status_t st = db_save_unlocked(db, dir_path);
   if (st == NBASE_OK && db->wal == NULL) {
     /* Reset any uncheckpointed WAL left in dir_path so superseded WAL frames

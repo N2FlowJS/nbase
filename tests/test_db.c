@@ -1,4 +1,5 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 
 #include <dirent.h>
 #include <math.h>
@@ -1759,6 +1760,110 @@ static void test_db_hnsw_all_tombstone_reload_and_reinsert(void) {
   }
 }
 
+static void test_db_staged_atomic_commit_and_crash_recovery(void) {
+  char dir[256], dir2[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  ASSERT_TRUE(test_make_tmpdir(dir2, sizeof(dir2)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+
+  float v1[4] = {1, 0, 0, 0};
+  float v2[4] = {0, 1, 0, 0};
+  nbase_meta_field_t m1 = {"ver", {.type = NBASE_META_INT64, .as = {.i64 = 1}}};
+  nbase_meta_field_t m2 = {"ver", {.type = NBASE_META_INT64, .as = {.i64 = 2}}};
+
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_set_meta(db, 1ULL, &m1, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 1ULL, "snap v1"), NBASE_OK);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_OK);
+
+  char vpath[300], vtmp[300], htmp[300], mtmp[300], btmp[300], manpath[300];
+  snprintf(vpath, sizeof(vpath), "%s/vectors.nbv", dir);
+  snprintf(vtmp, sizeof(vtmp), "%s/vectors.nbv.tmp", dir);
+  snprintf(htmp, sizeof(htmp), "%s/hnsw.nbi.tmp", dir);
+  snprintf(mtmp, sizeof(mtmp), "%s/meta.nbm.tmp", dir);
+  snprintf(btmp, sizeof(btmp), "%s/bm25.nbbm.tmp", dir);
+  snprintf(manpath, sizeof(manpath), "%s/snapshot.man", dir);
+
+  struct stat st_v1;
+  ASSERT_EQ_I64(stat(vpath, &st_v1), 0);
+
+  /* Mutate to v2, then fail mid-stage at meta.nbm.tmp: vectors.nbv on disk MUST stay at v1! */
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_set_meta(db, 2ULL, &m2, 1U), NBASE_OK);
+  ASSERT_STATUS(nbase_set_text(db, 2ULL, "snap v2"), NBASE_OK);
+
+  ASSERT_EQ_I64(mkdir(mtmp, 0755), 0);
+  ASSERT_STATUS(nbase_save(db, dir), NBASE_ERR_IO);
+  ASSERT_EQ_I64(rmdir(mtmp), 0);
+
+  struct stat st_v1_after, st_tmp_chk;
+  ASSERT_EQ_I64(stat(vpath, &st_v1_after), 0);
+  ASSERT_EQ_I64((int64_t)st_v1_after.st_size, (int64_t)st_v1.st_size);
+  ASSERT_TRUE(stat(vtmp, &st_tmp_chk) != 0);
+  ASSERT_TRUE(stat(htmp, &st_tmp_chk) != 0);
+
+  nbase_db_t *disk_v1 = NULL;
+  ASSERT_STATUS(nbase_open(dir, &disk_v1), NBASE_OK);
+  ASSERT_TRUE(nbase_contains(disk_v1, 1ULL) && !nbase_contains(disk_v1, 2ULL));
+  nbase_close(disk_v1);
+
+  /* Simulate Phase B crash: save v2 to dir2, move components as partial .tmp + STAGING manifest in dir. */
+  ASSERT_STATUS(nbase_save(db, dir2), NBASE_OK);
+  nbase_close(db);
+
+  char v2p[300], h2p[300], m2p[300], b2p[300];
+  snprintf(v2p, sizeof(v2p), "%s/vectors.nbv", dir2);
+  snprintf(h2p, sizeof(h2p), "%s/hnsw.nbi", dir2);
+  snprintf(m2p, sizeof(m2p), "%s/meta.nbm", dir2);
+  snprintf(b2p, sizeof(b2p), "%s/bm25.nbbm", dir2);
+  ASSERT_EQ_I64(nbase_rename_replace(v2p, vpath), 0); /* vectors already swapped */
+  ASSERT_EQ_I64(nbase_rename_replace(h2p, htmp), 0);  /* others still .tmp */
+  ASSERT_EQ_I64(nbase_rename_replace(m2p, mtmp), 0);
+  ASSERT_EQ_I64(nbase_rename_replace(b2p, btmp), 0);
+
+  nb_snap_manifest_t stg;
+  memset(&stg, 0, sizeof(stg));
+  memcpy(stg.magic, NBASE_SNAP_MAN_MAGIC, 8U);
+  stg.version = NBASE_SNAP_MAN_VERSION;
+  stg.state = NBASE_SNAP_STATE_STAGING;
+  stg.flags = NBASE_SNAP_FLAG_HNSW | NBASE_SNAP_FLAG_META | NBASE_SNAP_FLAG_BM25;
+  stg.generation = 99ULL;
+  stg.header_crc32 = nbase_crc32(&stg, offsetof(nb_snap_manifest_t, header_crc32));
+  ASSERT_STATUS(nbase_write_file_atomic(manpath, &stg, sizeof(stg), NULL, 0U), NBASE_OK);
+
+  /* Opening dir must roll-forward the staged commit and recover coherent v2 state. */
+  nbase_db_t *rec = NULL;
+  ASSERT_STATUS(nbase_open(dir, &rec), NBASE_OK);
+  ASSERT_TRUE(nbase_contains(rec, 1ULL) && nbase_contains(rec, 2ULL));
+  nbase_meta_value_t mv;
+  ASSERT_STATUS(nbase_get_meta(rec, 2ULL, "ver", &mv, NULL, 0U), NBASE_OK);
+  ASSERT_EQ_I64(mv.as.i64, 2LL);
+  char tbuf[32];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_get_text(rec, 2ULL, tbuf, sizeof(tbuf), &tlen), NBASE_OK);
+  ASSERT_TRUE(strcmp(tbuf, "snap v2") == 0);
+  nbase_close(rec);
+
+  ASSERT_TRUE(stat(htmp, &st_tmp_chk) != 0);
+  ASSERT_TRUE(stat(mtmp, &st_tmp_chk) != 0);
+  ASSERT_TRUE(stat(btmp, &st_tmp_chk) != 0);
+
+  FILE *mfp = fopen(manpath, "rb");
+  ASSERT_TRUE(mfp != NULL);
+  nb_snap_manifest_t committed;
+  ASSERT_EQ_U64(fread(&committed, 1U, sizeof(committed), mfp), sizeof(committed));
+  fclose(mfp);
+  ASSERT_EQ_U64(committed.state, NBASE_SNAP_STATE_COMMITTED);
+  ASSERT_EQ_U64(committed.generation, 99ULL);
+
+  test_rm_rf(dir);
+  test_rm_rf(dir2);
+}
+
 void test_db_run(void) {
   RUN_TEST(test_db_upsert_with_and_without_hnsw);
   RUN_TEST(test_db_batch_search);
@@ -1779,4 +1884,5 @@ void test_db_run(void) {
   RUN_TEST(test_db_find_similar_radius_batch_and_tsan);
   RUN_TEST(test_db_save_io_fault_preserves_existing_snapshot);
   RUN_TEST(test_db_hnsw_all_tombstone_reload_and_reinsert);
+  RUN_TEST(test_db_staged_atomic_commit_and_crash_recovery);
 }
