@@ -30,7 +30,10 @@ string(JSON ST_NAME GET "${OUT_STAT}" "name")
 string(JSON ST_PORT GET "${OUT_STAT}" "port")
 string(JSON ST_DIM GET "${OUT_STAT}" "dim")
 string(JSON ST_INIT GET "${OUT_STAT}" "initialized")
-if(NOT ST_NAME STREQUAL "nbase-studio" OR NOT ST_PORT EQUAL 1399 OR NOT ST_DIM EQUAL 256 OR NOT ST_INIT STREQUAL "OFF")
+string(JSON ST_TWAL GET "${OUT_STAT}" "table_wal_bytes")
+string(JSON ST_COLS_TYPE TYPE "${OUT_STAT}" "collections")
+if(NOT ST_NAME STREQUAL "nbase-studio" OR NOT ST_PORT EQUAL 1399 OR NOT ST_DIM EQUAL 256
+   OR NOT ST_INIT STREQUAL "OFF" OR NOT ST_TWAL EQUAL 0 OR NOT ST_COLS_TYPE STREQUAL "ARRAY")
   message(FATAL_ERROR "Unexpected --dump-status JSON: ${OUT_STAT}")
 endif()
 

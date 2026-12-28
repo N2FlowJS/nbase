@@ -89,14 +89,17 @@ inline void refresh(State &s) {
         char row[512];
         nbase_studio_cli::RelTableHeaderInfo rel;
         if (nbase_studio_cli::inspect_rel_table_dir(full, rel)) {
-          const double tmb = static_cast<double>(rel.size_bytes) / (1024.0 * 1024.0);
-          std::snprintf(row, sizeof(row), "%-16s |  table (dim: 0)  |  %8llu rows  |  %6.2f MB  |  %s",
-                        ent->d_name, static_cast<unsigned long long>(rel.active_rows), tmb,
+          const std::string tsz = nbase_studio_cli::format_size_human(rel.size_bytes);
+          const char *wtag = (rel.wal_bytes > 16ULL) ? " [+WAL]" : "";
+          std::snprintf(row, sizeof(row), "%-16s |  table (dim: 0)  |  %8llu rows  |  %s%s  |  %s",
+                        ent->d_name, static_cast<unsigned long long>(rel.active_rows),
+                        tsz.c_str(), wtag,
                         s.active_collection == ent->d_name ? "active" : "on-disk");
         } else if (read_nbv_header(full, hdr, mb)) {
-          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  %s",
+          const std::string vsz = nbase_studio_cli::format_size_human(static_cast<uint64_t>(mb * 1024.0 * 1024.0));
+          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %s  |  %s",
                         ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.active_count), mb,
+                        static_cast<unsigned long long>(hdr.active_count), vsz.c_str(),
                         s.active_collection == ent->d_name ? "active" : "on-disk");
         } else {
           std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (initializing)", ent->d_name);

@@ -46,6 +46,27 @@ static void write_rel_snap(const std::string &path, uint64_t active_rows) {
   std::fclose(fp);
 }
 
+static void write_rel_wal(const std::string &path, size_t extra_bytes) {
+#pragma pack(push, 1)
+  struct RelWalHdr {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t header_crc32;
+  };
+#pragma pack(pop)
+  RelWalHdr hdr;
+  std::memset(&hdr, 0, sizeof(hdr));
+  std::memcpy(hdr.magic, "NBASETW1", 8);
+  hdr.version = 1U;
+  FILE *fp = std::fopen(path.c_str(), "wb");
+  CHECK(fp != nullptr);
+  CHECK(std::fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  for (size_t i = 0; i < extra_bytes; i++) {
+    CHECK(std::fputc(0xAA, fp) != EOF);
+  }
+  std::fclose(fp);
+}
+
 static void write_nbv_hdr(const std::string &path, uint32_t dim, uint32_t metric,
                           uint64_t slots, uint64_t active) {
   struct NbvHdr {
@@ -177,11 +198,14 @@ static void test_dir_inspection_and_json() {
   write_nbv_hdr(base + sep + "vectors.nbv", 64U, NBASE_METRIC_COSINE, 100ULL, 42ULL);
   write_nbv_hdr(vec_col + sep + "vectors.nbv", 384U, NBASE_METRIC_EUCLIDEAN, 20ULL, 15ULL);
   write_rel_snap(tbl_col + sep + "table.nbt", 77ULL);
+  write_rel_wal(tbl_col + sep + "table.nbwt", 48U);
 
   nbase_studio_cli::RelTableHeaderInfo rel;
   CHECK(nbase_studio_cli::inspect_rel_table_dir(tbl_col, rel));
-  CHECK(rel.present && rel.has_snapshot && !rel.has_wal);
+  CHECK(rel.present && rel.has_snapshot && rel.has_wal);
   CHECK(rel.active_rows == 77ULL);
+  CHECK(rel.snapshot_bytes > 0ULL && rel.wal_bytes == 64ULL);
+  CHECK(rel.size_bytes == rel.snapshot_bytes + rel.wal_bytes);
 
   nbase_studio_cli::NbvHeaderInfo nbv;
   CHECK(nbase_studio_cli::inspect_nbv_dir(vec_col, nbv));
@@ -198,11 +222,20 @@ static void test_dir_inspection_and_json() {
   const std::string json = nbase_studio_cli::build_status_json(opts);
   CHECK(json.find("\"name\":\"nbase-studio\"") != std::string::npos);
   CHECK(json.find("\"initialized\":true") != std::string::npos);
+  CHECK(json.find("\"table_wal_bytes\":64") != std::string::npos);
   CHECK(json.find("\"vector_collections\":1") != std::string::npos);
   CHECK(json.find("\"table_collections\":1") != std::string::npos);
   CHECK(json.find("\"active\":42") != std::string::npos);
   CHECK(json.find("\"metric\":\"cosine\"") != std::string::npos);
+  CHECK(json.find("\"collections\":[") != std::string::npos);
+  CHECK(json.find("\"name\":\"docs_vec\",\"kind\":\"vector\",\"dim\":384") != std::string::npos);
+  CHECK(json.find("\"name\":\"kv_state\",\"kind\":\"table\",\"dim\":0,\"metric\":\"none\",\"active\":77") != std::string::npos);
+  CHECK(json.find("\"wal_bytes\":64") != std::string::npos);
 
+  CHECK(nbase_studio_cli::format_size_human(512ULL) == "0.5 KB");
+  CHECK(nbase_studio_cli::format_size_human(2ULL * 1024ULL * 1024ULL) == "2.00 MB");
+
+  std::remove((tbl_col + sep + "table.nbwt").c_str());
   std::remove((tbl_col + sep + "table.nbt").c_str());
   std::remove((vec_col + sep + "vectors.nbv").c_str());
   std::remove((base + sep + "vectors.nbv").c_str());

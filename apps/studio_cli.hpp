@@ -6,21 +6,25 @@ extern "C" {
 #include "rel_table.h"
 }
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <direct.h>
 #include <windows.h>
 #else
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace nbase_studio_cli {
@@ -48,16 +52,40 @@ struct RelTableHeaderInfo {
   bool has_snapshot = false;
   bool has_wal = false;
   uint64_t active_rows = 0;
+  uint64_t snapshot_bytes = 0;
+  uint64_t wal_bytes = 0;
   uint64_t size_bytes = 0;
+};
+
+struct CollectionItemSummary {
+  std::string name;
+  bool is_table = false;
+  uint32_t dim = 0;
+  uint32_t metric = 0;
+  uint64_t active_count = 0;
+  uint64_t size_bytes = 0;
+  uint64_t wal_bytes = 0;
 };
 
 struct DataDirSummary {
   bool initialized = false;
   NbvHeaderInfo default_vectors;
   uint64_t wal_bytes = 0;
+  uint64_t table_wal_bytes = 0;
   uint32_t vector_collections = 0;
   uint32_t table_collections = 0;
+  std::vector<CollectionItemSummary> collections;
 };
+
+inline std::string format_size_human(uint64_t bytes) {
+  char buf[32];
+  if (bytes < 1024ULL * 1024ULL) {
+    std::snprintf(buf, sizeof(buf), "%.1f KB", static_cast<double>(bytes) / 1024.0);
+  } else {
+    std::snprintf(buf, sizeof(buf), "%.2f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+  }
+  return std::string(buf);
+}
 
 inline const char *platform_name() {
 #ifdef _WIN32
@@ -243,6 +271,7 @@ inline bool inspect_rel_table_dir(const std::string &dir, RelTableHeaderInfo &ou
       if (n == sizeof(hdr) && std::memcmp(hdr.magic, "NBASETB1", 8) == 0 && hdr.version == 1U) {
         out.has_snapshot = true;
         out.active_rows = hdr.active_rows;
+        out.snapshot_bytes = snap_bytes;
         out.size_bytes += snap_bytes;
       }
     }
@@ -257,6 +286,7 @@ inline bool inspect_rel_table_dir(const std::string &dir, RelTableHeaderInfo &ou
       std::fclose(fp);
       if (n == sizeof(magic) && std::memcmp(magic, "NBASETW1", 8) == 0) {
         out.has_wal = true;
+        out.wal_bytes = wal_bytes;
         out.size_bytes += wal_bytes;
       }
     }
@@ -264,6 +294,41 @@ inline bool inspect_rel_table_dir(const std::string &dir, RelTableHeaderInfo &ou
 
   out.present = (out.has_snapshot || out.has_wal);
   return out.present;
+}
+
+inline void collect_dir_entry(const std::string &name, const std::string &full, DataDirSummary &sum) {
+  NbvHeaderInfo nbv;
+  RelTableHeaderInfo rel;
+  if (inspect_rel_table_dir(full, rel)) {
+    sum.table_collections++;
+    sum.table_wal_bytes += rel.wal_bytes;
+    CollectionItemSummary item;
+    item.name = name;
+    item.is_table = true;
+    item.dim = 0U;
+    item.metric = 0U;
+    item.active_count = rel.active_rows;
+    item.size_bytes = rel.size_bytes;
+    item.wal_bytes = rel.wal_bytes;
+    sum.collections.push_back(item);
+  } else if (inspect_nbv_dir(full, nbv)) {
+    sum.vector_collections++;
+    uint64_t col_wal = 0;
+#ifdef _WIN32
+    (void)read_file_bytes(full + "\\wal.nbw", &col_wal);
+#else
+    (void)read_file_bytes(full + "/wal.nbw", &col_wal);
+#endif
+    CollectionItemSummary item;
+    item.name = name;
+    item.is_table = false;
+    item.dim = nbv.dim;
+    item.metric = nbv.metric;
+    item.active_count = nbv.active_count;
+    item.size_bytes = nbv.size_bytes;
+    item.wal_bytes = col_wal;
+    sum.collections.push_back(item);
+  }
 }
 
 inline DataDirSummary inspect_data_dir(const std::string &data_dir) {
@@ -280,14 +345,7 @@ inline DataDirSummary inspect_data_dir(const std::string &data_dir) {
     do {
       if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
           std::strcmp(fd.cFileName, ".") != 0 && std::strcmp(fd.cFileName, "..") != 0) {
-        const std::string full = data_dir + "\\collections\\" + fd.cFileName;
-        NbvHeaderInfo nbv;
-        RelTableHeaderInfo rel;
-        if (inspect_rel_table_dir(full, rel)) {
-          sum.table_collections++;
-        } else if (inspect_nbv_dir(full, nbv)) {
-          sum.vector_collections++;
-        }
+        collect_dir_entry(fd.cFileName, data_dir + "\\collections\\" + fd.cFileName, sum);
       }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
@@ -303,18 +361,16 @@ inline DataDirSummary inspect_data_dir(const std::string &data_dir) {
       const std::string full = col_dir + "/" + ent->d_name;
       struct stat sb;
       if (stat(full.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode)) {
-        NbvHeaderInfo nbv;
-        RelTableHeaderInfo rel;
-        if (inspect_rel_table_dir(full, rel)) {
-          sum.table_collections++;
-        } else if (inspect_nbv_dir(full, nbv)) {
-          sum.vector_collections++;
-        }
+        collect_dir_entry(ent->d_name, full, sum);
       }
     }
     closedir(dir);
   }
 #endif
+  std::sort(sum.collections.begin(), sum.collections.end(),
+            [](const CollectionItemSummary &a, const CollectionItemSummary &b) {
+              return a.name < b.name;
+            });
   return sum;
 }
 
@@ -357,13 +413,14 @@ inline std::string build_status_json(const StudioCliOptions &opts) {
       buf, sizeof(buf),
       "{\"name\":\"nbase-studio\",\"version\":\"%s\",\"platform\":\"%s\",\"nui\":%s,"
       "\"port\":%u,\"dim\":%u,\"data_dir\":\"%s\",\"initialized\":%s,"
-      "\"wal_bytes\":%llu,\"vector_collections\":%u,\"table_collections\":%u,"
+      "\"wal_bytes\":%llu,\"table_wal_bytes\":%llu,\"vector_collections\":%u,\"table_collections\":%u,"
       "\"default_vectors\":{\"present\":%s,\"dim\":%u,\"metric\":\"%s\","
-      "\"active\":%llu,\"slots\":%llu,\"size_bytes\":%llu}}",
+      "\"active\":%llu,\"slots\":%llu,\"size_bytes\":%llu},\"collections\":[",
       nbase_version(), platform_name(), has_nui,
       static_cast<unsigned int>(opts.port), static_cast<unsigned int>(opts.dim),
       esc_dir.c_str(), sum.initialized ? "true" : "false",
       static_cast<unsigned long long>(sum.wal_bytes),
+      static_cast<unsigned long long>(sum.table_wal_bytes),
       static_cast<unsigned int>(sum.vector_collections),
       static_cast<unsigned int>(sum.table_collections),
       sum.default_vectors.present ? "true" : "false",
@@ -372,7 +429,26 @@ inline std::string build_status_json(const StudioCliOptions &opts) {
       static_cast<unsigned long long>(sum.default_vectors.active_count),
       static_cast<unsigned long long>(sum.default_vectors.slot_count),
       static_cast<unsigned long long>(sum.default_vectors.size_bytes));
-  return std::string(buf);
+  std::string out(buf);
+  for (size_t i = 0; i < sum.collections.size(); i++) {
+    const CollectionItemSummary &c = sum.collections[i];
+    if (i > 0) out += ',';
+    char cbuf[512];
+    std::snprintf(
+        cbuf, sizeof(cbuf),
+        "{\"name\":\"%s\",\"kind\":\"%s\",\"dim\":%u,\"metric\":\"%s\","
+        "\"active\":%llu,\"size_bytes\":%llu,\"wal_bytes\":%llu}",
+        json_escape(c.name).c_str(),
+        c.is_table ? "table" : "vector",
+        static_cast<unsigned int>(c.dim),
+        c.is_table ? "none" : metric_name(c.metric),
+        static_cast<unsigned long long>(c.active_count),
+        static_cast<unsigned long long>(c.size_bytes),
+        static_cast<unsigned long long>(c.wal_bytes));
+    out += cbuf;
+  }
+  out += "]}";
+  return out;
 }
 
 inline bool is_valid_collection_name(const char *name) {
@@ -419,16 +495,31 @@ inline bool create_collection_dir(const std::string &data_dir, const char *name,
     return false;
   }
 #ifdef _WIN32
-  CreateDirectoryA(cols_root.c_str(), nullptr);
-  CreateDirectoryA(cdir.c_str(), nullptr);
+  bool created_cdir = false;
+  (void)CreateDirectoryA(cols_root.c_str(), nullptr);
+  if (CreateDirectoryA(cdir.c_str(), nullptr) != FALSE) {
+    created_cdir = true;
+  }
 #else
+  bool created_cdir = false;
   (void)mkdir(cols_root.c_str(), 0755);
-  (void)mkdir(cdir.c_str(), 0755);
+  if (mkdir(cdir.c_str(), 0755) == 0) {
+    created_cdir = true;
+  }
 #endif
+  auto cleanup_empty = [&]() {
+    if (!created_cdir) return;
+#ifdef _WIN32
+    (void)_rmdir(cdir.c_str());
+#else
+    (void)rmdir(cdir.c_str());
+#endif
+  };
   if (dim == 0U) {
     nbase_rel_table_t *tbl = nullptr;
     nbase_status_t st = nbase_rel_table_open(cdir.c_str(), &tbl);
     if (st != NBASE_OK || !tbl) {
+      cleanup_empty();
       err = std::string("Failed to initialize dim=0 table collection: ") + nbase_strerror(st);
       return false;
     }
@@ -440,12 +531,14 @@ inline bool create_collection_dir(const std::string &data_dir, const char *name,
   nbase_db_t *tmp = nullptr;
   nbase_status_t st = nbase_create(&cfg, &tmp);
   if (st != NBASE_OK || !tmp) {
+    cleanup_empty();
     err = std::string("Failed to create vector collection: ") + nbase_strerror(st);
     return false;
   }
   st = nbase_save(tmp, cdir.c_str());
   nbase_close(tmp);
   if (st != NBASE_OK) {
+    cleanup_empty();
     err = std::string("Failed to save vector collection: ") + nbase_strerror(st);
     return false;
   }

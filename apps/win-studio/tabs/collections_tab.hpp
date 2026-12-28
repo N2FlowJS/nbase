@@ -92,9 +92,11 @@ inline void refresh(State &s) {
         nbase_studio_cli::RelTableHeaderInfo rel;
         if (nbase_studio_cli::inspect_rel_table_dir(col_full, rel)) {
           char row[256];
-          const double tmb = static_cast<double>(rel.size_bytes) / (1024.0 * 1024.0);
-          std::snprintf(row, sizeof(row), "%-14s |  table (dim: 0) |  %8llu rows |  %.1f MB",
-                        fd.cFileName, static_cast<unsigned long long>(rel.active_rows), tmb);
+          const std::string tsz = nbase_studio_cli::format_size_human(rel.size_bytes);
+          const char *wtag = (rel.wal_bytes > 16ULL) ? " [+WAL]" : "";
+          std::snprintf(row, sizeof(row), "%-14s |  table (dim: 0) |  %8llu rows |  %s%s",
+                        fd.cFileName, static_cast<unsigned long long>(rel.active_rows),
+                        tsz.c_str(), wtag);
           SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
           continue;
         }
@@ -107,11 +109,12 @@ inline void refresh(State &s) {
         if (fp) std::fclose(fp);
         char row[256];
         if (ok_hdr) {
-          double mb = dir_file_mb(nbv_path);
-          std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %.1f MB",
+          const uint64_t bytes = static_cast<uint64_t>(dir_file_mb(nbv_path) * 1024.0 * 1024.0);
+          const std::string vsz = nbase_studio_cli::format_size_human(bytes);
+          std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %s",
                         fd.cFileName, hdr.dim,
                         engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.active_count), mb);
+                        static_cast<unsigned long long>(hdr.active_count), vsz.c_str());
         } else {
           std::snprintf(row, sizeof(row), "%-14s |  (empty / initializing)", fd.cFileName);
         }
