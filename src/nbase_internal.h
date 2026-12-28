@@ -44,6 +44,7 @@ static inline int nbase_ftruncate_fd(int fd, off_t len) { return _chsize_s(fd, (
 static inline int nbase_mkdir(const char *path, unsigned mode) { (void)mode; return _mkdir(path); }
 static inline long nbase_getpid(void) { return (long)_getpid(); }
 int nbase_rename_replace(const char *src, const char *dst);
+int nbase_fsync_parent_dir(const char *file_path);
 #else
 #include <sys/stat.h>
 #include <unistd.h>
@@ -53,6 +54,7 @@ static inline int nbase_ftruncate_fd(int fd, off_t len) { return ftruncate(fd, l
 static inline int nbase_mkdir(const char *path, unsigned mode) { return mkdir(path, (mode_t)mode); }
 static inline long nbase_getpid(void) { return (long)getpid(); }
 int nbase_rename_replace(const char *src, const char *dst);
+int nbase_fsync_parent_dir(const char *file_path);
 #endif
 
 #define NBASE_INVALID_SLOT UINT32_MAX
@@ -557,6 +559,7 @@ bool nbase_cpu_has_avx2_fma(void);
 /* store.c */
 nbase_status_t nbase_ensure_dir(const char *dir_path);
 nbase_status_t nbase_write_all_fd(int fd, const void *buf, size_t len);
+nbase_status_t nbase_rollback_fd(int fd, off_t offset);
 nbase_status_t nbase_write_file_atomic(const char *file_path, const void *header, size_t header_len, const nbase_io_chunk_t *chunks, size_t chunk_count);
 nbase_status_t nbase_read_exact(int fd, void *buf, size_t len);
 

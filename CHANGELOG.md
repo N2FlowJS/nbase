@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Crash-Durability Hardening (`fsync(parent_dir)` & Partial-Frame WAL Rollback) (`src/nbase_internal.h`, `src/store.c`, `src/wal.c`, `src/rel_table.c`, `tests/test_wal.c`, `tests/test_rel_table.c`)**: Added `nbase_fsync_parent_dir()` inside `nbase_rename_replace()` and on initial WAL file creation (`wal.nbw` / `table.nbwt`), added `nbase_rollback_fd()` so single-frame WAL appends (`wal_append_frame`, `rel_wal_append_frame`) and truncated-tail repairs cleanly `ftruncate` + `fsync` + reposition back to `start_offset` on write/`ENOSPC`/`fsync` failures instead of leaving partial frames in the active WAL, and prevented `nbase_rel_table_sweep_expired()` from dropping in-memory TTL rows if WAL tombstone persistence fails.
 - **Zero-Available-RAM Classification in `nbase_mem.h` (`src/nbase_mem.h`, `tests/test_nbased_c.c`)**: Treat `available_bytes == 0` with `total_bytes > 0` (exhausted host or cgroup memory headroom) as critical low-memory pressure (`level 2`, `low_memory = true`, `cache_size = 0`, `wal_checkpoint_mb = 1`) instead of falling back to `total_bytes`; added unit, `--no-auto-memory`, and env-var (`NBASE_AUTO_MEMORY`, `NBASE_MEMORY_BUDGET_PCT`, `NBASE_WAL_CHECKPOINT_MB`, `NBASE_AUTO_COMPACT_TOMBSTONES`) validation tests in `test_nbased_c.c`.
 
 ### Added

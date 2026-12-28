@@ -512,13 +512,17 @@ static nbase_status_t rel_wal_append_frame(nbase_rel_table_t *tbl, uint32_t op, 
   }
   fhdr.crc32 = crc;
 
-  if (lseek(tbl->wal_fd, 0, SEEK_END) < 0) return NBASE_ERR_IO;
+  off_t start_offset = lseek(tbl->wal_fd, 0, SEEK_END);
+  if (start_offset < 0) return NBASE_ERR_IO;
   nbase_status_t st = nbase_write_all_fd(tbl->wal_fd, &fhdr, sizeof(fhdr));
   if (st == NBASE_OK && plen > 0U && payload) {
     st = nbase_write_all_fd(tbl->wal_fd, payload, plen);
   }
   if (st == NBASE_OK && nbase_fsync_fd(tbl->wal_fd) != 0) {
     st = NBASE_ERR_IO;
+  }
+  if (st != NBASE_OK) {
+    (void)nbase_rollback_fd(tbl->wal_fd, start_offset);
   }
   return st;
 }
@@ -703,7 +707,9 @@ static nbase_status_t rel_open_and_replay_wal(nbase_rel_table_t *tbl) {
     memcpy(wh.magic, REL_WAL_MAGIC, 8U);
     wh.version = REL_FORMAT_VER;
     wh.header_crc32 = nbase_crc32(&wh, offsetof(rel_wal_hdr_t, header_crc32));
-    if (nbase_write_all_fd(fd, &wh, sizeof(wh)) != NBASE_OK || nbase_fsync_fd(fd) != 0) {
+    if (nbase_write_all_fd(fd, &wh, sizeof(wh)) != NBASE_OK ||
+        nbase_fsync_fd(fd) != 0 ||
+        nbase_fsync_parent_dir(tbl->wal_path) != 0) {
       close(fd);
       return NBASE_ERR_IO;
     }
@@ -793,7 +799,10 @@ static nbase_status_t rel_open_and_replay_wal(nbase_rel_table_t *tbl) {
     valid_end += (off_t)sizeof(fh) + (off_t)fh.payload_len;
   }
   if (valid_end < st_f.st_size) {
-    (void)nbase_ftruncate_fd(fd, valid_end);
+    if (nbase_rollback_fd(fd, valid_end) != NBASE_OK) {
+      close(fd);
+      return NBASE_ERR_IO;
+    }
   }
   tbl->wal_fd = fd;
   return NBASE_OK;
@@ -1339,7 +1348,9 @@ uint32_t nbase_rel_table_sweep_expired(nbase_rel_table_t *tbl, int64_t now_ms, u
         uint8_t payload[4U + REL_PK_MAX];
         rel_buf_write_u32(payload, pk_len);
         memcpy(payload + 4U, r->pk, pk_len);
-        (void)rel_wal_append_frame(tbl, REL_WAL_OP_DELETE, payload, 4U + pk_len);
+        if (rel_wal_append_frame(tbl, REL_WAL_OP_DELETE, payload, 4U + pk_len) != NBASE_OK) {
+          break;
+        }
       }
       if (found == idx) {
         (void)rel_delete_slot_locked(tbl, idx, hpos);

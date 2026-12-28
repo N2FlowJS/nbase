@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 static void test_rel_table_crud_cas_atomic_inc(void) {
   nbase_rel_table_t *tbl = NULL;
@@ -266,8 +267,62 @@ static void test_rel_table_query_rehash_and_persistence(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_partial_wal_recovery_and_append(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 3000000LL;
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 1LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0, NULL), NBASE_OK);
+  f[0].value.as.i64 = 2LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k2", f, 1U, NULL, t0 + 1, NULL), NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+  struct stat st_clean;
+  ASSERT_EQ_I64(stat(wal_path, &st_clean), 0);
+
+  FILE *fp = fopen(wal_path, "ab");
+  ASSERT_TRUE(fp != NULL);
+  const uint8_t partial[7] = {0x46, 0x52, 0x42, 0x4E, 0x01, 0x00, 0x00};
+  ASSERT_EQ_U64(fwrite(partial, 1U, sizeof(partial), fp), sizeof(partial));
+  fclose(fp);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  struct stat st_repaired;
+  ASSERT_EQ_I64(stat(wal_path, &st_repaired), 0);
+  ASSERT_EQ_I64((int64_t)st_repaired.st_size, (int64_t)st_clean.st_size);
+
+  f[0].value.as.i64 = 3LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k3", f, 1U, NULL, t0 + 2, NULL), NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t0 + 3, &st);
+  ASSERT_EQ_U64(st.active_rows, 3ULL);
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k3", t0 + 3, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 3LL);
+  nbase_rel_row_free(&row);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
   RUN_TEST(test_rel_table_query_rehash_and_persistence);
+  RUN_TEST(test_rel_table_partial_wal_recovery_and_append);
 }

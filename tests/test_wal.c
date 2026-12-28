@@ -871,6 +871,53 @@ static void test_wal_open_fast_deferred_hnsw_and_stage_cb(void) {
   test_rm_rf(dir);
 }
 
+static void test_wal_partial_tail_truncation_and_append(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  const uint32_t dim = 4U;
+  nbase_config_t cfg = nbase_config_default(dim);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  ASSERT_STATUS(nbase_wal_enable(db, dir), NBASE_OK);
+
+  float v1[4] = {1, 0, 0, 0};
+  float v2[4] = {0, 1, 0, 0};
+  float v3[4] = {0, 0, 1, 0};
+  ASSERT_STATUS(nbase_add(db, 1ULL, v1, dim), NBASE_OK);
+  ASSERT_STATUS(nbase_add(db, 2ULL, v2, dim), NBASE_OK);
+  nbase_close(db);
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+  struct stat st_clean;
+  ASSERT_EQ_I64(stat(wal_path, &st_clean), 0);
+
+  FILE *fp = fopen(wal_path, "ab");
+  ASSERT_TRUE(fp != NULL);
+  const uint8_t partial_garbage[9] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99};
+  ASSERT_EQ_U64(fwrite(partial_garbage, 1U, sizeof(partial_garbage), fp), sizeof(partial_garbage));
+  fclose(fp);
+
+  db = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &db), NBASE_OK);
+  struct stat st_repaired;
+  ASSERT_EQ_I64(stat(wal_path, &st_repaired), 0);
+  ASSERT_EQ_I64((int64_t)st_repaired.st_size, (int64_t)st_clean.st_size);
+
+  ASSERT_STATUS(nbase_add(db, 3ULL, v3, dim), NBASE_OK);
+  nbase_close(db);
+
+  db = NULL;
+  ASSERT_STATUS(nbase_open_wal(dir, &db), NBASE_OK);
+  nbase_stats_t stats;
+  ASSERT_STATUS(nbase_stats(db, &stats), NBASE_OK);
+  ASSERT_EQ_U64(stats.active_vectors, 3ULL);
+  ASSERT_TRUE(nbase_contains(db, 1ULL) && nbase_contains(db, 2ULL) && nbase_contains(db, 3ULL));
+  nbase_close(db);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
@@ -881,4 +928,5 @@ void test_wal_run(void) {
   RUN_TEST(test_wal_save_without_handle_resets_superseded_wal);
   RUN_TEST(test_wal_save_io_fault_preserves_uncheckpointed_wal);
   RUN_TEST(test_wal_open_fast_deferred_hnsw_and_stage_cb);
+  RUN_TEST(test_wal_partial_tail_truncation_and_append);
 }

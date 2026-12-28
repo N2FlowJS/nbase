@@ -18,11 +18,52 @@
 #include <unistd.h>
 #endif
 
+int nbase_fsync_parent_dir(const char *file_path) {
+#ifdef _WIN32
+  (void)file_path;
+  return 0;
+#else
+  if (!file_path || file_path[0] == '\0') {
+    return 0;
+  }
+  const char *slash = strrchr(file_path, '/');
+  char dir_buf[4096];
+  const char *dir = ".";
+  if (slash != NULL) {
+    if (slash == file_path) {
+      dir = "/";
+    } else {
+      size_t dlen = (size_t)(slash - file_path);
+      if (dlen >= sizeof(dir_buf)) {
+        return 0;
+      }
+      memcpy(dir_buf, file_path, dlen);
+      dir_buf[dlen] = '\0';
+      dir = dir_buf;
+    }
+  }
+  int dfd = open(dir, O_RDONLY);
+  if (dfd < 0) {
+    return (errno == ENOENT || errno == ENOTDIR || errno == EACCES) ? 0 : -1;
+  }
+  int frc = fsync(dfd);
+  int saved_err = errno;
+  close(dfd);
+  if (frc != 0 && saved_err != EINVAL && saved_err != ENOTSUP) {
+    return -1;
+  }
+  return 0;
+#endif
+}
+
 int nbase_rename_replace(const char *src, const char *dst) {
 #ifdef _WIN32
   return MoveFileExA(src, dst, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
 #else
-  return rename(src, dst);
+  if (rename(src, dst) != 0) {
+    return -1;
+  }
+  return nbase_fsync_parent_dir(dst);
 #endif
 }
 
@@ -270,6 +311,18 @@ nbase_status_t nbase_ensure_dir(const char *dir_path) {
     }
   }
   free(buf);
+  return NBASE_OK;
+}
+
+nbase_status_t nbase_rollback_fd(int fd, off_t offset) {
+  if (fd < 0 || offset < 0) {
+    return NBASE_ERR_INVALID_ARG;
+  }
+  if (nbase_ftruncate_fd(fd, offset) != 0 ||
+      nbase_fsync_fd(fd) != 0 ||
+      lseek(fd, offset, SEEK_SET) < 0) {
+    return NBASE_ERR_IO;
+  }
   return NBASE_OK;
 }
 

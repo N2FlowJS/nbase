@@ -62,7 +62,8 @@ static nbase_status_t wal_append_frame(
   if (payload_len > 0U && !payload) {
     return NBASE_ERR_INVALID_ARG;
   }
-  if (lseek(wal->fd, 0, SEEK_END) < 0) {
+  off_t start_offset = lseek(wal->fd, 0, SEEK_END);
+  if (start_offset < 0) {
     return NBASE_ERR_IO;
   }
 
@@ -77,11 +78,12 @@ static nbase_status_t wal_append_frame(
   if (st == NBASE_OK && payload_len > 0U) {
     st = nbase_write_all_fd(wal->fd, payload, payload_len);
   }
-  if (st != NBASE_OK) {
-    return st;
+  if (st == NBASE_OK && do_sync && nbase_fsync_fd(wal->fd) != 0) {
+    st = NBASE_ERR_IO;
   }
-  if (do_sync && nbase_fsync_fd(wal->fd) != 0) {
-    return NBASE_ERR_IO;
+  if (st != NBASE_OK) {
+    (void)nbase_rollback_fd(wal->fd, start_offset);
+    return st;
   }
   wal->next_seq++;
   return NBASE_OK;
@@ -120,9 +122,9 @@ nbase_status_t nbase_wal_open(const char *wal_path, nbase_wal_t **out_wal) {
 
   if (st_buf.st_size == 0) {
     nbase_status_t st = wal_write_header(wal);
-    if (st != NBASE_OK) {
+    if (st != NBASE_OK || nbase_fsync_parent_dir(wal_path) != 0) {
       nbase_wal_close(wal);
-      return st;
+      return (st != NBASE_OK) ? st : NBASE_ERR_IO;
     }
   } else {
     if (st_buf.st_size < (off_t)sizeof(nbw_header_t)) {
@@ -242,7 +244,7 @@ nbase_status_t nbase_wal_append_vec_batch_op(
     st = NBASE_ERR_IO;
   }
   if (st != NBASE_OK) {
-    if (nbase_ftruncate_fd(wal->fd, start_offset) != 0 || nbase_fsync_fd(wal->fd) != 0 || lseek(wal->fd, start_offset, SEEK_SET) < 0) {
+    if (nbase_rollback_fd(wal->fd, start_offset) != NBASE_OK) {
       return NBASE_ERR_IO;
     }
     wal->next_seq = start_seq;
