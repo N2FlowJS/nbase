@@ -278,6 +278,85 @@ static void test_cli_ef_construction_bounds(const char *cli) {
   rm_rf(dir);
 }
 
+static void test_cli_table_workflow(const char *cli) {
+  char tpl[] = "/tmp/nbase-cli-tbl-XXXXXX";
+  char *dir = mkdtemp(tpl);
+  CHECK(dir != NULL);
+  rmdir(dir);
+
+  char cmd[1024];
+  char out[8192];
+  int rc = -1;
+
+  /* Missing directory must fail cleanly for read/upsert/admin commands */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" user:1 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "not found") != NULL);
+
+  /* table-init creates dim=0 table directory + snapshot */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-init \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"dim\":0") != NULL && strstr(out, "\"kind\":\"table\"") != NULL);
+
+  /* Upsert rows with JSON fields and --if-absent guard */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:alice\" '{\"role\":\"admin\",\"score\":20}' --ttl 600 --if-absent", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"created\":true") != NULL && strstr(out, "\"role\":\"admin\"") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:alice\" '{\"score\":99}' --if-absent 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" '{\"role\":\"member\",\"score\":50}'", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  /* Get, query (filter/sort_by/desc/limit), stats, checkpoint */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" \"user:alice\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"score\":20") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-query \"%s\" --sort-by score --desc --limit 1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"total\":2") != NULL && strstr(out, "\"count\":1") != NULL && strstr(out, "user:bob") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-query \"%s\" --filter '{\"role\":\"admin\"}'", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"total\":1") != NULL && strstr(out, "user:alice") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-stats \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"active_rows\":2") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-checkpoint \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"success\":true") != NULL);
+
+  /* Delete, sweep, compact */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-delete \"%s\" \"user:alice\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"deleted\":true") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" \"user:alice\" 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-sweep \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"swept\":0") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-compact \"%s\"", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  /* Invalid bounds rejected */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-query \"%s\" --limit 2000 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "Invalid --limit") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:x\" --ttl -2 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "Invalid --ttl") != NULL);
+
+  rm_rf(dir);
+}
+
 int main(void) {
   const char *cli = getenv("NBASE_CLI_BIN");
   if (!cli || cli[0] == '\0') {
@@ -287,6 +366,7 @@ int main(void) {
   test_cli_compact_checkpoint_and_rebuild_lifecycle(cli);
   test_cli_check_update_validation(cli);
   test_cli_ef_construction_bounds(cli);
+  test_cli_table_workflow(cli);
   if (g_failures > 0) {
     fprintf(stderr, "test_cli_c: %d failure(s)\n", g_failures);
     return 1;

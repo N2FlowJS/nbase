@@ -82,4 +82,13 @@ Commands:
   checkpoint <dir>
   import <dir> <file.ndjson|-> [--upsert] [--threads <T>]
   export <dir> [file.ndjson|-] [--ids <id1,id2,...>] [--filter <json>] [--include-vectors|--no-vectors] [--include-meta|--no-meta] [--include-text|--no-text]
+  table-init <dir>
+  table-upsert <dir> <pk> [<json-fields>] [--ttl <sec>] [--if-absent] [--replace]
+  table-get <dir> <pk>
+  table-delete <dir> <pk>
+  table-query <dir> [--filter <json>] [--sort-by <key>] [--desc] [--limit <N>] [--offset <M>]
+  table-stats <dir>
+  table-sweep <dir>
+  table-compact <dir>
+  table-checkpoint <dir>
 ```

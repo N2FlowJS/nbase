@@ -1,6 +1,7 @@
 #include "nbase.h"
 #include "nbase_json.h"
 #include "nbase_updater.h"
+#include "rel_table.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 #if !defined(_MSC_VER)
@@ -115,7 +117,16 @@ static void print_usage(const char *prog) {
       "  compact <dir>\n"
       "  checkpoint <dir>\n"
       "  import <dir> <file.ndjson|-> [--upsert] [--threads <T>]\n"
-      "  export <dir> [file.ndjson|-] [--ids <id1,id2,...>] [--filter <json>] [--include-vectors|--no-vectors] [--include-meta|--no-meta] [--include-text|--no-text]\n",
+      "  export <dir> [file.ndjson|-] [--ids <id1,id2,...>] [--filter <json>] [--include-vectors|--no-vectors] [--include-meta|--no-meta] [--include-text|--no-text]\n"
+      "  table-init <dir>\n"
+      "  table-upsert <dir> <pk> [<json-fields>] [--ttl <sec>] [--if-absent] [--replace]\n"
+      "  table-get <dir> <pk>\n"
+      "  table-delete <dir> <pk>\n"
+      "  table-query <dir> [--filter <json>] [--sort-by <key>] [--desc] [--limit <N>] [--offset <M>]\n"
+      "  table-stats <dir>\n"
+      "  table-sweep <dir>\n"
+      "  table-compact <dir>\n"
+      "  table-checkpoint <dir>\n",
       prog);
 }
 
@@ -236,6 +247,45 @@ static bool parse_u32(const char *s, uint32_t *out) {
   }
   *out = (uint32_t)v;
   return true;
+}
+
+static bool cli_parse_i64(const char *s, int64_t *out) {
+  if (!s || s[0] == '\0') {
+    return false;
+  }
+  const char *p = s;
+  if (*p == '-') {
+    p++;
+  }
+  if (*p == '\0') {
+    return false;
+  }
+  for (; *p != '\0'; p++) {
+    if (*p < '0' || *p > '9') {
+      return false;
+    }
+  }
+  errno = 0;
+  char *endp = NULL;
+  long long v = strtoll(s, &endp, 10);
+  if (errno != 0 || endp == s || *endp != '\0') {
+    return false;
+  }
+  *out = (int64_t)v;
+  return true;
+}
+
+static bool cli_dir_exists(const char *dir) {
+  if (!dir || dir[0] == '\0') {
+    return false;
+  }
+#ifdef _WIN32
+  struct _stat sb;
+  return (_stat(dir, &sb) == 0) && ((sb.st_mode & _S_IFDIR) != 0);
+#else
+  struct stat sb;
+  return (stat(dir, &sb) == 0) && S_ISDIR(sb.st_mode);
+#endif
 }
 
 static bool parse_metric(const char *s, nbase_metric_t *out) {
@@ -998,6 +1048,84 @@ static bool cli_print_batch_results_json(
   printf("%s\n", sb.data);
   nbase_sbuf_free(&sb);
   return true;
+}
+
+static void cli_append_rel_row_json(nbase_sbuf_t *sb, const nbase_rel_row_t *row) {
+  nbase_sbuf_append(sb, "{\"pk\":");
+  nbase_sbuf_append_json_str(sb, row->pk ? row->pk : "");
+  nbase_sbuf_appendf(
+      sb,
+      ",\"created_ms\":%lld,\"updated_ms\":%lld,\"expires_at_ms\":%lld,\"fields\":{",
+      (long long)row->created_ms,
+      (long long)row->updated_ms,
+      (long long)row->expires_at_ms);
+  cli_meta_ctx_t mctx = {sb, true, ""};
+  for (uint32_t j = 0U; j < row->field_count; j++) {
+    if (!cli_meta_cb(row->fields[j].key, &row->fields[j].value, &mctx)) {
+      break;
+    }
+  }
+  nbase_sbuf_append(sb, "}}");
+}
+
+static int cmd_table_admin(const char *cmd, int argc, char **argv) {
+  if (argc != 3) {
+    print_usage(argv[0]);
+    return 1;
+  }
+  const char *dir = argv[2];
+  bool is_init = (strcmp(cmd, "table-init") == 0);
+  if (!is_init && !cli_dir_exists(dir)) {
+    fprintf(stderr, "%s failed: table directory not found: %s\n", cmd, dir);
+    return 1;
+  }
+  nbase_rel_table_t *tbl = NULL;
+  nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+  if (st != NBASE_OK || !tbl) {
+    fprintf(stderr, "%s failed: %s\n", cmd, nbase_strerror(st));
+    return 1;
+  }
+  int rc = 0;
+  if (is_init) {
+    st = nbase_rel_table_checkpoint(tbl);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-init failed: %s\n", nbase_strerror(st));
+      rc = 1;
+    } else {
+      printf("{\"success\":true,\"kind\":\"table\",\"dim\":0}\n");
+    }
+  } else if (strcmp(cmd, "table-stats") == 0) {
+    nbase_rel_table_stats_t tst;
+    nbase_rel_table_stats(tbl, nbase_rel_now_ms(), &tst);
+    printf(
+        "{\"success\":true,\"kind\":\"table\",\"dim\":0,\"active_rows\":%llu,"
+        "\"total_slots\":%llu,\"tombstones\":%llu,\"memory_bytes\":%llu}\n",
+        (unsigned long long)tst.active_rows,
+        (unsigned long long)tst.total_slots,
+        (unsigned long long)tst.tombstones,
+        (unsigned long long)tst.memory_bytes);
+  } else if (strcmp(cmd, "table-sweep") == 0) {
+    uint32_t swept = nbase_rel_table_sweep_expired(tbl, nbase_rel_now_ms(), 0U);
+    printf("{\"success\":true,\"swept\":%u}\n", swept);
+  } else if (strcmp(cmd, "table-compact") == 0) {
+    st = nbase_rel_table_compact(tbl, nbase_rel_now_ms());
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-compact failed: %s\n", nbase_strerror(st));
+      rc = 1;
+    } else {
+      printf("{\"success\":true}\n");
+    }
+  } else {
+    st = nbase_rel_table_checkpoint(tbl);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-checkpoint failed: %s\n", nbase_strerror(st));
+      rc = 1;
+    } else {
+      printf("{\"success\":true}\n");
+    }
+  }
+  nbase_rel_table_close(tbl);
+  return rc;
 }
 
 int main(int argc, char **argv) {
@@ -4812,6 +4940,258 @@ int main(int argc, char **argv) {
     free(conds);
     nbase_json_free(flt_root);
     nbase_close(db);
+    return ok ? 0 : 1;
+  }
+
+  if (strcmp(cmd, "table-init") == 0 || strcmp(cmd, "table-stats") == 0 ||
+      strcmp(cmd, "table-sweep") == 0 || strcmp(cmd, "table-compact") == 0 ||
+      strcmp(cmd, "table-checkpoint") == 0) {
+    return cmd_table_admin(cmd, argc, argv);
+  }
+
+  if (strcmp(cmd, "table-upsert") == 0) {
+    if (argc < 4) {
+      print_usage(argv[0]);
+      return 1;
+    }
+    const char *dir = argv[2];
+    const char *pk = argv[3];
+    if (pk[0] == '\0' || strlen(pk) >= NBASE_REL_PK_MAX) {
+      fprintf(stderr, "Invalid row pk (1-255 bytes)\n");
+      return 1;
+    }
+    if (!cli_dir_exists(dir)) {
+      fprintf(stderr, "table-upsert failed: table directory not found: %s\n", dir);
+      return 1;
+    }
+    nbase_rel_upsert_opts_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.ttl_sec = -1LL;
+    const char *fields_json = NULL;
+    for (int i = 4; i < argc; i++) {
+      if (strcmp(argv[i], "--ttl") == 0) {
+        if (i + 1 >= argc || !cli_parse_i64(argv[++i], &opts.ttl_sec) || opts.ttl_sec < -1LL) {
+          fprintf(stderr, "Invalid --ttl (expected integer >= -1)\n");
+          return 1;
+        }
+      } else if (strcmp(argv[i], "--if-absent") == 0) {
+        opts.if_absent = true;
+      } else if (strcmp(argv[i], "--replace") == 0) {
+        opts.replace_all = true;
+      } else if (argv[i][0] != '-' && !fields_json) {
+        fields_json = argv[i];
+      } else {
+        fprintf(stderr, "Invalid argument: %s\n", argv[i]);
+        return 1;
+      }
+    }
+    nbase_json_t *jroot = NULL;
+    nbase_meta_field_t *fields = NULL;
+    uint32_t fcnt = 0U;
+    if (fields_json) {
+      if (nbase_json_parse(fields_json, strlen(fields_json), &jroot) != NBASE_OK ||
+          !jroot || cli_parse_meta_obj(jroot, &fields, &fcnt) != NBASE_OK) {
+        nbase_json_free(jroot);
+        fprintf(stderr, "Invalid fields JSON object\n");
+        return 1;
+      }
+    }
+    nbase_rel_table_t *tbl = NULL;
+    nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+    if (st != NBASE_OK || !tbl) {
+      free(fields);
+      nbase_json_free(jroot);
+      fprintf(stderr, "table-upsert failed: %s\n", nbase_strerror(st));
+      return 1;
+    }
+    int64_t now_ms = nbase_rel_now_ms();
+    bool created = false;
+    st = nbase_rel_table_upsert(tbl, pk, fields, fcnt, &opts, now_ms, &created);
+    free(fields);
+    nbase_json_free(jroot);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-upsert failed: %s\n", nbase_strerror(st));
+      nbase_rel_table_close(tbl);
+      return 1;
+    }
+    nbase_rel_row_t row;
+    nbase_sbuf_t sb;
+    nbase_sbuf_init(&sb);
+    nbase_sbuf_appendf(&sb, "{\"success\":true,\"created\":%s", created ? "true" : "false");
+    if (nbase_rel_table_get(tbl, pk, now_ms, &row) == NBASE_OK) {
+      nbase_sbuf_append(&sb, ",\"row\":");
+      cli_append_rel_row_json(&sb, &row);
+      nbase_rel_row_free(&row);
+    }
+    nbase_sbuf_append(&sb, "}");
+    bool ok = !sb.oom && sb.data != NULL;
+    if (ok) {
+      printf("%s\n", sb.data);
+    }
+    nbase_sbuf_free(&sb);
+    nbase_rel_table_close(tbl);
+    return ok ? 0 : 1;
+  }
+
+  if (strcmp(cmd, "table-get") == 0 || strcmp(cmd, "table-delete") == 0) {
+    if (argc != 4) {
+      print_usage(argv[0]);
+      return 1;
+    }
+    const char *dir = argv[2];
+    const char *pk = argv[3];
+    if (pk[0] == '\0' || strlen(pk) >= NBASE_REL_PK_MAX) {
+      fprintf(stderr, "Invalid row pk (1-255 bytes)\n");
+      return 1;
+    }
+    if (!cli_dir_exists(dir)) {
+      fprintf(stderr, "%s failed: table directory not found: %s\n", cmd, dir);
+      return 1;
+    }
+    nbase_rel_table_t *tbl = NULL;
+    nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+    if (st != NBASE_OK || !tbl) {
+      fprintf(stderr, "%s failed: %s\n", cmd, nbase_strerror(st));
+      return 1;
+    }
+    int rc = 0;
+    if (strcmp(cmd, "table-get") == 0) {
+      nbase_rel_row_t row;
+      st = nbase_rel_table_get(tbl, pk, nbase_rel_now_ms(), &row);
+      if (st != NBASE_OK) {
+        fprintf(stderr, "table-get failed: %s\n", nbase_strerror(st));
+        rc = 1;
+      } else {
+        nbase_sbuf_t sb;
+        nbase_sbuf_init(&sb);
+        nbase_sbuf_append(&sb, "{\"success\":true,\"row\":");
+        cli_append_rel_row_json(&sb, &row);
+        nbase_sbuf_append(&sb, "}");
+        if (!sb.oom && sb.data) {
+          printf("%s\n", sb.data);
+        } else {
+          rc = 1;
+        }
+        nbase_sbuf_free(&sb);
+        nbase_rel_row_free(&row);
+      }
+    } else {
+      st = nbase_rel_table_delete(tbl, pk, nbase_rel_now_ms());
+      if (st != NBASE_OK) {
+        fprintf(stderr, "table-delete failed: %s\n", nbase_strerror(st));
+        rc = 1;
+      } else {
+        printf("{\"success\":true,\"deleted\":true}\n");
+      }
+    }
+    nbase_rel_table_close(tbl);
+    return rc;
+  }
+
+  if (strcmp(cmd, "table-query") == 0) {
+    if (argc < 3) {
+      print_usage(argv[0]);
+      return 1;
+    }
+    const char *dir = argv[2];
+    if (!cli_dir_exists(dir)) {
+      fprintf(stderr, "table-query failed: table directory not found: %s\n", dir);
+      return 1;
+    }
+    const char *filter_json = NULL;
+    const char *sort_by = NULL;
+    bool sort_desc = false;
+    uint32_t limit = 50U;
+    uint32_t offset = 0U;
+    for (int i = 3; i < argc; i++) {
+      if (strcmp(argv[i], "--filter") == 0 && i + 1 < argc) {
+        filter_json = argv[++i];
+      } else if (strcmp(argv[i], "--sort-by") == 0 && i + 1 < argc) {
+        sort_by = argv[++i];
+        if (sort_by[0] == '\0' || strlen(sort_by) >= NBASE_REL_KEY_MAX) {
+          fprintf(stderr, "Invalid --sort-by key\n");
+          return 1;
+        }
+      } else if (strcmp(argv[i], "--desc") == 0) {
+        sort_desc = true;
+      } else if (strcmp(argv[i], "--limit") == 0) {
+        if (i + 1 >= argc || !parse_u32(argv[++i], &limit) || limit == 0U || limit > 1000U) {
+          fprintf(stderr, "Invalid --limit (expected 1..1000)\n");
+          return 1;
+        }
+      } else if (strcmp(argv[i], "--offset") == 0) {
+        if (i + 1 >= argc || !parse_u32(argv[++i], &offset)) {
+          fprintf(stderr, "Invalid --offset\n");
+          return 1;
+        }
+      } else {
+        fprintf(stderr, "Invalid argument: %s\n", argv[i]);
+        return 1;
+      }
+    }
+    nbase_json_t *flt_root = NULL;
+    nbase_meta_cond_t *conds = NULL;
+    nbase_meta_filter_t flt;
+    memset(&flt, 0, sizeof(flt));
+    if (filter_json) {
+      if (nbase_json_parse(filter_json, strlen(filter_json), &flt_root) != NBASE_OK ||
+          !flt_root || cli_parse_meta_filter_json(flt_root, &conds, &flt) != NBASE_OK) {
+        free(conds);
+        nbase_json_free(flt_root);
+        fprintf(stderr, "Invalid --filter JSON\n");
+        return 1;
+      }
+    }
+    nbase_rel_table_t *tbl = NULL;
+    nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+    if (st != NBASE_OK || !tbl) {
+      free(conds);
+      nbase_json_free(flt_root);
+      fprintf(stderr, "table-query failed: %s\n", nbase_strerror(st));
+      return 1;
+    }
+    nbase_rel_row_t *rows = NULL;
+    uint32_t count = 0U;
+    uint64_t total = 0ULL;
+    st = nbase_rel_table_query(
+        tbl,
+        filter_json ? &flt : NULL,
+        sort_by,
+        sort_desc,
+        limit,
+        offset,
+        nbase_rel_now_ms(),
+        &rows,
+        &count,
+        &total);
+    free(conds);
+    nbase_json_free(flt_root);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-query failed: %s\n", nbase_strerror(st));
+      nbase_rel_table_close(tbl);
+      return 1;
+    }
+    nbase_sbuf_t sb;
+    nbase_sbuf_init(&sb);
+    nbase_sbuf_appendf(
+        &sb,
+        "{\"success\":true,\"total\":%llu,\"count\":%u,\"rows\":[",
+        (unsigned long long)total,
+        count);
+    for (uint32_t i = 0U; i < count; i++) {
+      if (i > 0U) {
+        nbase_sbuf_append_n(&sb, ",", 1U);
+      }
+      cli_append_rel_row_json(&sb, &rows[i]);
+    }
+    nbase_sbuf_append(&sb, "]}");
+    bool ok = !sb.oom && sb.data != NULL;
+    if (ok) {
+      printf("%s\n", sb.data);
+    }
+    nbase_sbuf_free(&sb);
+    nbase_rel_rows_free(rows, count);
+    nbase_rel_table_close(tbl);
     return ok ? 0 : 1;
   }
 
