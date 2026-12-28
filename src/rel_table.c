@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -499,19 +500,15 @@ static nbase_status_t rel_row_decode(
   return NBASE_OK;
 }
 
-#ifdef _MSC_VER
-static __declspec(thread) bool g_rel_wal_append_fail = false;
-#else
-static _Thread_local bool g_rel_wal_append_fail = false;
-#endif
+static atomic_bool g_rel_wal_append_fail = false;
 
 void nbase_rel_table_test_set_wal_append_fail(bool enabled) {
-  g_rel_wal_append_fail = enabled;
+  atomic_store_explicit(&g_rel_wal_append_fail, enabled, memory_order_release);
 }
 
 static nbase_status_t rel_wal_append_frame(nbase_rel_table_t *tbl, uint32_t op, const uint8_t *payload, uint32_t plen) {
   if (tbl->wal_fd < 0) return NBASE_OK;
-  if (g_rel_wal_append_fail) return NBASE_ERR_IO;
+  if (atomic_load_explicit(&g_rel_wal_append_fail, memory_order_acquire)) return NBASE_ERR_IO;
   rel_wal_frame_hdr_t fhdr;
   fhdr.magic = REL_FRAME_MAGIC;
   fhdr.op = op;

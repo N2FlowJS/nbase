@@ -1,5 +1,6 @@
 #include "test_common.h"
 #include "nbase_internal.h"
+#include "rel_table.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -4586,6 +4587,23 @@ static void test_http_server_table_collections(void) {
   ASSERT_EQ_I64(r.status, 200);
   ASSERT_TRUE(strstr(r.body, "\"hits\":8") != NULL);
   free(r.body);
+
+  /* Inject WAL append failure across worker threads: upsert & delete MUST return 500 and keep RAM intact. */
+  nbase_rel_table_test_set_wal_append_fail(true);
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"user:fail\",\"fields\":{\"hits\":99}}", &r));
+  ASSERT_EQ_I64(r.status, 500);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/user%3Afail", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 500);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  nbase_rel_table_test_set_wal_append_fail(false);
 
   ASSERT_TRUE(http_req(port, "DELETE", "/api/collections/kv_state/rows/user%3Aalice", NULL, NULL, &r));
   ASSERT_EQ_I64(r.status, 200);
