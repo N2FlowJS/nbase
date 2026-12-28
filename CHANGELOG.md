@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Low-Disk Recovery Test for `nbase_rel_table_compact()` (`tests/test_rel_table.c`)**: Audited `nbase_rel_table_compact()` and `nbase_rel_table_sweep_expired()` under low-disk conditions (confirmed safe rollback/no data loss and WAL tombstone guard) and added `test_rel_table_compact_disk_headroom_guard()` verifying that failed compact snapshots return `NBASE_ERR_IO` with no leftover `table.nbt.tmp`, preserve existing `table.nbt`/`table.nbwt` and in-memory consistency, recover cleanly on reopen, and compact cleanly once disk space is restored.
+
 ### Fixed
 - **Sidecar Manifest & Path Hardening in `nbase-backup` (`tools/nbase_backup.c`, `tests/test_backup_c.c`)**: Fail loudly in `verify_ndjson_file()` on read errors, truncated/empty (`0`-byte) or oversized (`> 16 MiB`) sidecar `.manifest.json` files, path truncation, wrong JSON types for `sha256`/`record_count`/`dim`, and negative or fractional numeric values; clean up `ndjson_path` if post-write verification fails in `cmd_backup()`, and expand `test_backup_c.c` with `test_verify_manifest_and_missing_file` covering missing `.ndjson`, corrupt/empty/mismatched manifests, and pre-restore rejection.
 - **Disk-Headroom Pre-flight Guard for `nbase-backup` & WAL Checkpoint Test (`tools/nbase_backup.c`, `tests/test_wal.c`)**: Reused `nbase_check_disk_space()` inside `cmd_backup()` (`er.body_len + 1024` + `max(64 KiB, 10%)` headroom) before writing `.ndjson`/`.manifest.json` files so low-disk backups fail fast with `EXIT_IO_ERR`; added `test_wal_checkpoint_disk_headroom_guard` verifying `nbase_wal_checkpoint()` returns `NBASE_ERR_IO` under low disk headroom without creating `.tmp` files or truncating `wal.nbw`.

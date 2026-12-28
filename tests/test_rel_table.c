@@ -361,10 +361,122 @@ static void test_rel_table_disk_headroom_guard(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_compact_disk_headroom_guard(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+
+  int64_t t0 = 5000000LL;
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+
+  /* Seed snapshot with k1, then mutate in WAL: insert k2, delete k3, expire k_exp. */
+  f[0].value.as.i64 = 100LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k1", f, 1U, NULL, t0, NULL), NBASE_OK);
+  f[0].value.as.i64 = 300LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k3", f, 1U, NULL, t0, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_checkpoint(tbl), NBASE_OK);
+
+  char snap_path[300];
+  char wal_path[300];
+  char tmp_path[300];
+  snprintf(snap_path, sizeof(snap_path), "%s/table.nbt", dir);
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+  snprintf(tmp_path, sizeof(tmp_path), "%s/table.nbt.tmp", dir);
+
+  f[0].value.as.i64 = 200LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k2", f, 1U, NULL, t0 + 1, NULL), NBASE_OK);
+  ASSERT_STATUS(nbase_rel_table_delete(tbl, "k3", t0 + 1), NBASE_OK);
+  nbase_rel_upsert_opts_t exp_opts;
+  memset(&exp_opts, 0, sizeof(exp_opts));
+  exp_opts.ttl_sec = 5;
+  f[0].value.as.i64 = 400LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "k_exp", f, 1U, &exp_opts, t0 + 2, NULL), NBASE_OK);
+
+  struct stat snap_before;
+  struct stat wal_before;
+  ASSERT_EQ_I64(stat(snap_path, &snap_before), 0);
+  ASSERT_EQ_I64(stat(wal_path, &wal_before), 0);
+  ASSERT_TRUE(wal_before.st_size > 0);
+
+  int64_t t_compact = t0 + 10000LL; /* k_exp expired (ttl_sec=5 -> 5000 ms) */
+  nbase_test_set_disk_free_override(true, 1024ULL);
+  ASSERT_STATUS(nbase_rel_table_compact(tbl, t_compact), NBASE_ERR_IO);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  /* No leftover .tmp, existing table.nbt and table.nbwt untouched. */
+  struct stat tmp_chk;
+  struct stat snap_after;
+  struct stat wal_after;
+  ASSERT_TRUE(stat(tmp_path, &tmp_chk) != 0);
+  ASSERT_EQ_I64(stat(snap_path, &snap_after), 0);
+  ASSERT_EQ_I64(stat(wal_path, &wal_after), 0);
+  ASSERT_EQ_I64((int64_t)snap_after.st_size, (int64_t)snap_before.st_size);
+  ASSERT_EQ_I64((int64_t)wal_after.st_size, (int64_t)wal_before.st_size);
+
+  /* In-memory state stays consistent after failed snapshot write. */
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, t_compact, &st);
+  ASSERT_EQ_U64(st.active_rows, 2ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k1", t_compact, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 100LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t_compact, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 200LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k3", t_compact, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k_exp", t_compact, &row), NBASE_ERR_NOT_FOUND);
+
+  /* Close & reopen recovers all persisted state from table.nbt + table.nbwt. */
+  nbase_rel_table_close(tbl);
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats(tbl, t_compact, &st);
+  ASSERT_EQ_U64(st.active_rows, 2ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k1", t_compact, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 100LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t_compact, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 200LL);
+  nbase_rel_row_free(&row);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k3", t_compact, &row), NBASE_ERR_NOT_FOUND);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k_exp", t_compact, &row), NBASE_ERR_NOT_FOUND);
+
+  /* Clean compact succeeds once disk space is restored and truncates WAL. */
+  ASSERT_STATUS(nbase_rel_table_compact(tbl, t_compact), NBASE_OK);
+  ASSERT_TRUE(stat(tmp_path, &tmp_chk) != 0);
+  struct stat wal_final;
+  ASSERT_EQ_I64(stat(wal_path, &wal_final), 0);
+  ASSERT_TRUE(wal_final.st_size < wal_before.st_size);
+  nbase_rel_table_stats(tbl, t_compact, &st);
+  ASSERT_EQ_U64(st.active_rows, 2ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+  nbase_rel_table_close(tbl);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_rel_table_stats(tbl, t_compact, &st);
+  ASSERT_EQ_U64(st.active_rows, 2ULL);
+  ASSERT_EQ_U64(st.tombstones, 0ULL);
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "k2", t_compact, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 200LL);
+  nbase_rel_row_free(&row);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
   RUN_TEST(test_rel_table_query_rehash_and_persistence);
   RUN_TEST(test_rel_table_partial_wal_recovery_and_append);
   RUN_TEST(test_rel_table_disk_headroom_guard);
+  RUN_TEST(test_rel_table_compact_disk_headroom_guard);
 }
