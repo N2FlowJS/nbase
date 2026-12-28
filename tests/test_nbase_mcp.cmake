@@ -31,6 +31,10 @@ file(WRITE "${REQ_FILE}"
   "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_query_rows\",\"arguments\":{\"table\":\"kv_state\",\"limit\":5000}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_table_checkpoint\",\"arguments\":{\"table\":\"bad/table\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_table_compact\",\"arguments\":{\"table\":\"\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_create_collection\",\"arguments\":{\"name\":\"c1\",\"dim\":99999}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_create_collection\",\"arguments\":{\"name\":\"c1\",\"dim\":3,\"metric\":\"invalid\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_collection_stats\",\"arguments\":{\"name\":\"../bad\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_delete_collection\",\"arguments\":{\"name\":\"default\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"unknown/method\"}\n"
 )
 
@@ -54,8 +58,8 @@ if(NOT MCP_OUT MATCHES "\"id\":2,\"result\":\\{\\}")
 endif()
 string(REGEX MATCHALL "\"name\":\"nbase_[^\"]+\"" TOOL_MATCHES "${MCP_OUT}")
 list(LENGTH TOOL_MATCHES TOOL_COUNT)
-if(NOT TOOL_COUNT EQUAL 29)
-  message(FATAL_ERROR "Expected 29 MCP tools, got ${TOOL_COUNT}:\n${MCP_OUT}")
+if(NOT TOOL_COUNT EQUAL 32)
+  message(FATAL_ERROR "Expected 32 MCP tools, got ${TOOL_COUNT}:\n${MCP_OUT}")
 endif()
 if(NOT MCP_OUT MATCHES "\"id\":4,\"result\":\\{\"content\":\\[\\{\"type\":\"text\",\"text\":\"Unknown tool\"\\}\\],\"isError\":true\\}")
   message(FATAL_ERROR "Missing unknown tool error response in output:\n${MCP_OUT}")
@@ -89,6 +93,18 @@ if(NOT MCP_OUT MATCHES "\"id\":13,.*Invalid table name")
 endif()
 if(NOT MCP_OUT MATCHES "\"id\":14,.*Invalid table name")
   message(FATAL_ERROR "Missing empty table_compact table name rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":15,.*Invalid dim")
+  message(FATAL_ERROR "Missing out-of-range dim rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":16,.*Invalid metric")
+  message(FATAL_ERROR "Missing invalid metric rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":17,.*Invalid collection name")
+  message(FATAL_ERROR "Missing invalid collection_stats name rejection in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":18,.*cannot delete 'default'")
+  message(FATAL_ERROR "Missing default delete_collection guard in output:\n${MCP_OUT}")
 endif()
 
 execute_process(COMMAND "${PROG}" --url "http://" RESULT_VARIABLE BAD_URL_RC ERROR_VARIABLE BAD_URL_ERR)

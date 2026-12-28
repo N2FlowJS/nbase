@@ -79,7 +79,7 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `NBASE_API_KEY` / `--api-key` | *(empty)* | Optional Bearer API key for authenticated servers |
 | `-v` / `--version` | — | Print `nbase-mcp <version>` derived from `NBASE_VERSION_*` |
 
-## Available Tools (29)
+## Available Tools (32)
 
 ### Health & Telemetry
 
@@ -89,6 +89,9 @@ Windows absolute path example (if your client does not inherit User `PATH`):
 | `nbase_stats` | — | Retrieve vector count, HNSW stats, memory usage, and LRU cache telemetry. |
 | `nbase_count` | — | Return total stored vector count (`GET /api/vectors/count`). |
 | `nbase_list_collections` | — | List all vector and `dim: 0` table collections (`GET /api/collections`). |
+| `nbase_create_collection` | `name`, `dim` *(optional: `metric`, `ef_construction`)* | Create a vector (`dim 1..65536`) or `dim: 0` table collection (`POST /api/collections`). |
+| `nbase_collection_stats` | `name` | Get stats for any vector collection or `dim: 0` table (`GET /api/collections/<name>/stats`). |
+| `nbase_delete_collection` | `name` | Delete a non-default named collection (`DELETE /api/collections/<name>`). |
 | `nbase_list_vectors` | — | List stored vector IDs with pagination (`limit`, `offset`). |
 
 ### Memory Read / Write

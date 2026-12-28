@@ -567,7 +567,13 @@ static void handle_tools_list(const char *id_raw) {
       "{\"name\":\"nbase_table_stats\",\"description\":\"Get active_rows, total_slots, tombstones, and memory_bytes for a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
       "{\"name\":\"nbase_sweep_rows\",\"description\":\"Sweep expired TTL rows in a dim=0 table collection and persist tombstones to table.nbwt\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
       "{\"name\":\"nbase_table_checkpoint\",\"description\":\"Checkpoint a dim=0 table collection WAL (table.nbwt) into a compact snapshot (table.nbt)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
-      "{\"name\":\"nbase_table_compact\",\"description\":\"Compact tombstones and reclaim row slots in a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}}"
+      "{\"name\":\"nbase_table_compact\",\"description\":\"Compact tombstones and reclaim row slots in a dim=0 table collection\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"table\":{\"type\":\"string\"}},\"required\":[\"table\"]}},"
+      ,
+      stdout);
+  fputs(
+      "{\"name\":\"nbase_create_collection\",\"description\":\"Create a vector (dim 1..65536) or dim=0 table collection with optional metric and ef_construction\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"dim\":{\"type\":\"integer\"},\"metric\":{\"type\":\"string\"},\"ef_construction\":{\"type\":\"integer\"}},\"required\":[\"name\",\"dim\"]}},"
+      "{\"name\":\"nbase_collection_stats\",\"description\":\"Get stats for any named vector collection or dim=0 table (including default)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}},"
+      "{\"name\":\"nbase_delete_collection\",\"description\":\"Delete a non-default named collection and its persisted directory\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"}},\"required\":[\"name\"]}}"
       "]}}\n",
       stdout);
   fflush(stdout);
@@ -979,6 +985,84 @@ static void handle_tools_call(const char *id_raw, const char *line) {
     dispatch_table_action(id_raw, args, "POST", "/admin/checkpoint", "{}");
   } else if (strcmp(name, "nbase_table_compact") == 0) {
     dispatch_table_action(id_raw, args, "POST", "/admin/compact", "{}");
+  } else if (strcmp(name, "nbase_create_collection") == 0) {
+    char cname[128] = {0}, metric[64] = {0}, emetric[128] = {0};
+    (void)json_top_str(args, "name", cname, sizeof(cname));
+    if (!is_valid_collection_name(cname) || strcmp(cname, "default") == 0) {
+      write_result(id_raw, "Invalid collection name (use 1-64 chars: A-Z, a-z, 0-9, _, -; not 'default')", true);
+      return;
+    }
+    bool has_dim = false;
+    uint64_t dim = 0ULL;
+    if (!parse_top_u64_opt(args, "dim", &dim, &has_dim) || !has_dim || dim > 65536ULL) {
+      write_result(id_raw, "Invalid dim (expected integer 0..65536)", true);
+      return;
+    }
+    bool has_ef = false;
+    uint64_t ef = 0ULL;
+    if (!parse_top_u64_opt(args, "ef_construction", &ef, &has_ef) || (has_ef && (ef == 0ULL || ef > 100000ULL))) {
+      write_result(id_raw, "Invalid ef_construction (expected 1..100000)", true);
+      return;
+    }
+    bool has_metric = json_top_str(args, "metric", metric, sizeof(metric)) && metric[0] != '\0';
+    if (has_metric) {
+      if (strcmp(metric, "cosine") != 0 && strcmp(metric, "euclidean") != 0 &&
+          strcmp(metric, "inner_product") != 0 && strcmp(metric, "squared_euclidean") != 0 &&
+          strcmp(metric, "manhattan") != 0 && strcmp(metric, "chebyshev") != 0 &&
+          strcmp(metric, "hamming") != 0) {
+        write_result(id_raw, "Invalid metric (expected cosine, euclidean, inner_product, squared_euclidean, manhattan, chebyshev, or hamming)", true);
+        return;
+      }
+      if (!json_esc_exact(metric, emetric, sizeof(emetric))) {
+        write_result(id_raw, "Invalid metric", true);
+        return;
+      }
+    }
+    char body[512];
+    int n = 0;
+    if (has_metric && has_ef) {
+      n = snprintf(body, sizeof(body),
+                   "{\"name\":\"%s\",\"dim\":%llu,\"kind\":\"%s\",\"metric\":\"%s\",\"ef_construction\":%llu}",
+                   cname, (unsigned long long)dim, (dim == 0ULL) ? "table" : "vector",
+                   emetric, (unsigned long long)ef);
+    } else if (has_metric) {
+      n = snprintf(body, sizeof(body),
+                   "{\"name\":\"%s\",\"dim\":%llu,\"kind\":\"%s\",\"metric\":\"%s\"}",
+                   cname, (unsigned long long)dim, (dim == 0ULL) ? "table" : "vector", emetric);
+    } else if (has_ef) {
+      n = snprintf(body, sizeof(body),
+                   "{\"name\":\"%s\",\"dim\":%llu,\"kind\":\"%s\",\"ef_construction\":%llu}",
+                   cname, (unsigned long long)dim, (dim == 0ULL) ? "table" : "vector", (unsigned long long)ef);
+    } else {
+      n = snprintf(body, sizeof(body),
+                   "{\"name\":\"%s\",\"dim\":%llu,\"kind\":\"%s\"}",
+                   cname, (unsigned long long)dim, (dim == 0ULL) ? "table" : "vector");
+    }
+    if (n <= 0 || (size_t)n >= sizeof(body)) {
+      write_result(id_raw, "Collection payload too large", true);
+      return;
+    }
+    dispatch_http(id_raw, "POST", "/api/collections", body);
+  } else if (strcmp(name, "nbase_collection_stats") == 0) {
+    char cname[128] = {0};
+    (void)json_top_str(args, "name", cname, sizeof(cname));
+    if (!is_valid_collection_name(cname)) {
+      write_result(id_raw, "Invalid collection name (use 1-64 chars: A-Z, a-z, 0-9, _, -)", true);
+      return;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s/stats", cname);
+    dispatch_http(id_raw, "GET", path, NULL);
+  } else if (strcmp(name, "nbase_delete_collection") == 0) {
+    char cname[128] = {0};
+    (void)json_top_str(args, "name", cname, sizeof(cname));
+    if (!is_valid_collection_name(cname) || strcmp(cname, "default") == 0) {
+      write_result(id_raw, "Invalid collection name (cannot delete 'default' or malformed name)", true);
+      return;
+    }
+    char path[160];
+    snprintf(path, sizeof(path), "/api/collections/%s", cname);
+    dispatch_http(id_raw, "DELETE", path, NULL);
   } else {
     write_result(id_raw, "Unknown tool", true);
   }

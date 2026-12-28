@@ -66,12 +66,16 @@ OUT="$(printf '%s\n' \
   '{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"nbase_delete_row","arguments":{"table":"mcp_kv","pk":"user:alice/role"}}}' \
   '{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"nbase_table_checkpoint","arguments":{"table":"mcp_kv"}}}' \
   '{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"nbase_table_compact","arguments":{"table":"mcp_kv"}}}' \
+  '{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"nbase_create_collection","arguments":{"name":"mcp_vec","dim":4,"metric":"euclidean","ef_construction":64}}}' \
+  '{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"nbase_collection_stats","arguments":{"name":"mcp_vec"}}}' \
+  '{"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"nbase_delete_collection","arguments":{"name":"mcp_vec"}}}' \
+  '{"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"nbase_delete_collection","arguments":{"name":"mcp_kv"}}}' \
   | "$MCP_BIN" --url "http://127.0.0.1:$PORT/")"
 
 ERR_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":true' || true)"
 OK_COUNT="$(printf '%s\n' "$OUT" | grep -c '"isError":false' || true)"
-if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 32 ]]; then
-  echo "Expected 32 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
+if [[ "$ERR_COUNT" -ne 0 || "$OK_COUNT" -ne 36 ]]; then
+  echo "Expected 36 successful MCP calls, got ok=$OK_COUNT err=$ERR_COUNT" >&2
   echo "$OUT" >&2
   exit 1
 fi
@@ -108,4 +112,4 @@ if [[ "$UNAUTH_OUT" != *'"isError":true'* ]]; then
   echo "Expected missing --api-key call to fail on protected nbased: $UNAUTH_OUT" >&2
   exit 1
 fi
-echo "nbase-mcp live integration test passed (34/34 calls)"
+echo "nbase-mcp live integration test passed (38/38 calls)"
