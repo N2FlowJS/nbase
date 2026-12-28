@@ -4681,6 +4681,30 @@ static void test_http_server_maintenance_collections_and_tables(void) {
   ASSERT_EQ_I64(stat(tbl_wal, &st_tbl_before), 0);
   ASSERT_EQ_I64(stat(vec_wal, &st_vec_before), 0);
 
+  /* Under low disk, maintenance must not truncate WALs or leave .tmp files. */
+  nbase_test_set_disk_free_override(true, 1024ULL);
+  nbase_http_server_maintain(srv, 64ULL, 2U);
+  nbase_test_set_disk_free_override(false, 0ULL);
+
+  char tbl_tmp[328], vec_tmp[328];
+  snprintf(tbl_tmp, sizeof(tbl_tmp), "%s/collections/tbl_maint/table.nbt.tmp", tmpdir);
+  snprintf(vec_tmp, sizeof(vec_tmp), "%s/collections/vec_maint/vectors.nbv.tmp", tmpdir);
+  struct stat st_tbl_low, st_vec_low, st_tmp_chk;
+  ASSERT_EQ_I64(stat(tbl_wal, &st_tbl_low), 0);
+  ASSERT_EQ_I64(stat(vec_wal, &st_vec_low), 0);
+  ASSERT_EQ_I64((int64_t)st_tbl_low.st_size, (int64_t)st_tbl_before.st_size);
+  /* Vector nbase_compact() appends a 16-byte COMPACT WAL record before checkpoint fails fast. */
+  ASSERT_TRUE(st_vec_low.st_size >= st_vec_before.st_size);
+  ASSERT_TRUE(stat(tbl_tmp, &st_tmp_chk) != 0);
+  ASSERT_TRUE(stat(vec_tmp, &st_tmp_chk) != 0);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/tbl_maint/rows/k3", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/vec_maint/vectors/3", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
   nbase_http_server_maintain(srv, 64ULL, 2U);
 
   struct stat st_tbl_after, st_tbl_snap, st_vec_after;
