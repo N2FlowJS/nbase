@@ -160,3 +160,39 @@ public sealed class TextItem
     public required ulong Id { get; init; }
     public required string Text { get; init; }
 }
+
+/// <summary>Compare-and-swap precondition checking <c>Key == Value</c> on a row field.</summary>
+public sealed class RowIfMatch
+{
+    public required string Key { get; init; }
+    public required JsonNode Value { get; init; }
+}
+
+/// <summary>Options for <see cref="NBaseClient.UpsertRowAsync"/>.</summary>
+public sealed class UpsertRowOptions
+{
+    public long? TtlSec { get; set; }
+    public bool? IfAbsent { get; set; }
+    public RowIfMatch? IfMatch { get; set; }
+    public JsonObject? AtomicInc { get; set; }
+    public bool? ReplaceAll { get; set; }
+}
+
+/// <summary>Options for <see cref="NBaseClient.ListRowsAsync"/>.</summary>
+public sealed class ListRowsOptions
+{
+    public int? Limit { get; set; }
+    public int? Offset { get; set; }
+    public string? SortBy { get; set; }
+    public bool? SortDesc { get; set; }
+}
+
+/// <summary>Options for <see cref="NBaseClient.QueryRowsAsync"/>.</summary>
+public sealed class QueryRowsOptions
+{
+    public JsonNode? Filter { get; set; }
+    public string? SortBy { get; set; }
+    public bool? SortDesc { get; set; }
+    public int? Limit { get; set; }
+    public int? Offset { get; set; }
+}

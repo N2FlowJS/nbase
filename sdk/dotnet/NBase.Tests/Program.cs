@@ -14,6 +14,7 @@ var tests = new (string Name, Func<Task> Run)[]
     ("patch and metadata helpers serialize bodies", PatchAndMetadataHelpers),
     ("rejects non-success statuses without retrying", RejectsRedirects),
     ("supports multi-collection CRUD and path scoping", MultiCollectionCrudAndScoping),
+    ("supports dim=0 table collections and rows API", TableCollectionsAndRowsApi),
 };
 
 var failures = 0;
@@ -410,6 +411,97 @@ static async Task MultiCollectionCrudAndScoping()
         throw new InvalidOperationException("EnsureCollectionAsync mismatch");
     if (existsHandler.Requests.Count(r => r.Method == "POST") != 1)
         throw new InvalidOperationException("EnsureCollectionAsync should POST once");
+}
+
+static async Task TableCollectionsAndRowsApi()
+{
+    var handler = new FakeHandler(req =>
+    {
+        if (req.Method == "GET" && req.PathAndQuery == "/api/collections/sessions")
+        {
+            return (HttpStatusCode.NotFound, "{\"error\":\"not found\"}");
+        }
+        if (req.Method == "POST" && req.PathAndQuery == "/api/collections")
+        {
+            return (HttpStatusCode.Created, "{\"success\":true,\"kind\":\"table\",\"dim\":0}");
+        }
+        return (HttpStatusCode.OK, "{\"success\":true}");
+    });
+    using var client = new NBaseClient("http://127.0.0.1:1307", "secret", handler: handler);
+
+    await client.CreateTableAsync("sessions");
+    var ensured = await client.EnsureTableAsync("sessions");
+    if (ensured?["kind"]?.GetValue<string>() != "table")
+        throw new InvalidOperationException("EnsureTableAsync mismatch");
+
+    var tbl = client.WithCollection("sessions");
+    await tbl.UpsertRowAsync(
+        "user:a/b?c",
+        new JsonObject { ["user"] = "alice" },
+        new UpsertRowOptions
+        {
+            TtlSec = 60,
+            IfAbsent = false,
+            IfMatch = new RowIfMatch { Key = "tier", Value = JsonValue.Create("pro")! },
+            AtomicInc = new JsonObject { ["visits"] = 1 },
+            ReplaceAll = false,
+        });
+    await tbl.GetRowAsync("user:a/b?c");
+    await tbl.ListRowsAsync(new ListRowsOptions { Limit = 10, Offset = 2, SortBy = "visits", SortDesc = true });
+    await tbl.QueryRowsAsync(new QueryRowsOptions
+    {
+        Filter = new JsonArray(new JsonObject { ["key"] = "user", ["op"] = "eq", ["value"] = "alice" }),
+        SortBy = "visits",
+        SortDesc = false,
+        Limit = 5,
+        Offset = 1,
+    });
+    await tbl.SweepExpiredAsync();
+    await tbl.DeleteRowAsync("user:a/b?c");
+
+    var routes = handler.Requests.Select(r => $"{r.Method} {r.PathAndQuery}").ToArray();
+    var expected = new[]
+    {
+        "POST /api/collections",
+        "GET /api/collections/sessions",
+        "POST /api/collections",
+        "POST /api/collections/sessions/rows/upsert",
+        "GET /api/collections/sessions/rows/user%3Aa%2Fb%3Fc",
+        "GET /api/collections/sessions/rows?limit=10&offset=2&sort_by=visits&sort_desc=true",
+        "POST /api/collections/sessions/rows/query",
+        "POST /api/collections/sessions/admin/sweep",
+        "DELETE /api/collections/sessions/rows/user%3Aa%2Fb%3Fc",
+    };
+    if (!routes.SequenceEqual(expected))
+        throw new InvalidOperationException($"Unexpected routes: {string.Join(", ", routes)}");
+
+    var createBody = JsonNode.Parse(handler.Requests[0].Body)!.AsObject();
+    if (createBody["dim"]!.GetValue<int>() != 0 || createBody["kind"]!.GetValue<string>() != "table" || createBody.ContainsKey("metric"))
+        throw new InvalidOperationException("Unexpected create_table payload");
+
+    var upsertBody = JsonNode.Parse(handler.Requests[3].Body)!.AsObject();
+    if (upsertBody["pk"]!.GetValue<string>() != "user:a/b?c" ||
+        upsertBody["ttl_sec"]!.GetValue<long>() != 60 ||
+        upsertBody["atomic_inc"]!["visits"]!.GetValue<int>() != 1)
+        throw new InvalidOperationException("Unexpected upsert_row payload");
+
+    static async Task ExpectThrowsAsync<T>(Func<Task> fn) where T : Exception
+    {
+        try { await fn(); }
+        catch (T) { return; }
+        throw new InvalidOperationException($"Expected {typeof(T).Name}");
+    }
+
+    await ExpectThrowsAsync<InvalidOperationException>(() => client.UpsertRowAsync("k"));
+    await ExpectThrowsAsync<InvalidOperationException>(() => client.WithCollection("default").GetRowAsync("k"));
+    await ExpectThrowsAsync<ArgumentException>(() => tbl.GetRowAsync(""));
+    await ExpectThrowsAsync<ArgumentException>(() => tbl.GetRowAsync(new string('a', 256)));
+    await ExpectThrowsAsync<ArgumentException>(() => tbl.GetRowAsync("bad\npk"));
+    await ExpectThrowsAsync<ArgumentOutOfRangeException>(() => tbl.UpsertRowAsync("u", null, new UpsertRowOptions { TtlSec = -2 }));
+    await ExpectThrowsAsync<ArgumentException>(() => tbl.UpsertRowAsync("u", null, new UpsertRowOptions { AtomicInc = new JsonObject { ["bad"] = true } }));
+    await ExpectThrowsAsync<ArgumentOutOfRangeException>(() => tbl.ListRowsAsync(new ListRowsOptions { Limit = 1001 }));
+    await ExpectThrowsAsync<ArgumentOutOfRangeException>(() => client.CreateCollectionWithKindAsync("bad_tbl", 4, "table"));
+    await ExpectThrowsAsync<ArgumentException>(() => client.CreateCollectionWithKindAsync("bad_kind", 4, "graph"));
 }
 
 internal sealed record CapturedRequest(

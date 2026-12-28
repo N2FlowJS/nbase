@@ -1186,28 +1186,54 @@ public sealed class NBaseClient : IDisposable
         return SendJsonAsync(HttpMethod.Get, $"/api/collections/{Uri.EscapeDataString(name)}", null, cancellationToken);
     }
 
-    public Task<JsonNode?> CreateCollectionAsync(
+    public Task<JsonNode?> CreateCollectionWithKindAsync(
         string name,
         int dim,
+        string? kind = null,
         string metric = "cosine",
         long? cacheSize = null,
         CancellationToken cancellationToken = default)
     {
         ValidateCollectionName(name);
-        if (dim < 1 || dim > 65536)
+        bool isTable;
+        if (kind is null || kind == "vector")
         {
-            throw new ArgumentOutOfRangeException(nameof(dim), "Dimension must be in 1..65536.");
+            if (dim < 1 || dim > 65536)
+            {
+                throw new ArgumentOutOfRangeException(nameof(dim), "Dimension must be in 1..65536.");
+            }
+            if (!ValidMetrics.Contains(metric))
+            {
+                throw new ArgumentException($"Unsupported metric: {metric}", nameof(metric));
+            }
+            isTable = false;
         }
-        if (!ValidMetrics.Contains(metric))
+        else if (kind == "table")
         {
-            throw new ArgumentException($"Unsupported metric: {metric}", nameof(metric));
+            if (dim != 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(dim), "Table collections must use dim = 0.");
+            }
+            isTable = true;
         }
+        else
+        {
+            throw new ArgumentException($"Unsupported collection kind: {kind}", nameof(kind));
+        }
+
         var body = new JsonObject
         {
             ["name"] = name,
             ["dim"] = dim,
-            ["metric"] = metric,
         };
+        if (kind is not null)
+        {
+            body["kind"] = kind;
+        }
+        if (!isTable)
+        {
+            body["metric"] = metric;
+        }
         if (cacheSize is not null)
         {
             if (cacheSize.Value < 0)
@@ -1218,6 +1244,17 @@ public sealed class NBaseClient : IDisposable
         }
         return SendJsonAsync(HttpMethod.Post, "/api/collections", body, cancellationToken);
     }
+
+    public Task<JsonNode?> CreateCollectionAsync(
+        string name,
+        int dim,
+        string metric = "cosine",
+        long? cacheSize = null,
+        CancellationToken cancellationToken = default) =>
+        CreateCollectionWithKindAsync(name, dim, null, metric, cacheSize, cancellationToken);
+
+    public Task<JsonNode?> CreateTableAsync(string name, CancellationToken cancellationToken = default) =>
+        CreateCollectionWithKindAsync(name, 0, "table", "cosine", null, cancellationToken);
 
     public Task<JsonNode?> DeleteCollectionAsync(string name, CancellationToken cancellationToken = default)
     {
@@ -1257,6 +1294,142 @@ public sealed class NBaseClient : IDisposable
         {
             return await CreateCollectionAsync(name, dim, metric, cacheSize, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    public async Task<JsonNode?> EnsureTableAsync(string name, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await GetCollectionAsync(name, cancellationToken).ConfigureAwait(false);
+        }
+        catch (NBaseException ex) when (ex.Status == 404)
+        {
+            return await CreateTableAsync(name, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    private void RequireNamedCollection()
+    {
+        if (string.IsNullOrEmpty(_collection) || _collection == "default")
+        {
+            throw new InvalidOperationException("Table rows API requires selecting a named table collection via WithCollection(name).");
+        }
+    }
+
+    /// <summary>Insert or update a row in the selected <c>dim = 0</c> table collection.</summary>
+    public Task<JsonNode?> UpsertRowAsync(
+        string pk,
+        JsonObject? fields = null,
+        UpsertRowOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        Validation.ValidateRowPk(pk);
+        var body = new JsonObject { ["pk"] = pk };
+        if (fields is not null)
+        {
+            Validation.ValidateMetadata(fields, "fields");
+            body["fields"] = fields.DeepClone();
+        }
+        if (options is not null)
+        {
+            if (options.TtlSec is not null)
+            {
+                if (options.TtlSec.Value < -1)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(options), "TtlSec must be >= -1.");
+                }
+                body["ttl_sec"] = options.TtlSec.Value;
+            }
+            if (options.IfAbsent is not null)
+            {
+                body["if_absent"] = options.IfAbsent.Value;
+            }
+            if (options.IfMatch is not null)
+            {
+                Validation.ValidateRowIfMatch(options.IfMatch);
+                body["if_match"] = new JsonObject
+                {
+                    ["key"] = options.IfMatch.Key,
+                    ["value"] = options.IfMatch.Value.DeepClone(),
+                };
+            }
+            if (options.AtomicInc is not null)
+            {
+                Validation.ValidateRowAtomicInc(options.AtomicInc);
+                body["atomic_inc"] = options.AtomicInc.DeepClone();
+            }
+            if (options.ReplaceAll is not null)
+            {
+                body["replace_all"] = options.ReplaceAll.Value;
+            }
+        }
+        return SendJsonAsync(HttpMethod.Post, "/api/rows/upsert", body, cancellationToken);
+    }
+
+    /// <summary>Fetch a single row by primary key from the selected table collection.</summary>
+    public Task<JsonNode?> GetRowAsync(string pk, CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        Validation.ValidateRowPk(pk);
+        return SendJsonAsync(HttpMethod.Get, $"/api/rows/{Uri.EscapeDataString(pk)}", null, cancellationToken);
+    }
+
+    /// <summary>Delete a single row by primary key from the selected table collection.</summary>
+    public Task<JsonNode?> DeleteRowAsync(string pk, CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        Validation.ValidateRowPk(pk);
+        return SendJsonAsync(HttpMethod.Delete, $"/api/rows/{Uri.EscapeDataString(pk)}", null, cancellationToken);
+    }
+
+    /// <summary>List and paginate rows in the selected table collection.</summary>
+    public Task<JsonNode?> ListRowsAsync(
+        ListRowsOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        var query = new List<string>();
+        if (options is not null)
+        {
+            Validation.ValidateRowPagination(options.Limit, options.Offset, options.SortBy);
+            if (options.Limit is not null) query.Add($"limit={options.Limit.Value}");
+            if (options.Offset is not null) query.Add($"offset={options.Offset.Value}");
+            if (options.SortBy is not null) query.Add($"sort_by={Uri.EscapeDataString(options.SortBy)}");
+            if (options.SortDesc is not null) query.Add($"sort_desc={(options.SortDesc.Value ? "true" : "false")}");
+        }
+        var path = query.Count == 0 ? "/api/rows" : $"/api/rows?{string.Join("&", query)}";
+        return SendJsonAsync(HttpMethod.Get, path, null, cancellationToken);
+    }
+
+    /// <summary>Query rows with metadata filters, sorting, and pagination.</summary>
+    public Task<JsonNode?> QueryRowsAsync(
+        QueryRowsOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        var body = new JsonObject();
+        if (options is not null)
+        {
+            Validation.ValidateRowPagination(options.Limit, options.Offset, options.SortBy);
+            if (options.Filter is not null)
+            {
+                Validation.ValidateFilter(options.Filter, "filter", allowEmpty: true);
+                body["filter"] = options.Filter.DeepClone();
+            }
+            if (options.SortBy is not null) body["sort_by"] = options.SortBy;
+            if (options.SortDesc is not null) body["sort_desc"] = options.SortDesc.Value;
+            if (options.Limit is not null) body["limit"] = options.Limit.Value;
+            if (options.Offset is not null) body["offset"] = options.Offset.Value;
+        }
+        return SendJsonAsync(HttpMethod.Post, "/api/rows/query", body, cancellationToken);
+    }
+
+    /// <summary>Sweep expired TTL rows on the selected table collection.</summary>
+    public Task<JsonNode?> SweepExpiredAsync(CancellationToken cancellationToken = default)
+    {
+        RequireNamedCollection();
+        return SendJsonAsync(HttpMethod.Post, "/api/admin/sweep", new JsonObject(), cancellationToken);
     }
 
     // -- agent memory & MCP ------------------------------------------------

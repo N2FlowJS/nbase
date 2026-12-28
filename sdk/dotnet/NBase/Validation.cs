@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 
 namespace NBase;
@@ -73,7 +74,7 @@ internal static class Validation
         {
             return;
         }
-        if (value.TryGetValue<long>(out _))
+        if (value.TryGetValue<int>(out _) || value.TryGetValue<long>(out _))
         {
             return;
         }
@@ -274,6 +275,16 @@ internal static class Validation
         {
             return true;
         }
+        if (jsonValue.TryGetValue<float>(out var f32) && float.IsFinite(f32))
+        {
+            value = f32;
+            return true;
+        }
+        if (jsonValue.TryGetValue<int>(out var i32))
+        {
+            value = i32;
+            return true;
+        }
         if (jsonValue.TryGetValue<long>(out var integer))
         {
             value = integer;
@@ -285,5 +296,58 @@ internal static class Validation
             return double.IsFinite(value);
         }
         return false;
+    }
+
+    internal static void ValidateRowPk(string pk)
+    {
+        if (string.IsNullOrEmpty(pk) || Encoding.UTF8.GetByteCount(pk) >= 256)
+        {
+            throw new ArgumentException("Row primary key must be 1..=255 UTF-8 bytes.", nameof(pk));
+        }
+        foreach (var ch in pk)
+        {
+            if (ch == '\0' || ch == '\r' || ch == '\n')
+            {
+                throw new ArgumentException("Row primary key must not contain NUL, CR, or LF.", nameof(pk));
+            }
+        }
+    }
+
+    internal static void ValidateRowAtomicInc(JsonObject atomicInc)
+    {
+        ValidateMetadata(atomicInc, "atomic_inc");
+        foreach (var pair in atomicInc)
+        {
+            if (!TryNumber(pair.Value, out _))
+            {
+                throw new ArgumentException($"atomic_inc.{pair.Key} must be numeric.", nameof(atomicInc));
+            }
+        }
+    }
+
+    internal static void ValidateRowIfMatch(RowIfMatch cond)
+    {
+        if (string.IsNullOrEmpty(cond.Key))
+        {
+            throw new ArgumentException("if_match.key must not be empty.", nameof(cond));
+        }
+        var probe = new JsonObject { [cond.Key] = cond.Value?.DeepClone() };
+        ValidateMetadata(probe, "if_match");
+    }
+
+    internal static void ValidateRowPagination(int? limit, int? offset, string? sortBy)
+    {
+        if (limit is not null && (limit.Value < 0 || limit.Value > 1000))
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), "limit must be an integer in 0..=1000.");
+        }
+        if (offset is not null && offset.Value < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(offset), "offset must be a non-negative integer.");
+        }
+        if (sortBy is not null && (sortBy.Length == 0 || Encoding.UTF8.GetByteCount(sortBy) >= 64))
+        {
+            throw new ArgumentException("sort_by must be a non-empty string (< 64 UTF-8 bytes).", nameof(sortBy));
+        }
     }
 }
