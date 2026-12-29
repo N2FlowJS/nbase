@@ -78,71 +78,12 @@ inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
   const bool selected = (dis->itemState & ODS_SELECTED) != 0;
 
   RECT card = {rc.left + 4, rc.top + 3, rc.right - 4, rc.bottom - 3};
-  COLORREF card_bg = selected
-                         ? (s.theme.dark ? RGB(30, 58, 95) : RGB(239, 246, 255))
-                         : s.theme.surface_muted;
-  HBRUSH bg_br = CreateSolidBrush(card_bg);
-  HPEN bd_pen = CreatePen(PS_SOLID, 1,
-                          selected ? (s.theme.dark ? s.theme.navy_text : s.theme.primary) : s.theme.border);
-  FillRect(hdc, &card, bg_br);
-  HGDIOBJ old_pen = SelectObject(hdc, bd_pen);
-  HGDIOBJ old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, card.left, card.top, card.right, card.bottom);
-  SelectObject(hdc, old_br);
-  SelectObject(hdc, old_pen);
-  DeleteObject(bg_br);
-  DeleteObject(bd_pen);
-
-  if (selected) {
-    RECT bar = {card.left, card.top, card.left + 3, card.bottom};
-    HBRUSH bar_br = CreateSolidBrush(s.theme.primary);
-    FillRect(hdc, &bar, bar_br);
-    DeleteObject(bar_br);
-  }
-
-  SetBkMode(hdc, TRANSPARENT);
-  HGDIOBJ old_font = SelectObject(hdc, s.theme.font_bold);
-
-  /* Row 1: #ID on the left */
-  wchar_t id_w[48];
-  std::swprintf(id_w, sizeof(id_w) / sizeof(id_w[0]), L"#%llu",
-                static_cast<unsigned long long>(item.id));
-  RECT rc_id = {card.left + 12, card.top + 6, card.right - 140, card.top + 26};
-  SetTextColor(hdc, s.theme.navy_text);
-  DrawTextW(hdc, id_w, -1, &rc_id, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-  /* Row 1: score badge on the right */
-  RECT rc_badge = {card.right - 130, card.top + 6, card.right - 10, card.top + 24};
-  HBRUSH badge_bg = CreateSolidBrush(s.theme.dark ? RGB(12, 74, 110) : RGB(224, 242, 254));
-  HPEN badge_bd = CreatePen(PS_SOLID, 1, s.theme.dark ? s.theme.primary : RGB(186, 230, 253));
-  FillRect(hdc, &rc_badge, badge_bg);
-  old_pen = SelectObject(hdc, badge_bd);
-  old_br = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-  Rectangle(hdc, rc_badge.left, rc_badge.top, rc_badge.right, rc_badge.bottom);
-  SelectObject(hdc, old_br);
-  SelectObject(hdc, old_pen);
-  DeleteObject(badge_bg);
-  DeleteObject(badge_bd);
-
-  wchar_t score_w[48];
-  std::swprintf(score_w, sizeof(score_w) / sizeof(score_w[0]), L"score: %.5f", item.score);
-  SetTextColor(hdc, s.theme.navy_text);
-  DrawTextW(hdc, score_w, -1, &rc_badge, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-
-  /* Row 2: single-line ellipsized text preview */
-  SelectObject(hdc, s.theme.font_ui);
-  SetTextColor(hdc, s.theme.text);
-  RECT rc_text = {card.left + 12, card.top + 28, card.right - 12, card.top + 48};
-  const wchar_t *txt = item.text.empty() ? L"(no text)" : item.text.c_str();
-  DrawTextW(hdc, txt, -1, &rc_text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-
-  /* Row 3: muted metadata summary */
-  SetTextColor(hdc, s.theme.muted);
-  RECT rc_meta = {card.left + 12, card.top + 48, card.right - 12, card.top + 66};
-  const wchar_t *meta = item.meta.empty() ? L"(no metadata) — double-click to inspect full record" : item.meta.c_str();
-  DrawTextW(hdc, meta, -1, &rc_meta, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
-
-  SelectObject(hdc, old_font);
+  const std::string text_u8 = engine::wide_to_utf8(item.text);
+  const std::string meta_u8 = engine::wide_to_utf8(item.meta);
+  const auto copy = nbase_studio_cli::format_search_result_list_item(
+      item.id, item.score, text_u8.c_str(), meta_u8.c_str());
+  ui::draw_list_item(
+      hdc, card, copy.title.c_str(), copy.subtitle.c_str(), copy.badge.c_str(), "neutral", s.theme, selected);
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {

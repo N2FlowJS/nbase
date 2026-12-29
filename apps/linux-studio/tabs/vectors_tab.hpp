@@ -64,38 +64,23 @@ inline std::string build_detail_text(State &s, uint64_t id) {
 }
 
 inline void add_vector_card(State &s, uint64_t id, uint32_t dim) {
-  GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
-  ui::add_class(card, "nb-result-card");
-
-  /* Row 1: #ID left + short vector preview right */
-  GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-  char id_buf[48];
-  std::snprintf(id_buf, sizeof(id_buf), "#%llu", static_cast<unsigned long long>(id));
-  GtkWidget *lbl_id = gtk_label_new(id_buf);
-  gtk_widget_set_halign(lbl_id, GTK_ALIGN_START);
-  ui::add_class(lbl_id, "nb-result-id");
-  gtk_box_pack_start(GTK_BOX(top), lbl_id, FALSE, FALSE, 0);
-
+  std::string title = "#" + std::to_string(static_cast<unsigned long long>(id));
+  std::string badge_pv;
   if (dim > 0U && dim <= 65536U) {
     std::vector<float> vec(dim, 0.0f);
     if (nbase_get(s.db, id, vec.data(), dim) == NBASE_OK) {
-      std::string pv = "[";
-      uint32_t show = dim < 5U ? dim : 5U;
+      badge_pv = "[";
+      uint32_t show = dim < 4U ? dim : 4U;
       for (uint32_t i = 0U; i < show; i++) {
         char fbuf[24];
         std::snprintf(fbuf, sizeof(fbuf), "%s%.3f", i == 0U ? "" : ", ", vec[i]);
-        pv += fbuf;
+        badge_pv += fbuf;
       }
-      if (dim > show) pv += ", …";
-      pv += "]";
-      GtkWidget *lbl_pv = gtk_label_new(pv.c_str());
-      ui::add_class(lbl_pv, "nb-score-badge");
-      gtk_box_pack_end(GTK_BOX(top), lbl_pv, FALSE, FALSE, 0);
+      if (dim > show) badge_pv += ", \xE2\x80\xA6";
+      badge_pv += "]";
     }
   }
-  gtk_box_pack_start(GTK_BOX(card), top, FALSE, FALSE, 0);
 
-  /* Row 2: Text preview */
   char tbuf[1024] = {0};
   size_t tlen = 0U;
   if (nbase_get_text(s.db, id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
@@ -103,30 +88,16 @@ inline void add_vector_card(State &s, uint64_t id, uint32_t dim) {
     for (char &c : tstr) {
       if (c == '\r' || c == '\n' || c == '\t') c = ' ';
     }
-    GtkWidget *lbl_txt = gtk_label_new(tstr.c_str());
-    gtk_widget_set_halign(lbl_txt, GTK_ALIGN_START);
-    gtk_label_set_ellipsize(GTK_LABEL(lbl_txt), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(lbl_txt), 95);
-    ui::add_class(lbl_txt, "nb-result-text");
-    gtk_box_pack_start(GTK_BOX(card), lbl_txt, FALSE, FALSE, 0);
+    title += "  \xE2\x80\x94  " + tstr;
   }
 
-  /* Row 3: Metadata summary */
   std::string meta_line;
-  if (nbase_foreach_meta(s.db, id, engine::meta_iter_cb, &meta_line) == NBASE_OK && !meta_line.empty()) {
-    GtkWidget *lbl_meta = gtk_label_new(meta_line.c_str());
-    gtk_widget_set_halign(lbl_meta, GTK_ALIGN_START);
-    gtk_label_set_ellipsize(GTK_LABEL(lbl_meta), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(lbl_meta), 95);
-    ui::add_class(lbl_meta, "nb-result-meta");
-    gtk_box_pack_start(GTK_BOX(card), lbl_meta, FALSE, FALSE, 0);
-  } else {
-    GtkWidget *lbl_meta = gtk_label_new("(no metadata) — double-click to inspect");
-    gtk_widget_set_halign(lbl_meta, GTK_ALIGN_START);
-    ui::add_class(lbl_meta, "nb-result-meta");
-    gtk_box_pack_start(GTK_BOX(card), lbl_meta, FALSE, FALSE, 0);
+  if (nbase_foreach_meta(s.db, id, engine::meta_iter_cb, &meta_line) != NBASE_OK || meta_line.empty()) {
+    meta_line = "(no metadata) \xE2\x80\x94 double-click to inspect";
   }
 
+  GtkWidget *card = ui::make_list_item(
+      title.c_str(), meta_line.c_str(), badge_pv.empty() ? nullptr : badge_pv.c_str(), "neutral", false);
   gtk_list_box_insert(GTK_LIST_BOX(s.vec_list), card, -1);
 }
 

@@ -759,6 +759,21 @@ static void test_studio_section_copy() {
   CHECK(sec.search_toolbar != nullptr && sec.search_toolbar[0] != '\0');
 }
 
+static void test_format_search_result_list_item() {
+  const auto full = nbase_studio_cli::format_search_result_list_item(
+      42ULL, 0.912346f, "Hello vector", "src=doc.md");
+  CHECK(full.title.find("#42") != std::string::npos);
+  CHECK(full.title.find("Hello vector") != std::string::npos);
+  CHECK(full.subtitle == "src=doc.md");
+  CHECK(full.badge == "score: 0.91235");
+
+  const auto min = nbase_studio_cli::format_search_result_list_item(
+      7ULL, 0.0f, nullptr, nullptr);
+  CHECK(min.title == "#7");
+  CHECK(min.subtitle.find("(no metadata)") != std::string::npos);
+  CHECK(min.badge == "score: 0.00000");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -778,6 +793,7 @@ int main() {
   test_studio_button_variant();
   test_collections_table_helpers();
   test_studio_section_copy();
+  test_format_search_result_list_item();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

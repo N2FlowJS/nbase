@@ -49,45 +49,10 @@ inline void update_placeholder(State &s, bool has_query) {
 }
 
 inline void add_result_card(State &s, const SearchResultItem &item) {
-  GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-  ui::add_class(card, "nb-result-card");
-
-  /* Row 1: #ID left + score badge right */
-  GtkWidget *top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  char id_buf[48];
-  std::snprintf(id_buf, sizeof(id_buf), "#%llu", static_cast<unsigned long long>(item.id));
-  GtkWidget *lbl_id = gtk_label_new(id_buf);
-  gtk_widget_set_halign(lbl_id, GTK_ALIGN_START);
-  ui::add_class(lbl_id, "nb-result-id");
-
-  char score_buf[48];
-  std::snprintf(score_buf, sizeof(score_buf), "score: %.5f", item.score);
-  GtkWidget *lbl_score = gtk_label_new(score_buf);
-  ui::add_class(lbl_score, "nb-score-badge");
-
-  gtk_box_pack_start(GTK_BOX(top), lbl_id, TRUE, TRUE, 0);
-  gtk_box_pack_end(GTK_BOX(top), lbl_score, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(card), top, FALSE, FALSE, 0);
-
-  /* Row 2: text preview (ellipsized cleanly, never overflows) */
-  if (!item.text.empty()) {
-    GtkWidget *lbl_txt = gtk_label_new(item.text.c_str());
-    gtk_widget_set_halign(lbl_txt, GTK_ALIGN_START);
-    gtk_label_set_ellipsize(GTK_LABEL(lbl_txt), PANGO_ELLIPSIZE_END);
-    gtk_label_set_max_width_chars(GTK_LABEL(lbl_txt), 95);
-    ui::add_class(lbl_txt, "nb-result-text");
-    gtk_box_pack_start(GTK_BOX(card), lbl_txt, FALSE, FALSE, 0);
-  }
-
-  /* Row 3: metadata summary */
-  const char *meta_str = item.meta.empty() ? "(no metadata) — double-click to inspect" : item.meta.c_str();
-  GtkWidget *lbl_meta = gtk_label_new(meta_str);
-  gtk_widget_set_halign(lbl_meta, GTK_ALIGN_START);
-  gtk_label_set_ellipsize(GTK_LABEL(lbl_meta), PANGO_ELLIPSIZE_END);
-  gtk_label_set_max_width_chars(GTK_LABEL(lbl_meta), 95);
-  ui::add_class(lbl_meta, "nb-result-meta");
-  gtk_box_pack_start(GTK_BOX(card), lbl_meta, FALSE, FALSE, 0);
-
+  const auto copy = nbase_studio_cli::format_search_result_list_item(
+      item.id, item.score, item.text.c_str(), item.meta.c_str());
+  GtkWidget *card = ui::make_list_item(
+      copy.title.c_str(), copy.subtitle.c_str(), copy.badge.c_str(), "neutral", false);
   gtk_list_box_insert(GTK_LIST_BOX(s.srch_list), card, -1);
 }
 

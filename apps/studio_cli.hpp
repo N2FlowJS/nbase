@@ -1631,6 +1631,32 @@ inline StudioSectionCopy studio_section_copy() {
           "SEARCH MODE & RERANKING"};
 }
 
+struct SearchResultItemCopy {
+  std::string title;
+  std::string subtitle;
+  std::string badge;
+};
+
+inline SearchResultItemCopy format_search_result_list_item(
+    uint64_t id,
+    float score,
+    const char *text,
+    const char *meta) {
+  SearchResultItemCopy out;
+  out.title = "#" + std::to_string(static_cast<unsigned long long>(id));
+  if (text && text[0] != '\0') {
+    out.title += "  \xE2\x80\x94  ";
+    out.title += text;
+  }
+  out.subtitle = (meta && meta[0] != '\0')
+                     ? std::string(meta)
+                     : std::string("(no metadata) \xE2\x80\x94 double-click to inspect");
+  char sbuf[48];
+  std::snprintf(sbuf, sizeof(sbuf), "score: %.5f", static_cast<double>(score));
+  out.badge = sbuf;
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
