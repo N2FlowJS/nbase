@@ -1320,6 +1320,20 @@ inline void compute_overview_rates(const nbase_stats_t &st, double &out_cache_pc
   if (out_slot_pct > 100.0) out_slot_pct = 100.0;
 }
 
+struct OverviewKvStrings {
+  std::string hnsw_nodes;
+  std::string hnsw_deleted;
+  std::string cache_capacity;
+};
+
+inline OverviewKvStrings format_overview_kv(const nbase_stats_t &st) {
+  OverviewKvStrings kv;
+  kv.hnsw_nodes = std::to_string(static_cast<unsigned long long>(st.hnsw_active_nodes));
+  kv.hnsw_deleted = std::to_string(static_cast<unsigned long long>(st.hnsw_deleted_nodes));
+  kv.cache_capacity = std::to_string(static_cast<unsigned int>(st.cache_capacity));
+  return kv;
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

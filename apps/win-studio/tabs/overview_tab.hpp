@@ -83,16 +83,12 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
   ui::draw_card(hdc, margin, 258, cw, 114, s.theme);
 
   if (ok) {
-    char lat_line[160];
-    std::snprintf(lat_line, sizeof(lat_line),
-                  "HNSW Nodes: %llu    |    HNSW Deleted: %llu    |    Cache Capacity: %u",
-                  static_cast<unsigned long long>(st.hnsw_active_nodes),
-                  static_cast<unsigned long long>(st.hnsw_deleted_nodes),
-                  st.cache_capacity);
-    SelectObject(hdc, s.theme.font_mono);
-    SetTextColor(hdc, s.theme.text);
-    RECT rlat = {margin + 18, 298, margin + cw - 18, 318};
-    DrawTextA(hdc, lat_line, -1, &rlat, DT_LEFT | DT_SINGLELINE);
+    const auto kv = nbase_studio_cli::format_overview_kv(st);
+    const int kv_gap = 10;
+    const int kv_w = (cw - 36 - kv_gap * 2) / 3;
+    ui::draw_kv_item(hdc, margin + 18, 294, kv_w, 38, "HNSW NODES", kv.hnsw_nodes.c_str(), s.theme);
+    ui::draw_kv_item(hdc, margin + 18 + (kv_w + kv_gap), 294, kv_w, 38, "HNSW DELETED", kv.hnsw_deleted.c_str(), s.theme);
+    ui::draw_kv_item(hdc, margin + 18 + 2 * (kv_w + kv_gap), 294, kv_w, 38, "CACHE CAPACITY", kv.cache_capacity.c_str(), s.theme);
 
     /* Two GDI progress bars via nui */
     double hit_pct = 0.0;
@@ -107,8 +103,8 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     std::snprintf(slbl, sizeof(slbl), "Slot Utilization (%llu/%llu)",
                   static_cast<unsigned long long>(st.active_vectors),
                   static_cast<unsigned long long>(st.total_slots));
-    ui::draw_progress(hdc, margin + 18, 326, bar_w, 28, clbl, hit_pct, s.theme);
-    ui::draw_progress(hdc, margin + 36 + bar_w, 326, bar_w, 28, slbl, slot_pct, s.theme);
+    ui::draw_progress(hdc, margin + 18, 338, bar_w, 28, clbl, hit_pct, s.theme);
+    ui::draw_progress(hdc, margin + 36 + bar_w, 338, bar_w, 28, slbl, slot_pct, s.theme);
   }
 
   /* Card 3: GitHub Release Updates */

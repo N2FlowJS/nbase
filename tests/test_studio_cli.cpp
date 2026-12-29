@@ -597,6 +597,14 @@ static void test_compute_overview_rates() {
   st.total_slots = 200ULL;
   nbase_studio_cli::compute_overview_rates(st, cache_pct, slot_pct);
   CHECK(slot_pct == 100.0);
+
+  st.hnsw_active_nodes = 1234ULL;
+  st.hnsw_deleted_nodes = 7ULL;
+  st.cache_capacity = 512U;
+  const auto kv = nbase_studio_cli::format_overview_kv(st);
+  CHECK(kv.hnsw_nodes == "1234");
+  CHECK(kv.hnsw_deleted == "7");
+  CHECK(kv.cache_capacity == "512");
 }
 
 int main() {

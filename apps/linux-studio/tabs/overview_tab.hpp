@@ -61,13 +61,10 @@ inline void refresh(State &s) {
   gtk_label_set_text(GTK_LABEL(s.ov_stat_val[3]), vbuf);
   gtk_label_set_text(GTK_LABEL(s.ov_stat_sub[3]), sbuf);
 
-  char lbuf[48];
-  std::snprintf(lbuf, sizeof(lbuf), "%llu", static_cast<unsigned long long>(st.hnsw_active_nodes));
-  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[0]), lbuf);
-  std::snprintf(lbuf, sizeof(lbuf), "%llu", static_cast<unsigned long long>(st.hnsw_deleted_nodes));
-  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[1]), lbuf);
-  std::snprintf(lbuf, sizeof(lbuf), "%u", st.cache_capacity);
-  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[2]), lbuf);
+  const auto kv = nbase_studio_cli::format_overview_kv(st);
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[0]), kv.hnsw_nodes.c_str());
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[1]), kv.hnsw_deleted.c_str());
+  gtk_label_set_text(GTK_LABEL(s.ov_lat_val[2]), kv.cache_capacity.c_str());
 
   double hit_pct = 0.0;
   double slot_pct = 0.0;
@@ -255,15 +252,7 @@ inline GtkWidget *build(State &s) {
   gtk_grid_set_column_homogeneous(GTK_GRID(lat_grid), TRUE);
   const char *lat_labels[3] = {"HNSW NODES", "HNSW DELETED", "CACHE CAPACITY"};
   for (int i = 0; i < 3; i++) {
-    GtkWidget *lb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    ui::add_class(lb, "nb-lat-box");
-    GtkWidget *ll = gtk_label_new(lat_labels[i]);
-    ui::add_class(ll, "nb-stat-label");
-    s.ov_lat_val[i] = gtk_label_new("—");
-    ui::add_class(s.ov_lat_val[i], "nb-kv-val");
-    gtk_box_pack_start(GTK_BOX(lb), ll, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(lb), s.ov_lat_val[i], FALSE, FALSE, 0);
-    gtk_grid_attach(GTK_GRID(lat_grid), lb, i, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(lat_grid), ui::make_kv_item(lat_labels[i], "—", &s.ov_lat_val[i]), i, 0, 1, 1);
   }
   gtk_box_pack_start(GTK_BOX(card1), lat_grid, FALSE, FALSE, 0);
 
