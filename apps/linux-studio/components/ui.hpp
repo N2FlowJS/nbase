@@ -364,17 +364,38 @@ inline void copy_to_clipboard(const std::string &text) {
   }
 }
 
+inline void on_dialog_copy_code(GtkButton *btn, gpointer) {
+  const char *txt = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "nbase-copy-text")) : nullptr;
+  if (txt) {
+    copy_to_clipboard(txt);
+    gtk_button_set_label(btn, "Copied!");
+  }
+}
+
 inline void show_info_dialog(GtkWidget *parent, const char *title, const std::string &body) {
   GtkWidget *dlg = gtk_dialog_new_with_buttons(
       title, parent ? GTK_WINDOW(parent) : nullptr,
       static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
       "_Close", GTK_RESPONSE_CLOSE, nullptr);
-  gtk_window_set_default_size(GTK_WINDOW(dlg), 620, 340);
+  gtk_window_set_default_size(GTK_WINDOW(dlg), 660, 400);
   GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
+  gtk_widget_set_hexpand(scroll, TRUE);
   gtk_widget_set_vexpand(scroll, TRUE);
+#ifdef NBASE_HAS_NUI
+  GtkWidget *copy_btn = make_button("Copy");
+  g_object_set_data_full(G_OBJECT(copy_btn), "nbase-copy-text", g_strdup(body.c_str()), g_free);
+  g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_dialog_copy_code), nullptr);
+  GtkWidget *tv = nullptr;
+  GtkWidget *block = nui::gtk3::make_code_block(title, body.c_str(), copy_btn, &tv);
+  if (tv) {
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+  }
+  gtk_container_add(GTK_CONTAINER(scroll), block);
+#else
   GtkWidget *tv = gtk_text_view_new();
   gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
+  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
   gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
   gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 10);
   gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 10);
@@ -383,6 +404,7 @@ inline void show_info_dialog(GtkWidget *parent, const char *title, const std::st
   add_class(tv, "nb-mono");
   gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), body.c_str(), -1);
   gtk_container_add(GTK_CONTAINER(scroll), tv);
+#endif
   gtk_box_pack_start(GTK_BOX(content), scroll, TRUE, TRUE, 6);
   gtk_widget_show_all(dlg);
   gtk_dialog_run(GTK_DIALOG(dlg));

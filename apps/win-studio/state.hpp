@@ -106,6 +106,8 @@ struct State {
   HWND vec_detail = nullptr;
   uint64_t vec_offset = 0ULL;
   uint64_t vec_total = 0ULL;
+  bool vec_has_items = true;
+  bool vec_lookup_missing = false;
 
   /* Overview */
   HWND ov_stats = nullptr;

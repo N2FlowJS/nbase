@@ -197,31 +197,11 @@ inline void on_inspect(GtkWidget *, gpointer data) {
   std::string title, body, err;
   if (!nbase_studio_cli::inspect_collection_ui(
           s->data_dir, cname, s->active_collection, s->db, 20U, title, body, err)) {
-    s->set_status(err.empty() ? "Failed to inspect collection." : err.c_str());
+    s->set_status(err.empty() ? "Failed to inspect collection." : err.c_str(), "err");
     return;
   }
-  GtkWidget *dlg = gtk_dialog_new_with_buttons(
-      title.c_str(),
-      GTK_WINDOW(s->window),
-      GTK_DIALOG_MODAL,
-      "_Close", GTK_RESPONSE_CLOSE,
-      nullptr);
-  gtk_window_set_default_size(GTK_WINDOW(dlg), 680, 420);
-  GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
-  GtkWidget *sw = gtk_scrolled_window_new(nullptr, nullptr);
-  gtk_widget_set_hexpand(sw, TRUE);
-  gtk_widget_set_vexpand(sw, TRUE);
-  GtkWidget *tv = gtk_text_view_new();
-  gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
-  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
-  ui::add_class(tv, "nb-mono");
-  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), body.c_str(), -1);
-  gtk_container_add(GTK_CONTAINER(sw), tv);
-  gtk_box_pack_start(GTK_BOX(content), sw, TRUE, TRUE, 8);
-  gtk_widget_show_all(dlg);
-  gtk_dialog_run(GTK_DIALOG(dlg));
-  gtk_widget_destroy(dlg);
-  s->set_status(("Inspected collection '" + cname + "'.").c_str());
+  ui::show_info_dialog(s->window, title.c_str(), body);
+  s->set_status(("Inspected collection '" + cname + "'.").c_str(), "ok");
 }
 
 inline void on_export(GtkWidget *, gpointer data) {

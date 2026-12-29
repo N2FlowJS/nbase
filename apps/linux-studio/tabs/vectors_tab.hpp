@@ -140,9 +140,18 @@ inline void clear_list(State &s) {
   s.vec_ids.clear();
 }
 
+inline void update_placeholder(State &s, bool lookup_missing) {
+  if (!s.vec_list) return;
+  const auto ec = nbase_studio_cli::vectors_empty_state_copy(lookup_missing);
+  gtk_list_box_set_placeholder(
+      GTK_LIST_BOX(s.vec_list),
+      ui::make_empty_state(ec.title, ec.description));
+}
+
 inline void refresh_list(State &s) {
   if (!s.db || !s.vec_list) return;
   clear_list(s);
+  update_placeholder(s, false);
 
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
@@ -218,16 +227,18 @@ inline void on_lookup(GtkWidget *, gpointer data) {
   if (!s->db || nbase_stats(s->db, &st) != NBASE_OK) return;
   clear_list(*s);
   if (!nbase_contains(s->db, id)) {
+    update_placeholder(*s, true);
     std::string miss = "Vector #" + std::to_string(id) + " not found.";
-    s->set_status(miss.c_str());
+    s->set_status(miss.c_str(), "err");
     return;
   }
+  update_placeholder(*s, false);
   add_vector_card(*s, id, st.dim);
   s->vec_ids.push_back(id);
   gtk_widget_show_all(s->vec_list);
   char smsg[96];
   std::snprintf(smsg, sizeof(smsg), "Found vector #%llu.", static_cast<unsigned long long>(id));
-  s->set_status(smsg);
+  s->set_status(smsg, "ok");
 }
 
 inline void on_copy(GtkWidget *, gpointer data) {
@@ -238,7 +249,7 @@ inline void on_copy(GtkWidget *, gpointer data) {
     return;
   }
   ui::copy_to_clipboard(build_detail_text(*s, std::strtoull(txt, nullptr, 10)));
-  s->set_status("Copied vector details to clipboard.");
+  s->set_status("Copied vector details to clipboard.", "ok");
 }
 
 inline void on_delete(GtkWidget *, gpointer data) {
@@ -303,6 +314,7 @@ inline GtkWidget *build(State &s) {
   gtk_widget_set_size_request(scroll, -1, 240);
   s.vec_list = gtk_list_box_new();
   gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(s.vec_list), FALSE);
+  update_placeholder(s, false);
   g_signal_connect(s.vec_list, "row-selected", G_CALLBACK(on_row_selected), &s);
   g_signal_connect(s.vec_list, "row-activated", G_CALLBACK(on_row_activated), &s);
   gtk_container_add(GTK_CONTAINER(scroll), s.vec_list);

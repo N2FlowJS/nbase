@@ -1356,6 +1356,15 @@ inline EmptyStateCopy search_empty_state_copy(bool has_query) {
           "Run a BM25 full-text, Vector, or Hybrid query above to inspect matching records."};
 }
 
+inline EmptyStateCopy vectors_empty_state_copy(bool lookup_missing) {
+  if (lookup_missing) {
+    return {"Vector Not Found",
+            "No vector matches that uint64 ID in the active collection."};
+  }
+  return {"No Vectors Stored",
+          "Insert embeddings via the HTTP API, CLI, or MCP server, then click Refresh."};
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

@@ -119,7 +119,11 @@ inline void paint_main(HWND hwnd) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
-    if (g_state.active_tab == 3 && g_state.srch_items.empty()) {
+    if (g_state.active_tab == 2 && !g_state.vec_has_items) {
+      const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
+      RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
+      ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+    } else if (g_state.active_tab == 3 && g_state.srch_items.empty()) {
       const auto ec = nbase_studio_cli::search_empty_state_copy(g_state.srch_ran);
       RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
       ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);

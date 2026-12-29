@@ -620,6 +620,13 @@ static void test_status_tone_helpers() {
   CHECK(idle.description != nullptr && idle.description[0] != '\0');
   CHECK(miss.title != nullptr && std::string(miss.title).find("No Matching") != std::string::npos);
   CHECK(miss.description != nullptr && miss.description[0] != '\0');
+
+  const nbase_studio_cli::EmptyStateCopy vempty = nbase_studio_cli::vectors_empty_state_copy(false);
+  const nbase_studio_cli::EmptyStateCopy vmiss = nbase_studio_cli::vectors_empty_state_copy(true);
+  CHECK(vempty.title != nullptr && std::string(vempty.title).find("No Vectors") != std::string::npos);
+  CHECK(vempty.description != nullptr && vempty.description[0] != '\0');
+  CHECK(vmiss.title != nullptr && std::string(vmiss.title).find("Not Found") != std::string::npos);
+  CHECK(vmiss.description != nullptr && vmiss.description[0] != '\0');
 }
 
 int main() {

@@ -23,11 +23,23 @@ inline void inspect_id(State &s, uint64_t id) {
   if (nbase_stats(s.db, &st) != NBASE_OK) return;
 
   if (!nbase_contains(s.db, id)) {
+    s.vec_has_items = false;
+    s.vec_lookup_missing = true;
+    if (s.vec_list) ShowWindow(s.vec_list, SW_HIDE);
+    if (s.vec_detail) ShowWindow(s.vec_detail, SW_HIDE);
+    if (s.hwnd_main) {
+      RECT erc = {36, 254, 920, 460};
+      InvalidateRect(s.hwnd_main, &erc, FALSE);
+    }
     std::string miss = "Vector #" + std::to_string(id) + " not found.";
     SetWindowTextW(s.vec_detail, engine::utf8_to_wide(miss).c_str());
-    s.set_status(miss.c_str());
+    s.set_status(miss.c_str(), "err");
     return;
   }
+  s.vec_has_items = true;
+  s.vec_lookup_missing = false;
+  if (s.vec_list) ShowWindow(s.vec_list, SW_SHOW);
+  if (s.vec_detail) ShowWindow(s.vec_detail, SW_SHOW);
 
   std::string out;
   char hdr[128];
@@ -87,16 +99,24 @@ inline void refresh_list(State &s) {
     return;
   }
   s.vec_total = total;
+  s.vec_lookup_missing = false;
+  s.vec_has_items = (count > 0U);
+  if (s.vec_list) ShowWindow(s.vec_list, s.vec_has_items ? SW_SHOW : SW_HIDE);
+  if (s.vec_detail) ShowWindow(s.vec_detail, s.vec_has_items ? SW_SHOW : SW_HIDE);
   for (uint32_t i = 0U; i < count; i++) {
     char row[48];
     std::snprintf(row, sizeof(row), "%llu", static_cast<unsigned long long>(ids[i]));
     SendMessageA(s.vec_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
   }
+  if (!s.vec_has_items && s.hwnd_main) {
+    RECT erc = {36, 254, 920, 460};
+    InvalidateRect(s.hwnd_main, &erc, FALSE);
+  }
   char smsg[128];
   std::snprintf(smsg, sizeof(smsg), "Showing %u IDs (offset %llu / total %llu).",
                 count, static_cast<unsigned long long>(s.vec_offset),
                 static_cast<unsigned long long>(total));
-  s.set_status(smsg);
+  s.set_status(smsg, "neutral");
 }
 
 inline void build(State &s, HINSTANCE hInst) {
