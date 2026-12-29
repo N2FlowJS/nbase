@@ -309,6 +309,22 @@ static void test_cli_table_workflow(const char *cli) {
   snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" '{\"role\":\"member\",\"score\":50}'", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
 
+  /* CAS --if-match and --atomic-inc counters + validation rejections */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" '{\"tag\":\"v2\"}' --if-match '{\"score\":50}' --atomic-inc '{\"score\":7}'", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"score\":57") != NULL && strstr(out, "\"tag\":\"v2\"") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" '{\"tag\":\"v3\"}' --if-match '{\"score\":50}' 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" --if-match '{\"a\":1,\"b\":2}' 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "Invalid --if-match") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:bob\" --atomic-inc '{\"tag\":\"bad\"}' 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  CHECK(strstr(out, "Invalid --atomic-inc") != NULL);
+
   /* Get, query (filter/sort_by/desc/limit), stats, checkpoint */
   snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" \"user:alice\"", cli, dir);
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);

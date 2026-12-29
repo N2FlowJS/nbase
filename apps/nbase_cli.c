@@ -119,7 +119,7 @@ static void print_usage(const char *prog) {
       "  import <dir> <file.ndjson|-> [--upsert] [--threads <T>]\n"
       "  export <dir> [file.ndjson|-] [--ids <id1,id2,...>] [--filter <json>] [--include-vectors|--no-vectors] [--include-meta|--no-meta] [--include-text|--no-text]\n"
       "  table-init <dir>\n"
-      "  table-upsert <dir> <pk> [<json-fields>] [--ttl <sec>] [--if-absent] [--replace]\n"
+      "  table-upsert <dir> <pk> [<json-fields>] [--ttl <sec>] [--if-absent] [--if-match <json>] [--atomic-inc <json>] [--replace]\n"
       "  table-get <dir> <pk>\n"
       "  table-delete <dir> <pk>\n"
       "  table-query <dir> [--filter <json>] [--sort-by <key>] [--desc] [--limit <N>] [--offset <M>]\n"
@@ -4968,6 +4968,8 @@ int main(int argc, char **argv) {
     memset(&opts, 0, sizeof(opts));
     opts.ttl_sec = -1LL;
     const char *fields_json = NULL;
+    const char *if_match_json = NULL;
+    const char *atomic_inc_json = NULL;
     for (int i = 4; i < argc; i++) {
       if (strcmp(argv[i], "--ttl") == 0) {
         if (i + 1 >= argc || !cli_parse_i64(argv[++i], &opts.ttl_sec) || opts.ttl_sec < -1LL) {
@@ -4976,6 +4978,18 @@ int main(int argc, char **argv) {
         }
       } else if (strcmp(argv[i], "--if-absent") == 0) {
         opts.if_absent = true;
+      } else if (strcmp(argv[i], "--if-match") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Invalid --if-match (expected single-field JSON object)\n");
+          return 1;
+        }
+        if_match_json = argv[++i];
+      } else if (strcmp(argv[i], "--atomic-inc") == 0) {
+        if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+          fprintf(stderr, "Invalid --atomic-inc (expected JSON object of numeric fields)\n");
+          return 1;
+        }
+        atomic_inc_json = argv[++i];
       } else if (strcmp(argv[i], "--replace") == 0) {
         opts.replace_all = true;
       } else if (argv[i][0] != '-' && !fields_json) {
@@ -4985,22 +4999,64 @@ int main(int argc, char **argv) {
         return 1;
       }
     }
-    nbase_json_t *jroot = NULL;
-    nbase_meta_field_t *fields = NULL;
-    uint32_t fcnt = 0U;
-    if (fields_json) {
-      if (nbase_json_parse(fields_json, strlen(fields_json), &jroot) != NBASE_OK ||
-          !jroot || cli_parse_meta_obj(jroot, &fields, &fcnt) != NBASE_OK) {
-        nbase_json_free(jroot);
-        fprintf(stderr, "Invalid fields JSON object\n");
-        return 1;
+    nbase_json_t *jroot = NULL, *im_root = NULL, *inc_root = NULL;
+    nbase_meta_field_t *fields = NULL, *im_fields = NULL, *inc_fields = NULL;
+    uint32_t fcnt = 0U, im_cnt = 0U, inc_cnt = 0U;
+    bool parse_ok = true;
+    if (fields_json &&
+        (nbase_json_parse(fields_json, strlen(fields_json), &jroot) != NBASE_OK ||
+         !jroot || cli_parse_meta_obj(jroot, &fields, &fcnt) != NBASE_OK)) {
+      fprintf(stderr, "Invalid fields JSON object\n");
+      parse_ok = false;
+    }
+    if (parse_ok && if_match_json) {
+      if (nbase_json_parse(if_match_json, strlen(if_match_json), &im_root) != NBASE_OK ||
+          !im_root || cli_parse_meta_obj(im_root, &im_fields, &im_cnt) != NBASE_OK ||
+          im_cnt != 1U || !im_fields || !im_fields[0].key || im_fields[0].key[0] == '\0') {
+        fprintf(stderr, "Invalid --if-match (expected single-field JSON object)\n");
+        parse_ok = false;
+      } else {
+        opts.if_match_key = im_fields[0].key;
+        opts.if_match_val = im_fields[0].value;
       }
+    }
+    if (parse_ok && atomic_inc_json) {
+      if (nbase_json_parse(atomic_inc_json, strlen(atomic_inc_json), &inc_root) != NBASE_OK ||
+          !inc_root || cli_parse_meta_obj(inc_root, &inc_fields, &inc_cnt) != NBASE_OK ||
+          inc_cnt == 0U || !inc_fields) {
+        fprintf(stderr, "Invalid --atomic-inc (expected JSON object of numeric fields)\n");
+        parse_ok = false;
+      } else {
+        for (uint32_t k = 0U; k < inc_cnt; k++) {
+          if (inc_fields[k].value.type != NBASE_META_INT64 &&
+              inc_fields[k].value.type != NBASE_META_DOUBLE) {
+            fprintf(stderr, "Invalid --atomic-inc (values must be numeric)\n");
+            parse_ok = false;
+            break;
+          }
+        }
+        opts.inc_fields = inc_fields;
+        opts.inc_count = inc_cnt;
+      }
+    }
+    if (!parse_ok) {
+      free(fields);
+      free(im_fields);
+      free(inc_fields);
+      nbase_json_free(jroot);
+      nbase_json_free(im_root);
+      nbase_json_free(inc_root);
+      return 1;
     }
     nbase_rel_table_t *tbl = NULL;
     nbase_status_t st = nbase_rel_table_open(dir, &tbl);
     if (st != NBASE_OK || !tbl) {
       free(fields);
+      free(im_fields);
+      free(inc_fields);
       nbase_json_free(jroot);
+      nbase_json_free(im_root);
+      nbase_json_free(inc_root);
       fprintf(stderr, "table-upsert failed: %s\n", nbase_strerror(st));
       return 1;
     }
@@ -5008,7 +5064,11 @@ int main(int argc, char **argv) {
     bool created = false;
     st = nbase_rel_table_upsert(tbl, pk, fields, fcnt, &opts, now_ms, &created);
     free(fields);
+    free(im_fields);
+    free(inc_fields);
     nbase_json_free(jroot);
+    nbase_json_free(im_root);
+    nbase_json_free(inc_root);
     if (st != NBASE_OK) {
       fprintf(stderr, "table-upsert failed: %s\n", nbase_strerror(st));
       nbase_rel_table_close(tbl);
