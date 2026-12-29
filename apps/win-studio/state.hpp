@@ -77,6 +77,11 @@ struct SearchResultItem {
   std::wstring meta;
 };
 
+struct VectorListEntry {
+  uint64_t id = 0ULL;
+  nbase_studio_cli::VectorListItemCopy copy;
+};
+
 struct State {
   nbase_db_t *db = nullptr;
   nbase_http_server_t *srv = nullptr;
@@ -111,6 +116,7 @@ struct State {
   uint32_t vec_count = 0U;
   bool vec_has_items = true;
   bool vec_lookup_missing = false;
+  std::vector<VectorListEntry> vec_items;
 
   /* Overview */
   HWND ov_stats = nullptr;

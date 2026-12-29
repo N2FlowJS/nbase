@@ -15,6 +15,7 @@
 namespace win_studio::tabs::vectors {
 
 static constexpr uint32_t PAGE_SIZE = 25U;
+static constexpr int ITEM_HEIGHT = 48;
 
 inline void inspect_id(State &s, uint64_t id) {
   if (!s.db || !s.vec_detail) return;
@@ -91,6 +92,11 @@ inline void inspect_id(State &s, uint64_t id) {
 inline void refresh_list(State &s) {
   if (!s.db || !s.vec_list) return;
   SendMessageA(s.vec_list, LB_RESETCONTENT, 0, 0);
+  s.vec_items.clear();
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  if (nbase_stats(s.db, &st) != NBASE_OK) return;
+
   uint64_t ids[PAGE_SIZE] = {0};
   uint32_t count = 0U;
   uint64_t total = 0U;
@@ -104,9 +110,32 @@ inline void refresh_list(State &s) {
   s.vec_has_items = (count > 0U);
   if (s.vec_list) ShowWindow(s.vec_list, s.vec_has_items ? SW_SHOW : SW_HIDE);
   if (s.vec_detail) ShowWindow(s.vec_detail, s.vec_has_items ? SW_SHOW : SW_HIDE);
+  std::vector<float> vec;
+  if (st.dim > 0U && st.dim <= 65536U) vec.resize(st.dim, 0.0f);
   for (uint32_t i = 0U; i < count; i++) {
+    const uint64_t id = ids[i];
+    const float *vec_ptr = nullptr;
+    if (!vec.empty() && nbase_get(s.db, id, vec.data(), st.dim) == NBASE_OK) {
+      vec_ptr = vec.data();
+    }
+    char tbuf[512] = {0};
+    size_t tlen = 0U;
+    std::string tstr;
+    if (nbase_get_text(s.db, id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+      tstr.assign(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
+    }
+    std::string meta_line;
+    (void)nbase_foreach_meta(s.db, id, engine::meta_iter_cb, &meta_line);
+
+    VectorListEntry entry;
+    entry.id = id;
+    entry.copy = nbase_studio_cli::format_vector_list_item(
+        id, st.dim, vec_ptr, tstr.empty() ? nullptr : tstr.c_str(),
+        meta_line.empty() ? nullptr : meta_line.c_str());
+    s.vec_items.push_back(std::move(entry));
+
     char row[48];
-    std::snprintf(row, sizeof(row), "%llu", static_cast<unsigned long long>(ids[i]));
+    std::snprintf(row, sizeof(row), "%llu", static_cast<unsigned long long>(id));
     SendMessageA(s.vec_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
   }
   const auto pg = nbase_studio_cli::format_studio_pagination(
@@ -133,8 +162,13 @@ inline void build(State &s, HINSTANCE hInst) {
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_LOOKUP, "Lookup ID", 226, 222, 92, 26, s.theme.font_bold));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_COPY, "Copy Detail", 630, 222, 106, 26, s.theme.font_ui));
 
-  s.vec_list = s.vec_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 258, 220, 170, s.theme.font_mono, LBS_NOTIFY, ID_VEC_LIST));
-  s.vec_detail = s.vec_group.add(ui::make_edit(s.hwnd_main, hInst, "", 272, 258, 464, 170, s.theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
+  s.vec_list = s.vec_group.add(
+      ui::make_listbox(s.hwnd_main, hInst, 40, 258, 286, 170, s.theme.font_ui,
+                       LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY, ID_VEC_LIST));
+  if (s.vec_list) {
+    SendMessageA(s.vec_list, LB_SETITEMHEIGHT, 0, ITEM_HEIGHT);
+  }
+  s.vec_detail = s.vec_group.add(ui::make_edit(s.hwnd_main, hInst, "", 336, 258, 400, 170, s.theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
 
   s.vec_prev_btn = s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_PREV, "Prev", 602, 437, 62, 26, s.theme.font_ui));
   s.vec_next_btn = s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_NEXT, "Next", 670, 437, 66, 26, s.theme.font_ui));
@@ -142,10 +176,32 @@ inline void build(State &s, HINSTANCE hInst) {
   EnableWindow(s.vec_next_btn, FALSE);
 }
 
+inline void draw_item(State &s, const DRAWITEMSTRUCT *dis) {
+  if (!dis || dis->itemID == static_cast<UINT>(-1)) return;
+  HDC hdc = dis->hDC;
+  RECT rc = dis->rcItem;
+  FillRect(hdc, &rc, s.theme.br_white);
+  if (dis->itemID >= s.vec_items.size()) return;
+  const auto &copy = s.vec_items[dis->itemID].copy;
+  const bool selected = (dis->itemState & ODS_SELECTED) != 0;
+  RECT card = {rc.left + 4, rc.top + 3, rc.right - 4, rc.bottom - 3};
+  ui::draw_list_item(
+      hdc,
+      card,
+      copy.title.c_str(),
+      copy.subtitle.c_str(),
+      copy.badge.empty() ? nullptr : copy.badge.c_str(),
+      "neutral",
+      s.theme,
+      selected);
+}
+
 inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
   if (id == ID_VEC_LIST && notify_code == LBN_SELCHANGE) {
     int sel = static_cast<int>(SendMessageA(s.vec_list, LB_GETCURSEL, 0, 0));
-    if (sel >= 0) {
+    if (sel >= 0 && static_cast<size_t>(sel) < s.vec_items.size()) {
+      inspect_id(s, s.vec_items[static_cast<size_t>(sel)].id);
+    } else if (sel >= 0) {
       char buf[48] = {0};
       SendMessageA(s.vec_list, LB_GETTEXT, sel, reinterpret_cast<LPARAM>(buf));
       uint64_t vid = std::strtoull(buf, nullptr, 10);

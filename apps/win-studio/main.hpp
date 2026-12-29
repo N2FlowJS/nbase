@@ -219,12 +219,20 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         mis->itemHeight = tabs::search::ITEM_HEIGHT;
         return TRUE;
       }
+      if (mis->CtlID == ID_VEC_LIST) {
+        mis->itemHeight = tabs::vectors::ITEM_HEIGHT;
+        return TRUE;
+      }
       break;
     }
     case WM_DRAWITEM: {
       const DRAWITEMSTRUCT *dis = reinterpret_cast<const DRAWITEMSTRUCT *>(lParam);
       if (dis->CtlID == ID_SRCH_LIST) {
         tabs::search::draw_item(g_state, dis);
+        return TRUE;
+      }
+      if (dis->CtlID == ID_VEC_LIST) {
+        tabs::vectors::draw_item(g_state, dis);
         return TRUE;
       }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);

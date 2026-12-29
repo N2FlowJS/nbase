@@ -806,6 +806,26 @@ static void test_confirm_copy_helpers() {
   CHECK(std::strcmp(dv.confirm_label, "Delete") == 0);
 }
 
+static void test_format_vector_list_item() {
+  const float vals[5] = {0.1f, 0.2f, 0.3f, 0.4f, 0.5f};
+  const auto full = nbase_studio_cli::format_vector_list_item(
+      99ULL, 5U, vals, "hello\nworld", "tag=docs");
+  CHECK(full.title == "#99  \xE2\x80\x94  hello world");
+  CHECK(full.subtitle == "tag=docs");
+  CHECK(full.badge.find("[0.100, 0.200, 0.300, 0.400") != std::string::npos);
+  CHECK(full.badge.find("\xE2\x80\xA6]") != std::string::npos);
+
+  const float vals2[2] = {1.0f, -2.5f};
+  const auto small = nbase_studio_cli::format_vector_list_item(
+      7ULL, 2U, vals2, nullptr, nullptr);
+  CHECK(small.title == "#7");
+  CHECK(small.subtitle.find("(no metadata)") != std::string::npos);
+  CHECK(small.badge == "[1.000, -2.500]");
+
+  const auto empty = nbase_studio_cli::format_vector_list_item(1ULL, 0U, nullptr, "", "");
+  CHECK(empty.badge.empty());
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -828,6 +848,7 @@ int main() {
   test_format_search_result_list_item();
   test_format_studio_pagination();
   test_confirm_copy_helpers();
+  test_format_vector_list_item();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

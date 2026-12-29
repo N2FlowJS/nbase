@@ -1712,6 +1712,46 @@ inline StudioConfirmCopy confirm_delete_vector_copy(uint64_t id) {
       "Delete"};
 }
 
+struct VectorListItemCopy {
+  std::string title;
+  std::string subtitle;
+  std::string badge;
+};
+
+inline VectorListItemCopy format_vector_list_item(
+    uint64_t id,
+    uint32_t dim,
+    const float *vec,
+    const char *text,
+    const char *meta) {
+  VectorListItemCopy out;
+  out.title = "#" + std::to_string(static_cast<unsigned long long>(id));
+  if (text && text[0] != '\0') {
+    std::string clean(text);
+    for (char &c : clean) {
+      if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+    }
+    if (clean.size() > 120U) clean.resize(120U);
+    out.title += "  \xE2\x80\x94  ";
+    out.title += clean;
+  }
+  out.subtitle = (meta && meta[0] != '\0')
+                     ? std::string(meta)
+                     : std::string("(no metadata) \xE2\x80\x94 double-click to inspect");
+  if (dim > 0U && vec) {
+    out.badge = "[";
+    const uint32_t show = (dim < 4U) ? dim : 4U;
+    for (uint32_t i = 0U; i < show; i++) {
+      char fbuf[24];
+      std::snprintf(fbuf, sizeof(fbuf), "%s%.3f", i == 0U ? "" : ", ", static_cast<double>(vec[i]));
+      out.badge += fbuf;
+    }
+    if (dim > show) out.badge += ", \xE2\x80\xA6";
+    out.badge += "]";
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

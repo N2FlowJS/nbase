@@ -64,40 +64,33 @@ inline std::string build_detail_text(State &s, uint64_t id) {
 }
 
 inline void add_vector_card(State &s, uint64_t id, uint32_t dim) {
-  std::string title = "#" + std::to_string(static_cast<unsigned long long>(id));
-  std::string badge_pv;
+  std::vector<float> vec;
+  const float *vec_ptr = nullptr;
   if (dim > 0U && dim <= 65536U) {
-    std::vector<float> vec(dim, 0.0f);
+    vec.assign(dim, 0.0f);
     if (nbase_get(s.db, id, vec.data(), dim) == NBASE_OK) {
-      badge_pv = "[";
-      uint32_t show = dim < 4U ? dim : 4U;
-      for (uint32_t i = 0U; i < show; i++) {
-        char fbuf[24];
-        std::snprintf(fbuf, sizeof(fbuf), "%s%.3f", i == 0U ? "" : ", ", vec[i]);
-        badge_pv += fbuf;
-      }
-      if (dim > show) badge_pv += ", \xE2\x80\xA6";
-      badge_pv += "]";
+      vec_ptr = vec.data();
     }
   }
 
   char tbuf[1024] = {0};
   size_t tlen = 0U;
+  std::string tstr;
   if (nbase_get_text(s.db, id, tbuf, sizeof(tbuf) - 1U, &tlen) == NBASE_OK && tlen > 0U) {
-    std::string tstr(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
-    for (char &c : tstr) {
-      if (c == '\r' || c == '\n' || c == '\t') c = ' ';
-    }
-    title += "  \xE2\x80\x94  " + tstr;
+    tstr.assign(tbuf, tlen < sizeof(tbuf) - 1U ? tlen : sizeof(tbuf) - 1U);
   }
 
   std::string meta_line;
-  if (nbase_foreach_meta(s.db, id, engine::meta_iter_cb, &meta_line) != NBASE_OK || meta_line.empty()) {
-    meta_line = "(no metadata) \xE2\x80\x94 double-click to inspect";
-  }
+  (void)nbase_foreach_meta(s.db, id, engine::meta_iter_cb, &meta_line);
 
+  const auto item = nbase_studio_cli::format_vector_list_item(
+      id, dim, vec_ptr, tstr.empty() ? nullptr : tstr.c_str(), meta_line.empty() ? nullptr : meta_line.c_str());
   GtkWidget *card = ui::make_list_item(
-      title.c_str(), meta_line.c_str(), badge_pv.empty() ? nullptr : badge_pv.c_str(), "neutral", false);
+      item.title.c_str(),
+      item.subtitle.c_str(),
+      item.badge.empty() ? nullptr : item.badge.c_str(),
+      "neutral",
+      false);
   gtk_list_box_insert(GTK_LIST_BOX(s.vec_list), card, -1);
 }
 
