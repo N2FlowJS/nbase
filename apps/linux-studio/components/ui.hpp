@@ -313,12 +313,21 @@ inline GtkWidget *make_card(const char *title, GtkWidget *header_right = nullptr
 
 inline GtkWidget *make_button(const char *label, bool primary = false) {
 #ifdef NBASE_HAS_NUI
-  GtkWidget *btn = primary ? nui::gtk3::make_primary_button(label)
-                           : nui::gtk3::make_secondary_button(label);
+  GtkWidget *btn = nui::gtk3::make_button(label, primary ? NUI_BTN_PRIMARY : NUI_BTN_SECONDARY);
 #else
   GtkWidget *btn = gtk_button_new_with_label(label);
 #endif
   add_class(btn, primary ? "nb-btn-primary" : "nb-btn");
+  return btn;
+}
+
+inline GtkWidget *make_danger_button(const char *label) {
+#ifdef NBASE_HAS_NUI
+  GtkWidget *btn = nui::gtk3::make_button(label, NUI_BTN_DANGER);
+#else
+  GtkWidget *btn = gtk_button_new_with_label(label);
+#endif
+  add_class(btn, "nb-btn");
   return btn;
 }
 

@@ -244,7 +244,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *btn_ckpt = ui::make_button("Checkpoint");
   GtkWidget *btn_comp = ui::make_button("Compact");
   GtkWidget *btn_reb = ui::make_button("Rebuild HNSW");
-  GtkWidget *btn_clr = ui::make_button("Clear Cache");
+  GtkWidget *btn_clr = ui::make_danger_button("Clear Cache");
   g_signal_connect(btn_save, "clicked", G_CALLBACK(on_save), &s);
   g_signal_connect(btn_ckpt, "clicked", G_CALLBACK(on_checkpoint), &s);
   g_signal_connect(btn_comp, "clicked", G_CALLBACK(on_compact), &s);

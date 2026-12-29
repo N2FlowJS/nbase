@@ -283,7 +283,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *btn_prev = ui::make_button("Prev");
   GtkWidget *btn_next = ui::make_button("Next");
   GtkWidget *btn_ref = ui::make_button("Refresh");
-  GtkWidget *btn_del = ui::make_button("Delete ID");
+  GtkWidget *btn_del = ui::make_danger_button("Delete ID");
   g_signal_connect(btn_prev, "clicked", G_CALLBACK(on_prev), &s);
   g_signal_connect(btn_next, "clicked", G_CALLBACK(on_next), &s);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);

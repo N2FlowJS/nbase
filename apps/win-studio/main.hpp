@@ -207,11 +207,18 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         ui::draw_tab_button(dis, static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab, g_state.theme);
         return TRUE;
       }
+      const bool is_danger =
+          (dis->CtlID == ID_BTN_CLEAR_CACHE ||
+           dis->CtlID == ID_BTN_COL_DELETE ||
+           dis->CtlID == ID_BTN_SRCH_CLEAR ||
+           dis->CtlID == ID_BTN_CFG_EMB_DEL ||
+           dis->CtlID == ID_BTN_VEC_DELETE);
       const bool is_primary =
-          (dis->CtlID == ID_BTN_OPEN_WEB ||
-           dis->CtlID == ID_BTN_CHECK_UPDATE ||
-           dis->CtlID == ID_BTN_COL_CREATE);
-      ui::draw_owner_button(dis, is_primary, g_state.theme);
+          (!is_danger &&
+           (dis->CtlID == ID_BTN_OPEN_WEB ||
+            dis->CtlID == ID_BTN_CHECK_UPDATE ||
+            dis->CtlID == ID_BTN_COL_CREATE));
+      ui::draw_owner_button(dis, is_primary, g_state.theme, is_danger);
       return TRUE;
     }
     case WM_APP + 20: {

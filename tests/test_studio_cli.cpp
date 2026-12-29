@@ -716,6 +716,17 @@ static void test_studio_tab_meta() {
   CHECK(std::string(nbase_studio_cli::studio_tab_meta(99).name) == "overview");
 }
 
+static void test_studio_button_variant() {
+  using nbase_studio_cli::StudioButtonVariant;
+  CHECK(nbase_studio_cli::classify_studio_button_variant(false, false) == StudioButtonVariant::SECONDARY);
+  CHECK(nbase_studio_cli::classify_studio_button_variant(true, false) == StudioButtonVariant::PRIMARY);
+  CHECK(nbase_studio_cli::classify_studio_button_variant(false, true) == StudioButtonVariant::DANGER);
+  CHECK(nbase_studio_cli::classify_studio_button_variant(true, true) == StudioButtonVariant::DANGER);
+  CHECK(std::string(nbase_studio_cli::studio_button_variant_name(StudioButtonVariant::SECONDARY)) == "secondary");
+  CHECK(std::string(nbase_studio_cli::studio_button_variant_name(StudioButtonVariant::PRIMARY)) == "primary");
+  CHECK(std::string(nbase_studio_cli::studio_button_variant_name(StudioButtonVariant::DANGER)) == "danger");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -732,6 +743,7 @@ int main() {
   test_curl_quickstart();
   test_overview_alert_helpers();
   test_studio_tab_meta();
+  test_studio_button_variant();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

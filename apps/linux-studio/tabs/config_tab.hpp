@@ -245,7 +245,7 @@ inline GtkWidget *build(State &s) {
   /* Card 2: Embedding Models */
   GtkWidget *e_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *btn_etest = ui::make_button("Test");
-  GtkWidget *btn_edel = ui::make_button("Delete");
+  GtkWidget *btn_edel = ui::make_danger_button("Delete");
   GtkWidget *btn_esave = ui::make_button("Save Model", true);
   g_signal_connect(btn_etest, "clicked", G_CALLBACK(on_emb_test), &s);
   g_signal_connect(btn_edel, "clicked", G_CALLBACK(on_emb_delete), &s);

@@ -208,7 +208,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.srch_count_lbl = gtk_label_new("0 RESULTS");
   ui::add_class(s.srch_count_lbl, "nb-kv-label");
-  GtkWidget *btn_clear = ui::make_button("Clear");
+  GtkWidget *btn_clear = ui::make_danger_button("Clear");
   GtkWidget *btn_copy = ui::make_button("Copy Results");
   g_signal_connect(btn_clear, "clicked", G_CALLBACK(on_clear), &s);
   g_signal_connect(btn_copy, "clicked", G_CALLBACK(on_copy), &s);

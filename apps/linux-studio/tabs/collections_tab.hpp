@@ -313,7 +313,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *btn_exp = ui::make_button("Export NDJSON");
   GtkWidget *btn_maint = ui::make_button("Maintain");
   GtkWidget *btn_open = ui::make_button("Open Web");
-  GtkWidget *btn_del = ui::make_button("Delete Selected");
+  GtkWidget *btn_del = ui::make_danger_button("Delete Selected");
   GtkWidget *btn_ref = ui::make_button("Refresh");
   g_signal_connect(btn_switch, "clicked", G_CALLBACK(on_switch), &s);
   g_signal_connect(btn_insp, "clicked", G_CALLBACK(on_inspect), &s);
