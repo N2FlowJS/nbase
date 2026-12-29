@@ -253,13 +253,9 @@ inline void on_delete(GtkWidget *, gpointer data) {
     return;
   }
   uint64_t vid = std::strtoull(txt, nullptr, 10);
-  char prompt[128];
-  std::snprintf(prompt, sizeof(prompt), "Delete vector #%llu permanently?", static_cast<unsigned long long>(vid));
-  GtkWidget *dlg = gtk_message_dialog_new(
-      GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO, "%s", prompt);
-  gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
-  gtk_widget_destroy(dlg);
-  if (resp == GTK_RESPONSE_YES) {
+  const auto confirm = nbase_studio_cli::confirm_delete_vector_copy(vid);
+  if (ui::confirm_dialog(
+          s->window, confirm.title.c_str(), confirm.message.c_str(), confirm.confirm_label, true)) {
     nbase_status_t st = nbase_delete(s->db, vid);
     if (st == NBASE_OK) {
       refresh_list(*s);

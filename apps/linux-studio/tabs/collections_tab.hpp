@@ -287,13 +287,9 @@ inline void on_delete(GtkWidget *, gpointer data) {
     s->set_status("Cannot delete the active collection. Switch to 'default' first.");
     return;
   }
-  char prompt[160];
-  std::snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname.c_str());
-  GtkWidget *dlg = gtk_message_dialog_new(
-      GTK_WINDOW(s->window), GTK_DIALOG_MODAL, GTK_MESSAGE_WARNING, GTK_BUTTONS_YES_NO, "%s", prompt);
-  gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
-  gtk_widget_destroy(dlg);
-  if (resp == GTK_RESPONSE_YES) {
+  const auto confirm = nbase_studio_cli::confirm_delete_collection_copy(cname);
+  if (ui::confirm_dialog(
+          s->window, confirm.title.c_str(), confirm.message.c_str(), confirm.confirm_label, true)) {
     std::string dmsg;
     if (nbase_studio_cli::delete_collection_ui(
             s->data_dir, cname, s->active_collection, s->srv, dmsg)) {

@@ -1691,6 +1691,27 @@ inline StudioPageCopy format_studio_pagination(
   return p;
 }
 
+struct StudioConfirmCopy {
+  std::string title;
+  std::string message;
+  const char *confirm_label = "Delete";
+};
+
+inline StudioConfirmCopy confirm_delete_collection_copy(const std::string &name) {
+  const std::string safe = name.empty() ? std::string("collection") : name;
+  return {
+      "Delete Collection",
+      "Delete collection '" + safe + "' and all its files permanently?",
+      "Delete"};
+}
+
+inline StudioConfirmCopy confirm_delete_vector_copy(uint64_t id) {
+  return {
+      "Delete Vector",
+      "Delete vector #" + std::to_string(static_cast<unsigned long long>(id)) + " permanently?",
+      "Delete"};
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

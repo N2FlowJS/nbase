@@ -354,9 +354,9 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
       s.set_status("Cannot delete the default collection.");
       return true;
     }
-    char prompt[160];
-    std::snprintf(prompt, sizeof(prompt), "Delete collection '%s' and all its files permanently?", cname);
-    if (MessageBoxA(hwnd, prompt, "nbase Studio - Delete Collection", MB_YESNO | MB_ICONWARNING) == IDYES) {
+    const auto confirm = nbase_studio_cli::confirm_delete_collection_copy(cname);
+    const std::string full_title = "nbase Studio - " + confirm.title;
+    if (ui::confirm_dialog(hwnd, full_title.c_str(), confirm.message.c_str(), true)) {
       std::string dmsg;
       if (nbase_studio_cli::delete_collection_ui(
               s.data_dir, cname, s.active_collection, s.srv, dmsg)) {

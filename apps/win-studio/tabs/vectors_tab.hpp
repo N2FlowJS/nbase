@@ -195,9 +195,9 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
         return true;
       }
       uint64_t vid = std::strtoull(buf, nullptr, 10);
-      char prompt[128];
-      std::snprintf(prompt, sizeof(prompt), "Delete vector #%llu permanently?", static_cast<unsigned long long>(vid));
-      if (MessageBoxA(hwnd, prompt, "nbase Studio - Delete Vector", MB_YESNO | MB_ICONWARNING) == IDYES) {
+      const auto confirm = nbase_studio_cli::confirm_delete_vector_copy(vid);
+      const std::string full_title = "nbase Studio - " + confirm.title;
+      if (ui::confirm_dialog(hwnd, full_title.c_str(), confirm.message.c_str(), true)) {
         nbase_status_t st = nbase_delete(s.db, vid);
         if (st == NBASE_OK) {
           SetWindowTextW(s.vec_detail, L"");

@@ -791,6 +791,21 @@ static void test_format_studio_pagination() {
   CHECK(p3.info == "Page 3 of 3  (101-125 of 125)");
 }
 
+static void test_confirm_copy_helpers() {
+  const auto dc = nbase_studio_cli::confirm_delete_collection_copy("events");
+  CHECK(dc.title == "Delete Collection");
+  CHECK(dc.message == "Delete collection 'events' and all its files permanently?");
+  CHECK(std::strcmp(dc.confirm_label, "Delete") == 0);
+
+  const auto dc_empty = nbase_studio_cli::confirm_delete_collection_copy("");
+  CHECK(dc_empty.message.find("'collection'") != std::string::npos);
+
+  const auto dv = nbase_studio_cli::confirm_delete_vector_copy(42ULL);
+  CHECK(dv.title == "Delete Vector");
+  CHECK(dv.message == "Delete vector #42 permanently?");
+  CHECK(std::strcmp(dv.confirm_label, "Delete") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -812,6 +827,7 @@ int main() {
   test_studio_section_copy();
   test_format_search_result_list_item();
   test_format_studio_pagination();
+  test_confirm_copy_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }
