@@ -98,11 +98,8 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     case ID_BTN_CFG_COPY_CURL: {
       char tok[256] = {0};
       GetWindowTextA(s.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
-      std::string cmd = tok[0]
-                            ? (std::string("curl -sS -H \"Authorization: Bearer ") + tok + "\" " + s.url + "/stats")
-                            : (std::string("curl -sS ") + s.url + "/health");
-      ui::copy_to_clipboard(hwnd, cmd.c_str());
-      s.set_status("Copied cURL command to clipboard.");
+      ui::copy_to_clipboard(hwnd, nbase_studio_cli::build_curl_quickstart(s.url, tok).c_str());
+      s.set_status("Copied cURL command to clipboard.", "ok");
       return true;
     }
     case ID_BTN_CFG_SAVE_ENV:
@@ -123,12 +120,12 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       char tok[256] = {0};
       GetWindowTextA(s.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
       ui::copy_to_clipboard(hwnd, tok);
-      s.set_status("Copied API token to clipboard.");
+      s.set_status("Copied API token to clipboard.", "ok");
       return true;
     }
     case ID_BTN_CFG_COPY_URL:
       ui::copy_to_clipboard(hwnd, s.url);
-      s.set_status("Copied local endpoint URL to clipboard.");
+      s.set_status("Copied local endpoint URL to clipboard.", "ok");
       return true;
     case ID_BTN_CFG_OPEN_DATA:
       if (ui::open_dir(hwnd, s.data_dir.c_str())) {

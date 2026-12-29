@@ -1396,6 +1396,31 @@ inline const char *option_label_at(
   return options[index];
 }
 
+inline std::string sanitize_double_quoted_shell_arg(const std::string &in) {
+  std::string out;
+  out.reserve(in.size());
+  for (unsigned char ch : in) {
+    if (ch < 0x20U || ch == 0x7FU) continue;
+    if (ch == '"' || ch == '\\' || ch == '$' || ch == '`') {
+      out.push_back('\\');
+    }
+    out.push_back(static_cast<char>(ch));
+  }
+  return out;
+}
+
+inline std::string build_curl_quickstart(const std::string &url, const std::string &token) {
+  const std::string eff_url = url.empty() ? std::string("http://127.0.0.1:1307") : url;
+  const std::string safe_url = sanitize_double_quoted_shell_arg(eff_url);
+  if (!token.empty()) {
+    const std::string safe_tok = sanitize_double_quoted_shell_arg(token);
+    if (!safe_tok.empty()) {
+      return "curl -sS -H \"Authorization: Bearer " + safe_tok + "\" \"" + safe_url + "/stats\"";
+    }
+  }
+  return "curl -sS \"" + safe_url + "/health\"";
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

@@ -650,6 +650,18 @@ static void test_select_option_tables() {
   CHECK(std::string(nbase_studio_cli::option_label_at(metrics, n_metrics, 6)) == "hamming");
 }
 
+static void test_curl_quickstart() {
+  const std::string pub = nbase_studio_cli::build_curl_quickstart("", "");
+  CHECK(pub == "curl -sS \"http://127.0.0.1:1307/health\"");
+
+  const std::string auth = nbase_studio_cli::build_curl_quickstart("http://127.0.0.1:9999", "tok_123");
+  CHECK(auth == "curl -sS -H \"Authorization: Bearer tok_123\" \"http://127.0.0.1:9999/stats\"");
+
+  const std::string esc = nbase_studio_cli::build_curl_quickstart("http://127.0.0.1:1307", "bad\"\n$tok");
+  CHECK(esc.find('\n') == std::string::npos);
+  CHECK(esc.find("\\\"\\$tok") != std::string::npos);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -663,6 +675,7 @@ int main() {
   test_compute_overview_rates();
   test_status_tone_helpers();
   test_select_option_tables();
+  test_curl_quickstart();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

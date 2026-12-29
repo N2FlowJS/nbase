@@ -41,6 +41,18 @@ inline void refresh_emb_combos(State &s) {
   refill(s.srch_emb_combo, true);
 }
 
+inline void refresh_curl_preview(State &s) {
+  if (!s.cfg_curl_tv) return;
+  const char *tok = s.cfg_token_entry ? gtk_entry_get_text(GTK_ENTRY(s.cfg_token_entry)) : "";
+  const std::string cmd = nbase_studio_cli::build_curl_quickstart(s.url, tok ? tok : "");
+  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.cfg_curl_tv)), cmd.c_str(), -1);
+}
+
+inline void on_token_changed(GtkEditable *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  if (s) refresh_curl_preview(*s);
+}
+
 inline void on_toggle_show(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   s->show_token = !s->show_token;
@@ -52,24 +64,22 @@ inline void on_generate(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   s->api_token = engine::generate_token();
   gtk_entry_set_text(GTK_ENTRY(s->cfg_token_entry), s->api_token.c_str());
-  s->set_status("Generated new random API token (copy or save to nbase.env).");
+  refresh_curl_preview(*s);
+  s->set_status("Generated new random API token (copy or save to nbase.env).", "ok");
 }
 
 inline void on_copy_token(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   const char *tok = gtk_entry_get_text(GTK_ENTRY(s->cfg_token_entry));
   ui::copy_to_clipboard(tok ? tok : "");
-  s->set_status("Copied API token to clipboard.");
+  s->set_status("Copied API token to clipboard.", "ok");
 }
 
 inline void on_copy_curl(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   const char *tok = gtk_entry_get_text(GTK_ENTRY(s->cfg_token_entry));
-  std::string cmd = (tok && tok[0])
-                        ? (std::string("curl -sS -H \"Authorization: Bearer ") + tok + "\" " + s->url + "/stats")
-                        : (std::string("curl -sS ") + s->url + "/health");
-  ui::copy_to_clipboard(cmd);
-  s->set_status("Copied cURL command to clipboard.");
+  ui::copy_to_clipboard(nbase_studio_cli::build_curl_quickstart(s->url, tok ? tok : ""));
+  s->set_status("Copied cURL command to clipboard.", "ok");
 }
 
 inline void on_save_env(GtkWidget *, gpointer data) {
@@ -79,7 +89,7 @@ inline void on_save_env(GtkWidget *, gpointer data) {
 inline void on_copy_url(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   ui::copy_to_clipboard(s->url);
-  s->set_status("Copied local endpoint URL to clipboard.");
+  s->set_status("Copied local endpoint URL to clipboard.", "ok");
 }
 
 inline void on_open_data(GtkWidget *, gpointer data) {
@@ -213,6 +223,7 @@ inline GtkWidget *build(State &s) {
   s.cfg_show_btn = ui::make_button("Show");
   GtkWidget *btn_gen = ui::make_button("Generate");
   GtkWidget *btn_cp = ui::make_button("Copy");
+  g_signal_connect(s.cfg_token_entry, "changed", G_CALLBACK(on_token_changed), &s);
   g_signal_connect(s.cfg_show_btn, "clicked", G_CALLBACK(on_toggle_show), &s);
   g_signal_connect(btn_gen, "clicked", G_CALLBACK(on_generate), &s);
   g_signal_connect(btn_cp, "clicked", G_CALLBACK(on_copy_token), &s);
@@ -221,6 +232,14 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(tok_row), btn_gen, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(tok_row), btn_cp, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card1), tok_row, FALSE, FALSE, 0);
+  gtk_box_pack_start(
+      GTK_BOX(card1),
+      ui::make_code_block(
+          "cURL Quickstart",
+          nbase_studio_cli::build_curl_quickstart(s.url, s.api_token).c_str(),
+          nullptr,
+          &s.cfg_curl_tv),
+      FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card1, FALSE, FALSE, 0);
 
   /* Card 2: Embedding Models */
@@ -282,7 +301,7 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
 
   /* Card 4: Agent Memory & MCP Setup (Coding Agents) */
-  GtkWidget *card_mcp = ui::make_card("AGENT MEMORY & MCP SETUP (19 TOOLS)");
+  GtkWidget *card_mcp = ui::make_card("AGENT MEMORY & MCP SETUP (32 TOOLS)");
   GtkWidget *mcp_hint = gtk_label_new("Click an agent to auto-install nbase MCP directly into its config file (with .bak backup).");
   ui::add_class(mcp_hint, "nb-muted");
   gtk_label_set_line_wrap(GTK_LABEL(mcp_hint), TRUE);

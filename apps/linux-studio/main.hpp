@@ -416,6 +416,7 @@ inline int run(int argc, char **argv) {
   if (!g_state.api_token.empty() && g_state.cfg_token_entry) {
     gtk_entry_set_text(GTK_ENTRY(g_state.cfg_token_entry), g_state.api_token.c_str());
   }
+  tabs::config::refresh_curl_preview(g_state);
   g_state.emb_models = studio_emb::load_models(g_state.data_dir);
   tabs::config::refresh_emb_combos(g_state);
 

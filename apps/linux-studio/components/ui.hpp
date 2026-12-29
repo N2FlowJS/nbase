@@ -418,6 +418,49 @@ inline void on_dialog_copy_code(GtkButton *btn, gpointer) {
   }
 }
 
+inline GtkWidget *make_code_block(
+    const char *title,
+    const char *code,
+    GtkWidget *action_widget = nullptr,
+    GtkWidget **out_text_view = nullptr) {
+#ifdef NBASE_HAS_NUI
+  GtkWidget *tv = nullptr;
+  GtkWidget *block = nui::gtk3::make_code_block(title, code, action_widget, &tv);
+  if (tv) {
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+  }
+  if (out_text_view) *out_text_view = tv;
+  return block;
+#else
+  GtkWidget *wrap = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+  add_class(wrap, "nb-lat-box");
+  if ((title && title[0] != '\0') || action_widget) {
+    GtkWidget *head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    if (title && title[0] != '\0') {
+      GtkWidget *t = gtk_label_new(title);
+      gtk_widget_set_halign(t, GTK_ALIGN_START);
+      add_class(t, "nb-stat-label");
+      gtk_box_pack_start(GTK_BOX(head), t, TRUE, TRUE, 0);
+    }
+    if (action_widget) gtk_box_pack_end(GTK_BOX(head), action_widget, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(wrap), head, FALSE, FALSE, 0);
+  }
+  GtkWidget *tv = gtk_text_view_new();
+  gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
+  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
+  gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
+  gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 10);
+  gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 10);
+  gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 6);
+  gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 6);
+  add_class(tv, "nb-mono");
+  if (code) gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), code, -1);
+  gtk_box_pack_start(GTK_BOX(wrap), tv, TRUE, TRUE, 0);
+  if (out_text_view) *out_text_view = tv;
+  return wrap;
+#endif
+}
+
 inline void show_info_dialog(GtkWidget *parent, const char *title, const std::string &body) {
   GtkWidget *dlg = gtk_dialog_new_with_buttons(
       title, parent ? GTK_WINDOW(parent) : nullptr,
@@ -428,29 +471,10 @@ inline void show_info_dialog(GtkWidget *parent, const char *title, const std::st
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_widget_set_hexpand(scroll, TRUE);
   gtk_widget_set_vexpand(scroll, TRUE);
-#ifdef NBASE_HAS_NUI
   GtkWidget *copy_btn = make_button("Copy");
   g_object_set_data_full(G_OBJECT(copy_btn), "nbase-copy-text", g_strdup(body.c_str()), g_free);
   g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_dialog_copy_code), nullptr);
-  GtkWidget *tv = nullptr;
-  GtkWidget *block = nui::gtk3::make_code_block(title, body.c_str(), copy_btn, &tv);
-  if (tv) {
-    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
-  }
-  gtk_container_add(GTK_CONTAINER(scroll), block);
-#else
-  GtkWidget *tv = gtk_text_view_new();
-  gtk_text_view_set_editable(GTK_TEXT_VIEW(tv), FALSE);
-  gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(tv), FALSE);
-  gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(tv), GTK_WRAP_WORD_CHAR);
-  gtk_text_view_set_left_margin(GTK_TEXT_VIEW(tv), 10);
-  gtk_text_view_set_right_margin(GTK_TEXT_VIEW(tv), 10);
-  gtk_text_view_set_top_margin(GTK_TEXT_VIEW(tv), 8);
-  gtk_text_view_set_bottom_margin(GTK_TEXT_VIEW(tv), 8);
-  add_class(tv, "nb-mono");
-  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(tv)), body.c_str(), -1);
-  gtk_container_add(GTK_CONTAINER(scroll), tv);
-#endif
+  gtk_container_add(GTK_CONTAINER(scroll), make_code_block(title, body.c_str(), copy_btn));
   gtk_box_pack_start(GTK_BOX(content), scroll, TRUE, TRUE, 6);
   gtk_widget_show_all(dlg);
   gtk_dialog_run(GTK_DIALOG(dlg));
