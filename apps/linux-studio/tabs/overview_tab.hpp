@@ -80,6 +80,12 @@ inline void refresh(State &s) {
                 static_cast<unsigned long long>(st.active_vectors),
                 static_cast<unsigned long long>(st.total_slots));
   gtk_label_set_text(GTK_LABEL(s.ov_slot_lbl), sbuf);
+
+  if (s.ov_alert_slot) {
+    const uint64_t twal = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
+    const auto alert = nbase_studio_cli::format_overview_alert(st, twal);
+    ui::set_alert(s.ov_alert_slot, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str());
+  }
 }
 
 inline void on_save(GtkWidget *, gpointer data) {
@@ -307,6 +313,9 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(upd_row), s.ov_upd_lbl, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(card2), upd_row, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
+
+  s.ov_alert_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_box_pack_start(GTK_BOX(page), s.ov_alert_slot, FALSE, FALSE, 0);
 
   return page;
 }

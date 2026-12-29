@@ -459,6 +459,79 @@ inline std::string json_escape(const std::string &s) {
   return out;
 }
 
+struct OverviewAlertCopy {
+  std::string tone = "neutral";
+  std::string title;
+  std::string description;
+};
+
+inline OverviewAlertCopy format_overview_health_alert(
+    uint64_t active_vectors,
+    uint64_t total_slots,
+    uint64_t tombstones,
+    uint64_t text_docs,
+    bool hnsw_enabled,
+    uint64_t hnsw_active_nodes,
+    uint64_t hnsw_deleted_nodes,
+    bool mmap_backed,
+    uint64_t pending_table_wal_bytes = 0ULL) {
+  OverviewAlertCopy a;
+  if (pending_table_wal_bytes > 16ULL) {
+    a.tone = "neutral";
+    a.title = "Uncheckpointed Table WAL Detected";
+    a.description = format_size_human(pending_table_wal_bytes) +
+                    " pending across dim=0 table WAL files; run Maintain on Collections to checkpoint.";
+    return a;
+  }
+  if (total_slots >= 16ULL && tombstones * 4ULL >= total_slots) {
+    a.tone = "err";
+    a.title = "Storage Compaction Recommended";
+    a.description = std::to_string(static_cast<unsigned long long>(tombstones)) + " / " +
+                    std::to_string(static_cast<unsigned long long>(total_slots)) +
+                    " vector slots are tombstoned; click Compact to reclaim space.";
+    return a;
+  }
+  if (hnsw_enabled && hnsw_active_nodes >= 16ULL &&
+      hnsw_deleted_nodes * 4ULL >= hnsw_active_nodes) {
+    a.tone = "neutral";
+    a.title = "HNSW Graph Rebuild Advised";
+    a.description = std::to_string(static_cast<unsigned long long>(hnsw_deleted_nodes)) +
+                    " deleted graph nodes vs " +
+                    std::to_string(static_cast<unsigned long long>(hnsw_active_nodes)) +
+                    " active nodes; click Rebuild HNSW to refresh recall.";
+    return a;
+  }
+  if (active_vectors == 0ULL && text_docs == 0ULL) {
+    a.tone = "neutral";
+    a.title = "Workspace Ready (Empty Collection)";
+    a.description = "Insert vectors or documents via HTTP API, CLI, or MCP, or create a dim=0 table.";
+    return a;
+  }
+  a.tone = "ok";
+  a.title = "Engine Healthy";
+  a.description = std::to_string(static_cast<unsigned long long>(active_vectors)) +
+                  " active vectors, " +
+                  std::to_string(static_cast<unsigned long long>(text_docs)) +
+                  " text docs (" + (mmap_backed ? "mmap-backed" : "in-memory") +
+                  (hnsw_enabled ? ", HNSW active)." : ", HNSW off).");
+  return a;
+}
+
+inline OverviewAlertCopy format_overview_alert(
+    const nbase_stats_t &st,
+    uint64_t pending_table_wal_bytes = 0ULL) {
+  return format_overview_health_alert(
+      st.active_vectors,
+      st.total_slots,
+      st.tombstones,
+      st.text_docs,
+      st.hnsw_enabled != 0,
+      st.hnsw_active_nodes,
+      st.hnsw_deleted_nodes,
+      st.mmap_backed != 0,
+      pending_table_wal_bytes);
+}
+
 inline std::string build_status_json(const StudioCliOptions &opts) {
   const DataDirSummary sum = inspect_data_dir(opts.data_dir);
 #ifdef NBASE_HAS_NUI
@@ -467,14 +540,29 @@ inline std::string build_status_json(const StudioCliOptions &opts) {
   const char *has_nui = "false";
 #endif
   const std::string esc_dir = json_escape(opts.data_dir);
-  char buf[2048];
+  const uint64_t def_dead =
+      (sum.default_vectors.present && sum.default_vectors.slot_count > sum.default_vectors.active_count)
+          ? (sum.default_vectors.slot_count - sum.default_vectors.active_count)
+          : 0ULL;
+  const OverviewAlertCopy oalert = format_overview_health_alert(
+      sum.default_vectors.active_count,
+      sum.default_vectors.slot_count,
+      def_dead,
+      0ULL,
+      false,
+      0ULL,
+      0ULL,
+      true,
+      sum.table_wal_bytes);
+  char buf[2560];
   std::snprintf(
       buf, sizeof(buf),
       "{\"name\":\"nbase-studio\",\"version\":\"%s\",\"platform\":\"%s\",\"nui\":%s,"
       "\"port\":%u,\"dim\":%u,\"data_dir\":\"%s\",\"initialized\":%s,"
       "\"wal_bytes\":%llu,\"table_wal_bytes\":%llu,\"vector_collections\":%u,\"table_collections\":%u,"
       "\"default_vectors\":{\"present\":%s,\"dim\":%u,\"metric\":\"%s\","
-      "\"active\":%llu,\"slots\":%llu,\"size_bytes\":%llu},\"collections\":[",
+      "\"active\":%llu,\"slots\":%llu,\"size_bytes\":%llu},"
+      "\"overview_alert\":{\"tone\":\"%s\",\"title\":\"%s\",\"description\":\"%s\"},\"collections\":[",
       nbase_version(), platform_name(), has_nui,
       static_cast<unsigned int>(opts.port), static_cast<unsigned int>(opts.dim),
       esc_dir.c_str(), sum.initialized ? "true" : "false",
@@ -487,7 +575,10 @@ inline std::string build_status_json(const StudioCliOptions &opts) {
       sum.default_vectors.present ? metric_name(sum.default_vectors.metric) : "none",
       static_cast<unsigned long long>(sum.default_vectors.active_count),
       static_cast<unsigned long long>(sum.default_vectors.slot_count),
-      static_cast<unsigned long long>(sum.default_vectors.size_bytes));
+      static_cast<unsigned long long>(sum.default_vectors.size_bytes),
+      json_escape(oalert.tone).c_str(),
+      json_escape(oalert.title).c_str(),
+      json_escape(oalert.description).c_str());
   std::string out(buf);
   for (size_t i = 0; i < sum.collections.size(); i++) {
     const CollectionItemSummary &c = sum.collections[i];

@@ -22,6 +22,7 @@ inline void fmt_micros(char *out, size_t len, uint64_t us) {
 }
 
 inline nbase_stats_t g_cached_stats = {};
+inline uint64_t g_cached_table_wal_bytes = 0ULL;
 inline bool g_cached_stats_ok = false;
 
 inline void paint_dashboard(State &s, HDC hdc, int total_w) {
@@ -109,6 +110,11 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
 
   /* Card 3: GitHub Release Updates */
   ui::draw_card(hdc, margin, 384, cw, 92, s.theme);
+  if (ok) {
+    const auto alert = nbase_studio_cli::format_overview_alert(st, g_cached_table_wal_bytes);
+    RECT arc = {margin, 486, total_w - margin, 544};
+    ui::draw_alert(hdc, arc, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str(), s.theme);
+  }
   if (saved_font) SelectObject(hdc, saved_font);
 }
 
@@ -117,12 +123,16 @@ inline void refresh(State &s) {
     nbase_stats_t st;
     std::memset(&st, 0, sizeof(st));
     g_cached_stats_ok = (nbase_stats(s.db, &st) == NBASE_OK);
-    if (g_cached_stats_ok) g_cached_stats = st;
+    if (g_cached_stats_ok) {
+      g_cached_stats = st;
+      g_cached_table_wal_bytes = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
+    }
   } else {
     g_cached_stats_ok = false;
+    g_cached_table_wal_bytes = 0ULL;
   }
   if (s.hwnd_main && s.active_tab == 0) {
-    RECT rc = {0, 174, 960, 380};
+    RECT rc = {0, 174, 960, 552};
     InvalidateRect(s.hwnd_main, &rc, FALSE);
   }
 }

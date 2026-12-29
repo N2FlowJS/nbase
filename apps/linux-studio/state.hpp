@@ -60,6 +60,7 @@ struct State {
   GtkWidget *ov_tag_entry = nullptr;
   GtkWidget *ov_upd_lbl = nullptr;
   GtkWidget *ov_install_btn = nullptr;
+  GtkWidget *ov_alert_slot = nullptr;
 
   /* Collections */
   GtkWidget *col_list = nullptr;

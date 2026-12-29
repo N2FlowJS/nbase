@@ -662,6 +662,45 @@ static void test_curl_quickstart() {
   CHECK(esc.find("\\\"\\$tok") != std::string::npos);
 }
 
+static void test_overview_alert_helpers() {
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  st.mmap_backed = 1;
+  st.hnsw_enabled = 1;
+
+  const auto empty_al = nbase_studio_cli::format_overview_alert(st, 0ULL);
+  CHECK(empty_al.tone == "neutral");
+  CHECK(empty_al.title == "Workspace Ready (Empty Collection)");
+
+  st.active_vectors = 120ULL;
+  st.total_slots = 140ULL;
+  st.tombstones = 4ULL;
+  st.text_docs = 40ULL;
+  st.hnsw_active_nodes = 120ULL;
+  st.hnsw_deleted_nodes = 2ULL;
+  const auto ok_al = nbase_studio_cli::format_overview_alert(st, 0ULL);
+  CHECK(ok_al.tone == "ok");
+  CHECK(ok_al.title == "Engine Healthy");
+  CHECK(ok_al.description.find("120 active vectors") != std::string::npos);
+
+  const auto wal_al = nbase_studio_cli::format_overview_alert(st, 4096ULL);
+  CHECK(wal_al.tone == "neutral");
+  CHECK(wal_al.title == "Uncheckpointed Table WAL Detected");
+
+  st.total_slots = 100ULL;
+  st.tombstones = 30ULL;
+  const auto tomb_al = nbase_studio_cli::format_overview_alert(st, 0ULL);
+  CHECK(tomb_al.tone == "err");
+  CHECK(tomb_al.title == "Storage Compaction Recommended");
+
+  st.tombstones = 2ULL;
+  st.hnsw_active_nodes = 100ULL;
+  st.hnsw_deleted_nodes = 30ULL;
+  const auto hnsw_al = nbase_studio_cli::format_overview_alert(st, 0ULL);
+  CHECK(hnsw_al.tone == "neutral");
+  CHECK(hnsw_al.title == "HNSW Graph Rebuild Advised");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -676,6 +715,7 @@ int main() {
   test_status_tone_helpers();
   test_select_option_tables();
   test_curl_quickstart();
+  test_overview_alert_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }
