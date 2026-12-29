@@ -94,40 +94,21 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     RECT rlat = {margin + 18, 298, margin + cw - 18, 318};
     DrawTextA(hdc, lat_line, -1, &rlat, DT_LEFT | DT_SINGLELINE);
 
-    /* Two GDI progress bars */
-    uint64_t lookups = st.cache_hits + st.cache_misses;
-    int hit_pct = lookups > 0ULL ? static_cast<int>((st.cache_hits * 100ULL) / lookups) : 0;
-    int slot_pct = st.total_slots > 0ULL ? static_cast<int>((st.active_vectors * 100ULL) / st.total_slots) : 0;
-    if (slot_pct > 100) slot_pct = 100;
+    /* Two GDI progress bars via nui */
+    double hit_pct = 0.0;
+    double slot_pct = 0.0;
+    nbase_studio_cli::compute_overview_rates(st, hit_pct, slot_pct);
 
     int bar_w = (cw - 60) / 2;
-    auto draw_bar = [&](int bx, int by, const char *title, int pct, COLORREF fill_col) {
-      SelectObject(hdc, s.theme.font_ui);
-      SetTextColor(hdc, s.theme.muted);
-      RECT rt = {bx, by, bx + bar_w, by + 16};
-      DrawTextA(hdc, title, -1, &rt, DT_LEFT | DT_SINGLELINE);
-      RECT track = {bx, by + 18, bx + bar_w, by + 28};
-      HBRUSH tbr = CreateSolidBrush(s.theme.dark ? RGB(30, 41, 59) : RGB(226, 232, 240));
-      FillRect(hdc, &track, tbr);
-      DeleteObject(tbr);
-      int fw = (bar_w * pct) / 100;
-      if (fw > 0) {
-        RECT fill = {bx, by + 18, bx + fw, by + 28};
-        HBRUSH fbr = CreateSolidBrush(fill_col);
-        FillRect(hdc, &fill, fbr);
-        DeleteObject(fbr);
-      }
-    };
-
     char clbl[96], slbl[96];
-    std::snprintf(clbl, sizeof(clbl), "Cache Hit Rate: %d%% (%llu/%llu)",
-                  hit_pct, static_cast<unsigned long long>(st.cache_hits),
+    std::snprintf(clbl, sizeof(clbl), "Cache Hit Rate (%llu/%llu)",
+                  static_cast<unsigned long long>(st.cache_hits),
                   static_cast<unsigned long long>(st.cache_misses));
-    std::snprintf(slbl, sizeof(slbl), "Slot Utilization (%llu/%llu): %d%%",
+    std::snprintf(slbl, sizeof(slbl), "Slot Utilization (%llu/%llu)",
                   static_cast<unsigned long long>(st.active_vectors),
-                  static_cast<unsigned long long>(st.total_slots), slot_pct);
-    draw_bar(margin + 18, 326, clbl, hit_pct, s.theme.dark ? s.theme.navy_text : s.theme.primary);
-    draw_bar(margin + 36 + bar_w, 326, slbl, slot_pct, RGB(5, 150, 105));
+                  static_cast<unsigned long long>(st.total_slots));
+    ui::draw_progress(hdc, margin + 18, 326, bar_w, 28, clbl, hit_pct, s.theme);
+    ui::draw_progress(hdc, margin + 36 + bar_w, 326, bar_w, 28, slbl, slot_pct, s.theme);
   }
 
   /* Card 3: GitHub Release Updates */

@@ -1308,6 +1308,18 @@ inline bool run_studio_search(
   return true;
 }
 
+inline void compute_overview_rates(const nbase_stats_t &st, double &out_cache_pct, double &out_slot_pct) {
+  const uint64_t lookups = st.cache_hits + st.cache_misses;
+  out_cache_pct = (lookups > 0ULL)
+                      ? (static_cast<double>(st.cache_hits) * 100.0) / static_cast<double>(lookups)
+                      : 0.0;
+  if (out_cache_pct > 100.0) out_cache_pct = 100.0;
+  out_slot_pct = (st.total_slots > 0ULL)
+                     ? (static_cast<double>(st.active_vectors) * 100.0) / static_cast<double>(st.total_slots)
+                     : 0.0;
+  if (out_slot_pct > 100.0) out_slot_pct = 100.0;
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

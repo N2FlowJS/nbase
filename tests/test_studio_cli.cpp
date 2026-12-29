@@ -576,6 +576,29 @@ static void test_dir_and_file_uri_helpers() {
   (void)nbase_studio_cli::remove_dir_recursive(dir);
 }
 
+static void test_compute_overview_rates() {
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  double cache_pct = -1.0;
+  double slot_pct = -1.0;
+  nbase_studio_cli::compute_overview_rates(st, cache_pct, slot_pct);
+  CHECK(cache_pct == 0.0 && slot_pct == 0.0);
+
+  st.cache_hits = 3ULL;
+  st.cache_misses = 1ULL;
+  st.active_vectors = 50ULL;
+  st.total_slots = 200ULL;
+  nbase_studio_cli::compute_overview_rates(st, cache_pct, slot_pct);
+  CHECK(cache_pct > 74.9 && cache_pct < 75.1);
+  CHECK(slot_pct > 24.9 && slot_pct < 25.1);
+
+  /* Overflow clamping */
+  st.active_vectors = 300ULL;
+  st.total_slots = 200ULL;
+  nbase_studio_cli::compute_overview_rates(st, cache_pct, slot_pct);
+  CHECK(slot_pct == 100.0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -586,6 +609,7 @@ int main() {
   test_export_collection_ndjson_ui();
   test_run_studio_search();
   test_dir_and_file_uri_helpers();
+  test_compute_overview_rates();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

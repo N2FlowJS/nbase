@@ -69,23 +69,20 @@ inline void refresh(State &s) {
   std::snprintf(lbuf, sizeof(lbuf), "%u", st.cache_capacity);
   gtk_label_set_text(GTK_LABEL(s.ov_lat_val[2]), lbuf);
 
-  uint64_t total_lookups = st.cache_hits + st.cache_misses;
-  double hit_frac = total_lookups > 0ULL ? static_cast<double>(st.cache_hits) / static_cast<double>(total_lookups) : 0.0;
-  std::snprintf(sbuf, sizeof(sbuf), "Cache Hit Rate: %u%% (%llu hits / %llu misses)",
-                static_cast<unsigned int>(hit_frac * 100.0 + 0.5),
+  double hit_pct = 0.0;
+  double slot_pct = 0.0;
+  nbase_studio_cli::compute_overview_rates(st, hit_pct, slot_pct);
+  ui::set_progress_bar(s.ov_cache_bar, s.ov_cache_val_lbl, hit_pct);
+  std::snprintf(sbuf, sizeof(sbuf), "%llu hits / %llu misses",
                 static_cast<unsigned long long>(st.cache_hits),
                 static_cast<unsigned long long>(st.cache_misses));
   gtk_label_set_text(GTK_LABEL(s.ov_cache_lbl), sbuf);
-  gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(s.ov_cache_bar), hit_frac);
 
-  double slot_frac = st.total_slots > 0ULL ? static_cast<double>(st.active_vectors) / static_cast<double>(st.total_slots) : 0.0;
-  if (slot_frac > 1.0) slot_frac = 1.0;
-  std::snprintf(sbuf, sizeof(sbuf), "Slot Utilization (%llu/%llu): %u%%",
+  ui::set_progress_bar(s.ov_slot_bar, s.ov_slot_val_lbl, slot_pct);
+  std::snprintf(sbuf, sizeof(sbuf), "%llu / %llu active slots",
                 static_cast<unsigned long long>(st.active_vectors),
-                static_cast<unsigned long long>(st.total_slots),
-                static_cast<unsigned int>(slot_frac * 100.0 + 0.5));
+                static_cast<unsigned long long>(st.total_slots));
   gtk_label_set_text(GTK_LABEL(s.ov_slot_lbl), sbuf);
-  gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(s.ov_slot_bar), slot_frac);
 }
 
 inline void on_save(GtkWidget *, gpointer data) {
@@ -275,21 +272,21 @@ inline GtkWidget *build(State &s) {
   gtk_grid_set_column_homogeneous(GTK_GRID(bars), TRUE);
 
   GtkWidget *cb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-  s.ov_cache_lbl = gtk_label_new("Cache Hit Rate: 0%");
+  gtk_box_pack_start(GTK_BOX(cb), ui::make_progress_bar("Cache Hit Rate", 0.0, &s.ov_cache_bar, &s.ov_cache_val_lbl),
+                     FALSE, FALSE, 0);
+  s.ov_cache_lbl = gtk_label_new("0 hits / 0 misses");
   gtk_widget_set_halign(s.ov_cache_lbl, GTK_ALIGN_START);
   ui::add_class(s.ov_cache_lbl, "nb-kv-label");
-  s.ov_cache_bar = gtk_progress_bar_new();
   gtk_box_pack_start(GTK_BOX(cb), s.ov_cache_lbl, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(cb), s.ov_cache_bar, FALSE, FALSE, 0);
   gtk_grid_attach(GTK_GRID(bars), cb, 0, 0, 1, 1);
 
   GtkWidget *sb = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-  s.ov_slot_lbl = gtk_label_new("Slot Utilization: 0%");
+  gtk_box_pack_start(GTK_BOX(sb), ui::make_progress_bar("Slot Utilization", 0.0, &s.ov_slot_bar, &s.ov_slot_val_lbl),
+                     FALSE, FALSE, 0);
+  s.ov_slot_lbl = gtk_label_new("0 / 0 active slots");
   gtk_widget_set_halign(s.ov_slot_lbl, GTK_ALIGN_START);
   ui::add_class(s.ov_slot_lbl, "nb-kv-label");
-  s.ov_slot_bar = gtk_progress_bar_new();
   gtk_box_pack_start(GTK_BOX(sb), s.ov_slot_lbl, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(sb), s.ov_slot_bar, FALSE, FALSE, 0);
   gtk_grid_attach(GTK_GRID(bars), sb, 1, 0, 1, 1);
   gtk_box_pack_start(GTK_BOX(card1), bars, FALSE, FALSE, 0);
 
