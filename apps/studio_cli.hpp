@@ -1342,6 +1342,20 @@ inline const char *action_tone(bool ok) {
   return ok ? "ok" : "err";
 }
 
+struct EmptyStateCopy {
+  const char *title;
+  const char *description;
+};
+
+inline EmptyStateCopy search_empty_state_copy(bool has_query) {
+  if (has_query) {
+    return {"No Matching Documents",
+            "Try different keywords, increase Top K, or switch search mode."};
+  }
+  return {"Ready to Search",
+          "Run a BM25 full-text, Vector, or Hybrid query above to inspect matching records."};
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

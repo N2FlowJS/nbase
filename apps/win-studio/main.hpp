@@ -39,6 +39,9 @@ inline void switch_tab(int tab) {
   } else if (tab == 2) {
     tabs::vectors::refresh_list(g_state);
   } else if (tab == 3) {
+    if (g_state.srch_list) {
+      ShowWindow(g_state.srch_list, g_state.srch_items.empty() ? SW_HIDE : SW_SHOW);
+    }
     g_state.set_status("Run live BM25 full-text search against the default collection.");
   } else {
     g_state.set_status("Editing Token, Endpoint & local Storage configuration.");
@@ -116,6 +119,11 @@ inline void paint_main(HWND hwnd) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
+    if (g_state.active_tab == 3 && g_state.srch_items.empty()) {
+      const auto ec = nbase_studio_cli::search_empty_state_copy(g_state.srch_ran);
+      RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
+      ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+    }
   } else {
     ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
     ui::draw_card(hdc, 22, 316, cw, 156, g_state.theme);

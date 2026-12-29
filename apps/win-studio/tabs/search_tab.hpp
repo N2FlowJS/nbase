@@ -152,11 +152,16 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
   if (id == ID_BTN_SRCH_CLEAR) {
     SetWindowTextW(s.srch_query, L"");
     s.srch_items.clear();
+    s.srch_ran = false;
     if (s.srch_list) {
       SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
-      InvalidateRect(s.srch_list, nullptr, TRUE);
+      ShowWindow(s.srch_list, SW_HIDE);
     }
-    s.set_status("Search cleared.");
+    if (s.hwnd_main) {
+      RECT erc = {36, 254, 920, 460};
+      InvalidateRect(s.hwnd_main, &erc, FALSE);
+    }
+    s.set_status("Search cleared.", "neutral");
     return true;
   }
   if (id == ID_BTN_SRCH_COPY) {
@@ -171,7 +176,7 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
   }
   if (id == ID_BTN_SRCH_RUN) {
     if (!s.db) {
-      s.set_status("Database handle is not initialized.");
+      s.set_status("Database handle is not initialized.", "err");
       return true;
     }
     wchar_t wquery[256] = {0};
@@ -189,13 +194,13 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     if (mode == 1 || mode == 2) {
       int eidx = s.srch_emb_combo ? static_cast<int>(SendMessageA(s.srch_emb_combo, CB_GETCURSEL, 0, 0)) - 1 : -1;
       if (eidx < 0 || static_cast<size_t>(eidx) >= s.emb_models.size()) {
-        s.set_status("Select a saved embedding model (configure under Configuration tab).");
+        s.set_status("Select a saved embedding model (configure under Configuration tab).", "err");
         return true;
       }
       double ms = 0.0;
       std::string err;
       if (!studio_emb::fetch_embedding(s.emb_models[static_cast<size_t>(eidx)], query_utf8, qvec, ms, err)) {
-        s.set_status(err.empty() ? "Embedding failed." : err.c_str());
+        s.set_status(err.empty() ? "Embedding failed." : err.c_str(), "err");
         return true;
       }
     }
@@ -214,9 +219,15 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
         results,
         serr);
     s.srch_items.clear();
+    s.srch_ran = true;
     if (s.srch_list) SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
     if (!ok) {
-      s.set_status(serr.empty() ? "Search failed." : serr.c_str());
+      if (s.srch_list) ShowWindow(s.srch_list, SW_HIDE);
+      if (s.hwnd_main) {
+        RECT erc = {36, 254, 920, 460};
+        InvalidateRect(s.hwnd_main, &erc, FALSE);
+      }
+      s.set_status(serr.empty() ? "Search failed." : serr.c_str(), "err");
       return true;
     }
 
@@ -246,7 +257,14 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
         SendMessageA(s.srch_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(""));
       }
     }
-    if (s.srch_list) InvalidateRect(s.srch_list, nullptr, TRUE);
+    if (s.srch_list) {
+      ShowWindow(s.srch_list, s.srch_items.empty() ? SW_HIDE : SW_SHOW);
+      if (!s.srch_items.empty()) InvalidateRect(s.srch_list, nullptr, TRUE);
+    }
+    if (s.srch_items.empty() && s.hwnd_main) {
+      RECT erc = {36, 254, 920, 460};
+      InvalidateRect(s.hwnd_main, &erc, FALSE);
+    }
 
     const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
     char smsg[144];
@@ -257,7 +275,7 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Double-click a card to inspect.",
                     mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
     }
-    s.set_status(smsg);
+    s.set_status(smsg, count > 0U ? "ok" : "neutral");
     return true;
   }
   return false;

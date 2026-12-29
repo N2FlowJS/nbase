@@ -40,6 +40,14 @@ inline void clear_list(State &s) {
   g_list_free(children);
 }
 
+inline void update_placeholder(State &s, bool has_query) {
+  if (!s.srch_list) return;
+  const auto ec = nbase_studio_cli::search_empty_state_copy(has_query);
+  gtk_list_box_set_placeholder(
+      GTK_LIST_BOX(s.srch_list),
+      ui::make_empty_state(ec.title, ec.description));
+}
+
 inline void add_result_card(State &s, const SearchResultItem &item) {
   GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   ui::add_class(card, "nb-result-card");
@@ -98,8 +106,9 @@ inline void on_clear(GtkWidget *, gpointer data) {
   gtk_entry_set_text(GTK_ENTRY(s->srch_query_entry), "");
   s->srch_items.clear();
   clear_list(*s);
+  update_placeholder(*s, false);
   gtk_label_set_text(GTK_LABEL(s->srch_count_lbl), "0 RESULTS");
-  s->set_status("Search cleared.");
+  s->set_status("Search cleared.", "neutral");
 }
 
 inline void on_copy(GtkWidget *, gpointer data) {
@@ -115,7 +124,7 @@ inline void on_copy(GtkWidget *, gpointer data) {
 
 inline void on_run(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   const char *query = gtk_entry_get_text(GTK_ENTRY(s->srch_query_entry));
   const char *kbuf = gtk_entry_get_text(GTK_ENTRY(s->srch_k_entry));
   uint32_t k = static_cast<uint32_t>(std::strtoul(kbuf ? kbuf : "10", nullptr, 10));
@@ -128,13 +137,13 @@ inline void on_run(GtkWidget *, gpointer data) {
   if (mode == 1 || mode == 2) {
     int eidx = s->srch_emb_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_emb_combo)) - 1 : -1;
     if (eidx < 0 || static_cast<size_t>(eidx) >= s->emb_models.size()) {
-      s->set_status("Select a saved embedding model (configure under Configuration tab).");
+      s->set_status("Select a saved embedding model (configure under Configuration tab).", "err");
       return;
     }
     double ms = 0.0;
     std::string err;
     if (!studio_emb::fetch_embedding(s->emb_models[static_cast<size_t>(eidx)], query ? query : "", qvec, ms, err)) {
-      s->set_status(err.empty() ? "Embedding failed." : err.c_str());
+      s->set_status(err.empty() ? "Embedding failed." : err.c_str(), "err");
       return;
     }
   }
@@ -154,8 +163,9 @@ inline void on_run(GtkWidget *, gpointer data) {
       serr);
   s->srch_items.clear();
   clear_list(*s);
+  update_placeholder(*s, true);
   if (!ok) {
-    s->set_status(serr.empty() ? "Search failed." : serr.c_str());
+    s->set_status(serr.empty() ? "Search failed." : serr.c_str(), "err");
     return;
   }
 
@@ -191,7 +201,7 @@ inline void on_run(GtkWidget *, gpointer data) {
   char smsg[144];
   std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Click/Enter or double-click a card to inspect.",
                 mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
-  s->set_status(smsg);
+  s->set_status(smsg, count > 0U ? "ok" : "neutral");
 }
 
 inline GtkWidget *build(State &s) {
@@ -250,6 +260,7 @@ inline GtkWidget *build(State &s) {
   gtk_widget_set_size_request(scroll, -1, 210);
   s.srch_list = gtk_list_box_new();
   gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(s.srch_list), FALSE);
+  update_placeholder(s, false);
   g_signal_connect(s.srch_list, "row-activated", G_CALLBACK(on_row_activated), &s);
   gtk_container_add(GTK_CONTAINER(scroll), s.srch_list);
   gtk_box_pack_start(GTK_BOX(card), scroll, TRUE, TRUE, 0);

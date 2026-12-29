@@ -127,6 +127,7 @@ struct State {
   HWND srch_emb_combo = nullptr;
   HWND srch_rerank_combo = nullptr;
   HWND srch_list = nullptr;
+  bool srch_ran = false;
   std::vector<SearchResultItem> srch_items;
 
   /* Embedding Models */

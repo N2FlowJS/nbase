@@ -613,6 +613,13 @@ static void test_status_tone_helpers() {
   CHECK(std::string(nbase_studio_cli::status_tone_from_code(NBASE_ERR_INVALID_ARG)) == "err");
   CHECK(std::string(nbase_studio_cli::action_tone(true)) == "ok");
   CHECK(std::string(nbase_studio_cli::action_tone(false)) == "err");
+
+  const nbase_studio_cli::EmptyStateCopy idle = nbase_studio_cli::search_empty_state_copy(false);
+  const nbase_studio_cli::EmptyStateCopy miss = nbase_studio_cli::search_empty_state_copy(true);
+  CHECK(idle.title != nullptr && std::string(idle.title).find("Ready to Search") != std::string::npos);
+  CHECK(idle.description != nullptr && idle.description[0] != '\0');
+  CHECK(miss.title != nullptr && std::string(miss.title).find("No Matching") != std::string::npos);
+  CHECK(miss.description != nullptr && miss.description[0] != '\0');
 }
 
 int main() {
