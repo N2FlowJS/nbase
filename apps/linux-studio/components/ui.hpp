@@ -11,6 +11,8 @@
 #include "nui_gtk3.hpp"
 #endif
 
+#include "../../studio_cli.hpp"
+
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -241,6 +243,19 @@ inline void open_url(const std::string &target) {
 #else
   (void)gtk_show_uri_on_window(nullptr, target.c_str(), GDK_CURRENT_TIME, nullptr);
 #endif
+}
+
+inline bool open_dir(const std::string &dir_path) {
+  if (!nbase_studio_cli::is_existing_dir_path(dir_path)) return false;
+  std::string abs_path = dir_path;
+  char resolved[4096];
+  if (realpath(dir_path.c_str(), resolved) != nullptr) {
+    abs_path = resolved;
+  }
+  std::string uri;
+  if (!nbase_studio_cli::path_to_file_uri(abs_path, uri)) return false;
+  open_url(uri);
+  return true;
 }
 
 }  // namespace linux_studio::ui

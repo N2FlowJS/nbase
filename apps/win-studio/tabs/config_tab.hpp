@@ -131,8 +131,11 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       s.set_status("Copied local endpoint URL to clipboard.");
       return true;
     case ID_BTN_CFG_OPEN_DATA:
-      ShellExecuteA(hwnd, "open", s.data_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-      s.set_status("Opened data directory in Explorer.");
+      if (ui::open_dir(hwnd, s.data_dir.c_str())) {
+        s.set_status("Opened data directory in Explorer.");
+      } else {
+        s.set_status("Data directory not found.");
+      }
       return true;
     case ID_BTN_CFG_MCP_VSCODE:
     case ID_BTN_CFG_MCP_ANTIGRAVITY:
@@ -205,7 +208,8 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       std::string err;
       if (studio_emb::fetch_embedding(m, "hello nbase", vec, ms, err)) {
         char msg[160];
-        std::snprintf(msg, sizeof(msg), "Embedding test OK: %zu dims in %.0f ms.", vec.size(), ms);
+        std::snprintf(msg, sizeof(msg), "Embedding test OK: %llu dims in %.0f ms.",
+                      static_cast<unsigned long long>(vec.size()), ms);
         s.set_status(msg);
       } else {
         s.set_status(err.empty() ? "Embedding test failed." : err.c_str());

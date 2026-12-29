@@ -540,6 +540,42 @@ static void test_run_studio_search() {
   nbase_close(db);
 }
 
+static void test_dir_and_file_uri_helpers() {
+#ifdef _WIN32
+  const std::string dir = ".\\nb_studio_dir_uri_test";
+  const char sep = '\\';
+#else
+  const std::string dir = "/tmp/nb_studio_dir_uri_test";
+  const char sep = '/';
+#endif
+  (void)nbase_studio_cli::remove_dir_recursive(dir);
+  CHECK(nb_mkdir(dir.c_str()) == 0);
+  CHECK(nbase_studio_cli::is_existing_dir_path(dir));
+  CHECK(!nbase_studio_cli::is_existing_dir_path(dir + sep + "missing_sub"));
+  CHECK(!nbase_studio_cli::is_existing_dir_path(""));
+
+  const std::string fpath = dir + sep + "not_a_dir.txt";
+  {
+    FILE *fp = std::fopen(fpath.c_str(), "wb");
+    CHECK(fp != nullptr);
+    if (fp) std::fclose(fp);
+  }
+  CHECK(!nbase_studio_cli::is_existing_dir_path(fpath));
+
+  std::string uri;
+  CHECK(nbase_studio_cli::path_to_file_uri("/tmp/nbase data/dir#1?x=2", uri));
+  CHECK(uri == "file:///tmp/nbase%20data/dir%231%3Fx%3D2");
+  CHECK(nbase_studio_cli::path_to_file_uri("C:\\Users\\Demo User\\nbase", uri));
+  CHECK(uri == "file:///C:/Users/Demo%20User/nbase");
+
+  CHECK(!nbase_studio_cli::path_to_file_uri("", uri) && uri.empty());
+  CHECK(!nbase_studio_cli::path_to_file_uri("relative/path", uri) && uri.empty());
+  CHECK(!nbase_studio_cli::path_to_file_uri("C:relative", uri) && uri.empty());
+  CHECK(!nbase_studio_cli::path_to_file_uri("/tmp/bad\nline", uri) && uri.empty());
+
+  (void)nbase_studio_cli::remove_dir_recursive(dir);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -549,6 +585,7 @@ int main() {
   test_preview_table_and_inspect_collection();
   test_export_collection_ndjson_ui();
   test_run_studio_search();
+  test_dir_and_file_uri_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

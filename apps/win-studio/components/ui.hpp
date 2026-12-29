@@ -12,6 +12,8 @@
 #include "nui_win32.hpp"
 #endif
 
+#include "../../studio_cli.hpp"
+
 #include <cstdint>
 #include <cstring>
 #include <cwchar>
@@ -369,6 +371,11 @@ inline bool open_url(HWND hwnd, const char *url) {
   }
   return reinterpret_cast<INT_PTR>(ShellExecuteA(hwnd, "open", url, nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 #endif
+}
+
+inline bool open_dir(HWND hwnd, const char *dir_path) {
+  if (!dir_path || !nbase_studio_cli::is_existing_dir_path(dir_path)) return false;
+  return reinterpret_cast<INT_PTR>(ShellExecuteA(hwnd, "explore", dir_path, nullptr, nullptr, SW_SHOWNORMAL)) > 32;
 }
 
 inline std::wstring get_window_text_wide(HWND ctrl) {

@@ -12,6 +12,7 @@ int nbase_http_server_delete_collection(nbase_http_server_t *srv,
 }
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
@@ -219,6 +220,49 @@ inline bool read_file_bytes(const std::string &path, uint64_t *size_out) {
   if (size_out) *size_out = static_cast<uint64_t>(sb.st_size);
   return true;
 #endif
+}
+
+inline bool is_existing_dir_path(const std::string &path) {
+  if (path.empty()) return false;
+#ifdef _WIN32
+  DWORD attr = GetFileAttributesA(path.c_str());
+  return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+  struct stat sb;
+  return stat(path.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode);
+#endif
+}
+
+inline bool path_to_file_uri(const std::string &dir_path, std::string &out_uri) {
+  out_uri.clear();
+  if (dir_path.empty()) return false;
+  std::string norm;
+  norm.reserve(dir_path.size());
+  for (unsigned char ch : dir_path) {
+    if (ch < 0x20U || ch == 0x7fU) return false;
+    norm.push_back(ch == '\\' ? '/' : static_cast<char>(ch));
+  }
+  bool win_drive = (norm.size() >= 2U && std::isalpha(static_cast<unsigned char>(norm[0])) && norm[1] == ':');
+  if (norm[0] != '/' && !win_drive) return false;
+  if (win_drive && norm.size() > 2U && norm[2] != '/') return false;
+
+  static const char hex[] = "0123456789ABCDEF";
+  out_uri = win_drive ? "file:///" : "file://";
+  for (size_t i = 0U; i < norm.size(); i++) {
+    unsigned char c = static_cast<unsigned char>(norm[i]);
+    bool unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+                      c == '_' || c == '~' || c == '/';
+    bool drive_colon = (win_drive && i == 1U && c == ':');
+    if (unreserved || drive_colon) {
+      out_uri.push_back(static_cast<char>(c));
+    } else {
+      out_uri.push_back('%');
+      out_uri.push_back(hex[(c >> 4U) & 0x0FU]);
+      out_uri.push_back(hex[c & 0x0FU]);
+    }
+  }
+  return true;
 }
 
 inline bool inspect_nbv_dir(const std::string &dir, NbvHeaderInfo &out) {

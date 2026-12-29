@@ -84,8 +84,11 @@ inline void on_copy_url(GtkWidget *, gpointer data) {
 
 inline void on_open_data(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  ui::open_url(s->data_dir);
-  s->set_status("Opened data directory.");
+  if (ui::open_dir(s->data_dir)) {
+    s->set_status("Opened data directory.");
+  } else {
+    s->set_status("Data directory not found.");
+  }
 }
 
 inline void apply_mcp_config(State *s, const char *agent) {
