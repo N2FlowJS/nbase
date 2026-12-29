@@ -1752,6 +1752,30 @@ inline VectorListItemCopy format_vector_list_item(
   return out;
 }
 
+struct StudioSearchInputCopy {
+  const char *placeholder;
+  const char *button_label;
+};
+
+inline StudioSearchInputCopy search_tab_input_copy() {
+  return {"Enter BM25, semantic, or hybrid query...", "Run Search"};
+}
+
+inline StudioSearchInputCopy vectors_lookup_input_copy() {
+  return {"Lookup by ID (uint64)...", "Find"};
+}
+
+inline std::string format_search_results_status(uint32_t count, int mode, bool rerank_mmr) {
+  const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
+  if (count == 0U) {
+    return std::string("No matching documents found (") + mode_name +
+           (rerank_mmr ? " MMR" : "") + ").";
+  }
+  return std::string(mode_name) + " search" + (rerank_mmr ? " (MMR diversity)" : "") +
+         " returned " + std::to_string(static_cast<unsigned int>(count)) +
+         " result(s). Double-click a card to inspect.";
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

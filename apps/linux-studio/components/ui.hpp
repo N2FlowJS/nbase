@@ -454,6 +454,21 @@ inline GtkWidget *make_input(
   return entry;
 }
 
+inline GtkWidget *make_search_input(
+    const char *placeholder = nullptr,
+    const char *initial_text = nullptr,
+    bool editable = true,
+    bool mono = false) {
+#ifdef NBASE_HAS_NUI
+  GtkWidget *entry = nui::gtk3::make_search_input(placeholder, initial_text);
+  if (!editable) gtk_editable_set_editable(GTK_EDITABLE(entry), FALSE);
+  if (mono) add_class(entry, "nb-mono");
+  return entry;
+#else
+  return make_input(placeholder, initial_text, editable, false, mono);
+#endif
+}
+
 inline GtkWidget *make_select(
     const char *const *options = nullptr,
     size_t count = 0U,

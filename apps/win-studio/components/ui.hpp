@@ -813,6 +813,49 @@ inline HWND make_edit(HWND parent, HINSTANCE hInst, const char *text, int x, int
   return ctrl;
 }
 
+inline void draw_search_box(HDC hdc, int x, int y, int w, int h, bool has_text, const Theme &t) {
+  RECT rc = {x, y, x + w, y + h};
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  nui::win32::draw_search_box(hdc, rc, L"", has_text ? L" " : L"", nt);
+#else
+  (void)has_text;
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, t.br_white);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+#endif
+}
+
+inline HWND make_search_edit(
+    HWND parent,
+    HINSTANCE hInst,
+    int x,
+    int y,
+    int w,
+    int h,
+    HFONT font,
+    const char *placeholder) {
+#ifdef NBASE_HAS_NUI
+  const int ex = x + 26;
+  const int ey = y + 4;
+  const int ew = (w > 52) ? (w - 50) : (w - 26);
+  const int eh = (h > 8) ? (h - 8) : h;
+  HWND ctrl = CreateWindowExW(
+      0, L"EDIT", L"", WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL,
+      ex, ey, ew, eh, parent, nullptr, hInst, nullptr);
+  if (ctrl && font) SendMessageW(ctrl, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+  if (ctrl && placeholder && placeholder[0] != '\0') {
+    const std::wstring wph = utf8_to_wide_local(placeholder);
+    SendMessageW(ctrl, 0x1501 /* EM_SETCUEBANNER */, FALSE, reinterpret_cast<LPARAM>(wph.c_str()));
+  }
+  return ctrl;
+#else
+  (void)placeholder;
+  return make_edit(parent, hInst, "", x, y, w, h, font);
+#endif
+}
+
 inline HWND make_combo(HWND parent, HINSTANCE hInst, int x, int y, int w, int h, HFONT font) {
   HWND ctrl = CreateWindowExA(0, "COMBOBOX", "", WS_CHILD | CBS_DROPDOWNLIST | WS_VSCROLL, x, y, w,
                               h, parent, nullptr, hInst, nullptr);

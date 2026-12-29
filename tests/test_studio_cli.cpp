@@ -826,6 +826,23 @@ static void test_format_vector_list_item() {
   CHECK(empty.badge.empty());
 }
 
+static void test_studio_search_input_helpers() {
+  const auto sc = nbase_studio_cli::search_tab_input_copy();
+  CHECK(std::strcmp(sc.placeholder, "Enter BM25, semantic, or hybrid query...") == 0);
+  CHECK(std::strcmp(sc.button_label, "Run Search") == 0);
+
+  const auto vc = nbase_studio_cli::vectors_lookup_input_copy();
+  CHECK(std::strcmp(vc.placeholder, "Lookup by ID (uint64)...") == 0);
+  CHECK(std::strcmp(vc.button_label, "Find") == 0);
+
+  CHECK(nbase_studio_cli::format_search_results_status(3U, 0, false) ==
+        "BM25 search returned 3 result(s). Double-click a card to inspect.");
+  CHECK(nbase_studio_cli::format_search_results_status(2U, 2, true) ==
+        "Hybrid search (MMR diversity) returned 2 result(s). Double-click a card to inspect.");
+  CHECK(nbase_studio_cli::format_search_results_status(0U, 1, false) ==
+        "No matching documents found (Vector).");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -849,6 +866,7 @@ int main() {
   test_format_studio_pagination();
   test_confirm_copy_helpers();
   test_format_vector_list_item();
+  test_studio_search_input_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

@@ -53,10 +53,12 @@ inline void build(State &s, HINSTANCE hInst) {
   SendMessageA(s.srch_rerank_combo, CB_SETCURSEL, 0, 0);
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));
-  s.srch_query = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 222, 480, 26, s.theme.font_ui));
+  const auto srch_copy = nbase_studio_cli::search_tab_input_copy();
+  s.srch_query = s.srch_group.add(
+      ui::make_search_edit(s.hwnd_main, hInst, 40, 222, 480, 26, s.theme.font_ui, srch_copy.placeholder));
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "Top K:", 534, 226, 44, 20, s.theme.font_ui));
   s.srch_k = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "10", 580, 222, 54, 26, s.theme.font_mono, ES_NUMBER));
-  s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_RUN, "Run Search", 644, 222, 92, 26, s.theme.font_bold));
+  s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_RUN, srch_copy.button_label, 644, 222, 92, 26, s.theme.font_bold));
   s.srch_list = s.srch_group.add(
       ui::make_listbox(s.hwnd_main, hInst, 40, 258, 696, 196, s.theme.font_ui,
                        LBS_OWNERDRAWFIXED | LBS_NOTIFY, ID_SRCH_LIST));
@@ -212,16 +214,8 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       InvalidateRect(s.hwnd_main, &erc, FALSE);
     }
 
-    const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
-    char smsg[144];
-    if (count == 0U) {
-      std::snprintf(smsg, sizeof(smsg), "No matching documents found (%s%s).",
-                    mode_name, rerank_mmr ? " MMR" : "");
-    } else {
-      std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Double-click a card to inspect.",
-                    mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
-    }
-    s.set_status(smsg, count > 0U ? "ok" : "neutral");
+    const std::string smsg = nbase_studio_cli::format_search_results_status(count, mode, rerank_mmr);
+    s.set_status(smsg.c_str(), count > 0U ? "ok" : "neutral");
     return true;
   }
   return false;

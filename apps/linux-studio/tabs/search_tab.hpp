@@ -162,11 +162,8 @@ inline void on_run(GtkWidget *, gpointer data) {
   std::snprintf(cnt, sizeof(cnt), "%u RESULTS", static_cast<unsigned int>(count));
   gtk_label_set_text(GTK_LABEL(s->srch_count_lbl), cnt);
 
-  const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
-  char smsg[144];
-  std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Click/Enter or double-click a card to inspect.",
-                mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
-  s->set_status(smsg, count > 0U ? "ok" : "neutral");
+  const std::string smsg = nbase_studio_cli::format_search_results_status(count, mode, rerank_mmr);
+  s->set_status(smsg.c_str(), count > 0U ? "ok" : "neutral");
 }
 
 inline GtkWidget *build(State &s) {
@@ -201,10 +198,11 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(mrow, nullptr), FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.srch_query_entry = ui::make_input("Enter BM25 full-text query...");
+  const auto srch_copy = nbase_studio_cli::search_tab_input_copy();
+  s.srch_query_entry = ui::make_search_input(srch_copy.placeholder);
   s.srch_k_entry = ui::make_input(nullptr, "10", true, false, true);
   gtk_widget_set_size_request(s.srch_k_entry, 58, -1);
-  GtkWidget *btn_run = ui::make_button("Run Search", true);
+  GtkWidget *btn_run = ui::make_button(srch_copy.button_label, true);
   g_signal_connect(btn_run, "clicked", G_CALLBACK(on_run), &s);
   g_signal_connect(s.srch_query_entry, "activate", G_CALLBACK(on_run), &s);
   gtk_box_pack_start(GTK_BOX(qrow), s.srch_query_entry, TRUE, TRUE, 0);

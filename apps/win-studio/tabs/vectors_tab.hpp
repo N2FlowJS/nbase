@@ -158,7 +158,9 @@ inline void build(State &s, HINSTANCE hInst) {
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_REFRESH, "Refresh", 554, 188, 82, 26, s.theme.font_ui));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_DELETE, "Delete ID", 642, 188, 94, 26, s.theme.font_ui));
 
-  s.vec_id_edit = s.vec_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 222, 180, 26, s.theme.font_mono));
+  const auto lkp_copy = nbase_studio_cli::vectors_lookup_input_copy();
+  s.vec_id_edit = s.vec_group.add(
+      ui::make_search_edit(s.hwnd_main, hInst, 40, 222, 180, 26, s.theme.font_mono, lkp_copy.placeholder));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_LOOKUP, "Lookup ID", 226, 222, 92, 26, s.theme.font_bold));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_COPY, "Copy Detail", 630, 222, 106, 26, s.theme.font_ui));
 

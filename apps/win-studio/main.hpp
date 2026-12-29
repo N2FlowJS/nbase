@@ -119,6 +119,10 @@ inline void paint_main(HWND hwnd) {
         ui::draw_divider(hdc, div_rc, nullptr, g_state.theme);
       }
     } else if (g_state.active_tab == 2) {
+      ui::draw_search_box(
+          hdc, 40, 222, 180, 26,
+          g_state.vec_id_edit && GetWindowTextLengthW(g_state.vec_id_edit) > 0,
+          g_state.theme);
       if (!g_state.vec_has_items) {
         const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
         RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 428};
@@ -128,10 +132,16 @@ inline void paint_main(HWND hwnd) {
           g_state.vec_offset, g_state.vec_count, g_state.vec_total, tabs::vectors::PAGE_SIZE);
       RECT pg_rc = {40, 436, 594, 464};
       ui::draw_pagination(hdc, pg_rc, pg.info.c_str(), g_state.theme);
-    } else if (g_state.active_tab == 3 && g_state.srch_items.empty()) {
-      const auto ec = nbase_studio_cli::search_empty_state_copy(g_state.srch_ran);
-      RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
-      ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+    } else if (g_state.active_tab == 3) {
+      ui::draw_search_box(
+          hdc, 40, 222, 480, 26,
+          g_state.srch_query && GetWindowTextLengthW(g_state.srch_query) > 0,
+          g_state.theme);
+      if (g_state.srch_items.empty()) {
+        const auto ec = nbase_studio_cli::search_empty_state_copy(g_state.srch_ran);
+        RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
+        ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+      }
     }
   } else {
     ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
@@ -285,9 +295,36 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         }
       }
       return 0;
+    case WM_LBUTTONDOWN: {
+#ifdef NBASE_HAS_NUI
+      if (g_state.active_tab == 2 || g_state.active_tab == 3) {
+        HWND target = (g_state.active_tab == 2) ? g_state.vec_id_edit : g_state.srch_query;
+        const int sw = (g_state.active_tab == 2) ? 180 : 480;
+        const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+        const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+        if (target && GetWindowTextLengthW(target) > 0 &&
+            mx >= 40 + sw - 24 && mx <= 40 + sw && my >= 222 && my <= 248) {
+          SetWindowTextW(target, L"");
+          SetFocus(target);
+          RECT sbox = {40, 222, 40 + sw, 248};
+          InvalidateRect(hwnd, &sbox, FALSE);
+          return 0;
+        }
+      }
+#endif
+      break;
+    }
     case WM_COMMAND: {
       int id = LOWORD(wParam);
       int code = HIWORD(wParam);
+      if (code == EN_CHANGE &&
+          (reinterpret_cast<HWND>(lParam) == g_state.vec_id_edit ||
+           reinterpret_cast<HWND>(lParam) == g_state.srch_query)) {
+        const int sw = (reinterpret_cast<HWND>(lParam) == g_state.vec_id_edit) ? 180 : 480;
+        RECT sbox = {40, 222, 40 + sw, 248};
+        InvalidateRect(hwnd, &sbox, FALSE);
+        return 0;
+      }
       if (id >= ID_TAB_0 && id <= ID_TAB_4) {
         switch_tab(id - ID_TAB_0);
         return 0;

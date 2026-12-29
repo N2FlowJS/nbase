@@ -271,8 +271,9 @@ inline GtkWidget *build(State &s) {
   GtkWidget *card = ui::make_card("VECTOR RECORDS (DEFAULT)", actions);
 
   GtkWidget *top_left = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.vec_id_entry = ui::make_input("Lookup by ID (uint64)\xE2\x80\xA6", nullptr, true, false, true);
-  GtkWidget *btn_lookup = ui::make_button("Find", true);
+  const auto lkp_copy = nbase_studio_cli::vectors_lookup_input_copy();
+  s.vec_id_entry = ui::make_search_input(lkp_copy.placeholder, nullptr, true, true);
+  GtkWidget *btn_lookup = ui::make_button(lkp_copy.button_label, true);
   GtkWidget *btn_copy = ui::make_button("Copy Detail");
   g_signal_connect(btn_lookup, "clicked", G_CALLBACK(on_lookup), &s);
   g_signal_connect(btn_copy, "clicked", G_CALLBACK(on_copy), &s);
