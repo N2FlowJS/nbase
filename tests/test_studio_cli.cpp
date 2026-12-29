@@ -701,6 +701,21 @@ static void test_overview_alert_helpers() {
   CHECK(hnsw_al.title == "HNSW Graph Rebuild Advised");
 }
 
+static void test_studio_tab_meta() {
+  size_t cnt = 0U;
+  const char *const *labels = nbase_studio_cli::studio_tab_labels(&cnt);
+  CHECK(cnt == 5U && nbase_studio_cli::studio_tab_count() == 5U && labels != nullptr);
+  for (int i = 0; i < 5; i++) {
+    const auto m = nbase_studio_cli::studio_tab_meta(i);
+    CHECK(m.name != nullptr && m.name[0] != '\0');
+    CHECK(m.label != nullptr && std::string(m.label) == labels[i]);
+    CHECK(m.title != nullptr && m.title[0] != '\0');
+    CHECK(m.subtitle != nullptr && m.subtitle[0] != '\0');
+  }
+  CHECK(std::string(nbase_studio_cli::studio_tab_meta(-1).name) == "overview");
+  CHECK(std::string(nbase_studio_cli::studio_tab_meta(99).name) == "overview");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -716,6 +731,7 @@ int main() {
   test_select_option_tables();
   test_curl_quickstart();
   test_overview_alert_helpers();
+  test_studio_tab_meta();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

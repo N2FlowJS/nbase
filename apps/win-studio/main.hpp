@@ -95,24 +95,11 @@ inline void paint_main(HWND hwnd) {
 
   SelectObject(hdc, g_state.theme.font_title);
   SetTextColor(hdc, g_state.theme.navy_text);
-  const char *titles[5] = {
-      "Engine Overview & Administration",
-      "Multi-Collection Management",
-      "Vector Records Browser",
-      "BM25 Full-Text Search",
-      "Configuration & Token"
-  };
-  const char *subs[5] = {
-      "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates.",
-      "Inspect existing collections or create a new directory under your local data path.",
-      "Paginate IDs, inspect vector values, UTF-8 text, and metadata, or delete records.",
-      "Run instant BM25 full-text queries directly against the embedded nbase engine.",
-      "Manage Bearer API token, local HTTP endpoint, and storage directory."
-  };
-  TextOutA(hdc, 22, 126, titles[g_state.active_tab], static_cast<int>(std::strlen(titles[g_state.active_tab])));
+  const auto meta = nbase_studio_cli::studio_tab_meta(g_state.active_tab);
+  TextOutA(hdc, 22, 126, meta.title, static_cast<int>(std::strlen(meta.title)));
   SelectObject(hdc, g_state.theme.font_ui);
   SetTextColor(hdc, g_state.theme.muted);
-  TextOutA(hdc, 22, 150, subs[g_state.active_tab], static_cast<int>(std::strlen(subs[g_state.active_tab])));
+  TextOutA(hdc, 22, 150, meta.subtitle, static_cast<int>(std::strlen(meta.subtitle)));
 
   const int cw = cli.right - 44;
   if (g_state.active_tab == 0) {
@@ -216,11 +203,14 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return TRUE;
       }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
+      if (is_tab) {
+        ui::draw_tab_button(dis, static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab, g_state.theme);
+        return TRUE;
+      }
       const bool is_primary =
           (dis->CtlID == ID_BTN_OPEN_WEB ||
            dis->CtlID == ID_BTN_CHECK_UPDATE ||
-           dis->CtlID == ID_BTN_COL_CREATE ||
-           (is_tab && static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab));
+           dis->CtlID == ID_BTN_COL_CREATE);
       ui::draw_owner_button(dis, is_primary, g_state.theme);
       return TRUE;
     }
@@ -599,7 +589,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
                                          cw_init - 222, 21, 120, 30, g_state.theme.font_bold, WS_VISIBLE | BS_OWNERDRAW);
   g_state.btn_theme = ui::make_button(g_state.hwnd_main, hInst, ID_BTN_THEME, "Dark",
                                       cw_init - 94, 21, 74, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
-  const char *tab_labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};
+  const char *const *tab_labels = nbase_studio_cli::studio_tab_labels();
   for (int i = 0; i < 5; i++) {
     g_state.tab_btns[i] = ui::make_button(g_state.hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i],
                                           22 + i * 116, 76, 110, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);

@@ -368,6 +368,51 @@ inline GtkWidget *make_select(
 #endif
 }
 
+inline GtkWidget *make_tabs(
+    const char *const *labels,
+    size_t count,
+    int active_index = 0,
+    std::vector<GtkWidget *> *out_buttons = nullptr) {
+#ifdef NBASE_HAS_NUI
+  GtkWidget *bar = nui::gtk3::make_tabs(labels, count, active_index, out_buttons);
+  add_class(bar, "nb-tabbar");
+  if (out_buttons) {
+    for (size_t i = 0U; i < out_buttons->size(); i++) {
+      if ((*out_buttons)[i]) {
+        add_class((*out_buttons)[i], (static_cast<int>(i) == active_index) ? "nb-tab-active" : "nb-tab");
+      }
+    }
+  }
+  return bar;
+#else
+  GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  add_class(bar, "nb-tabbar");
+  if (out_buttons) out_buttons->clear();
+  if (!labels) return bar;
+  for (size_t i = 0U; i < count; i++) {
+    GtkWidget *btn = gtk_button_new_with_label(labels[i] ? labels[i] : "");
+    add_class(btn, (static_cast<int>(i) == active_index) ? "nb-tab-active" : "nb-tab");
+    gtk_box_pack_start(GTK_BOX(bar), btn, FALSE, FALSE, 0);
+    if (out_buttons) out_buttons->push_back(btn);
+  }
+  return bar;
+#endif
+}
+
+inline void set_active_tab(GtkWidget *const *buttons, size_t count, int active_index) {
+  if (!buttons) return;
+#ifdef NBASE_HAS_NUI
+  nui::gtk3::set_active_tab(buttons, count, active_index);
+#endif
+  for (size_t i = 0U; i < count; i++) {
+    if (!buttons[i]) continue;
+    GtkStyleContext *ctx = gtk_widget_get_style_context(buttons[i]);
+    gtk_style_context_remove_class(ctx, "nb-tab");
+    gtk_style_context_remove_class(ctx, "nb-tab-active");
+    gtk_style_context_add_class(ctx, (static_cast<int>(i) == active_index) ? "nb-tab-active" : "nb-tab");
+  }
+}
+
 inline GtkWidget *make_progress_bar(
     const char *label,
     double percent,

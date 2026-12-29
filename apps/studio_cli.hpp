@@ -1487,6 +1487,40 @@ inline const char *option_label_at(
   return options[index];
 }
 
+struct StudioTabMeta {
+  const char *name;
+  const char *label;
+  const char *title;
+  const char *subtitle;
+};
+
+inline size_t studio_tab_count() {
+  return 5U;
+}
+
+inline const char *const *studio_tab_labels(size_t *out_count = nullptr) {
+  static const char *const kLabels[5] = {
+      "Overview", "Collections", "Vectors", "Search", "Configuration"};
+  if (out_count) *out_count = 5U;
+  return kLabels;
+}
+
+inline StudioTabMeta studio_tab_meta(int index) {
+  static const StudioTabMeta kMeta[5] = {
+      {"overview", "Overview", "Engine Overview & Administration",
+       "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates."},
+      {"collections", "Collections", "Multi-Collection Management",
+       "Inspect existing collections or create a new directory under your local data path."},
+      {"vectors", "Vectors", "Vector Records Browser",
+       "Paginate IDs, inspect vector values, UTF-8 text, and metadata, or delete records."},
+      {"search", "Search", "BM25 Full-Text Search",
+       "Run instant BM25 full-text queries directly against the embedded nbase engine."},
+      {"config", "Configuration", "Configuration & Token",
+       "Manage Bearer API token, local HTTP endpoint, and storage directory."}};
+  if (index < 0 || index >= 5) return kMeta[0];
+  return kMeta[index];
+}
+
 inline std::string sanitize_double_quoted_shell_arg(const std::string &in) {
   std::string out;
   out.reserve(in.size());

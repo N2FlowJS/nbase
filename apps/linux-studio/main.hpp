@@ -73,33 +73,13 @@ inline double file_size_mb(const std::string &path) {
 }
 
 inline void switch_tab(int tab) {
-  static const char *NAMES[5] = {"overview", "collections", "vectors", "search", "config"};
-  static const char *TITLES[5] = {
-      "Engine Overview & Administration",
-      "Multi-Collection Management",
-      "Vector Records Browser",
-      "BM25 Full-Text Search",
-      "Configuration & Token"
-  };
-  static const char *SUBS[5] = {
-      "Live stats, WAL persistence, HNSW rebuild, and SHA-256 verified GitHub Release updates.",
-      "Inspect existing collections or create a new directory under your local data path.",
-      "Paginate IDs, inspect vector values, UTF-8 text, and metadata, or delete records.",
-      "Run instant BM25 full-text queries directly against the embedded nbase engine.",
-      "Manage Bearer API token, local HTTP endpoint, and storage directory."
-  };
-  if (tab < 0 || tab >= 5) return;
+  if (tab < 0 || static_cast<size_t>(tab) >= nbase_studio_cli::studio_tab_count()) return;
+  const auto meta = nbase_studio_cli::studio_tab_meta(tab);
   g_state.active_tab = tab;
-  gtk_stack_set_visible_child_name(GTK_STACK(g_state.stack), NAMES[tab]);
-  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_title), TITLES[tab]);
-  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_sub), SUBS[tab]);
-
-  for (int i = 0; i < 5; i++) {
-    GtkStyleContext *ctx = gtk_widget_get_style_context(g_state.tab_btns[i]);
-    gtk_style_context_remove_class(ctx, "nb-tab");
-    gtk_style_context_remove_class(ctx, "nb-tab-active");
-    gtk_style_context_add_class(ctx, i == tab ? "nb-tab-active" : "nb-tab");
-  }
+  gtk_stack_set_visible_child_name(GTK_STACK(g_state.stack), meta.name);
+  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_title), meta.title);
+  gtk_label_set_text(GTK_LABEL(g_state.lbl_page_sub), meta.subtitle);
+  ui::set_active_tab(g_state.tab_btns, nbase_studio_cli::studio_tab_count(), tab);
 
   if (tab == 0) {
     tabs::overview::refresh(g_state);
@@ -365,14 +345,13 @@ inline int run(int argc, char **argv) {
   gtk_box_pack_start(GTK_BOX(root), hdr, FALSE, FALSE, 0);
 
   /* Tab bar */
-  GtkWidget *tabbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  ui::add_class(tabbar, "nb-tabbar");
-  const char *labels[5] = {"Overview", "Collections", "Vectors", "Search", "Configuration"};
-  for (int i = 0; i < 5; i++) {
-    g_state.tab_btns[i] = gtk_button_new_with_label(labels[i]);
-    ui::add_class(g_state.tab_btns[i], "nb-tab");
-    g_signal_connect(g_state.tab_btns[i], "clicked", G_CALLBACK(on_tab_clicked), GINT_TO_POINTER(i));
-    gtk_box_pack_start(GTK_BOX(tabbar), g_state.tab_btns[i], FALSE, FALSE, 0);
+  size_t tab_cnt = 0U;
+  const char *const *tab_labels = nbase_studio_cli::studio_tab_labels(&tab_cnt);
+  std::vector<GtkWidget *> built_tabs;
+  GtkWidget *tabbar = ui::make_tabs(tab_labels, tab_cnt, 0, &built_tabs);
+  for (size_t i = 0U; i < built_tabs.size() && i < 5U; i++) {
+    g_state.tab_btns[i] = built_tabs[i];
+    g_signal_connect(g_state.tab_btns[i], "clicked", G_CALLBACK(on_tab_clicked), GINT_TO_POINTER(static_cast<int>(i)));
   }
   gtk_box_pack_start(GTK_BOX(root), tabbar, FALSE, FALSE, 0);
 

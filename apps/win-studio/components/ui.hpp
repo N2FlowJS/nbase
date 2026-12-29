@@ -512,6 +512,22 @@ inline void draw_owner_button(const DRAWITEMSTRUCT *dis, bool is_primary, const 
   SelectObject(hdc, old_font);
 }
 
+inline void draw_tab_button(const DRAWITEMSTRUCT *dis, bool active, const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  wchar_t wtxt[64] = {0};
+  GetWindowTextW(dis->hwndItem, wtxt, static_cast<int>(sizeof(wtxt) / sizeof(wtxt[0])));
+  nui::win32::Win32Theme nt;
+  nt.palette = t.nui_palette();
+  nt.dark = t.dark;
+  nt.font_bold = t.font_bold;
+  nt.font_ui = t.font_ui;
+  nt.font_mono = t.font_mono;
+  nui::win32::draw_tab_item(dis->hDC, dis->rcItem, wtxt, active, nt);
+#else
+  draw_owner_button(dis, active, t);
+#endif
+}
+
 inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                        HFONT font, DWORD extra_style = 0) {
   HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | SS_NOPREFIX | extra_style, x, y, w, h, parent,
