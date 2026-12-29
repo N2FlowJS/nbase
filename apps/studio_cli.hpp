@@ -1365,6 +1365,37 @@ inline EmptyStateCopy vectors_empty_state_copy(bool lookup_missing) {
           "Insert embeddings via the HTTP API, CLI, or MCP server, then click Refresh."};
 }
 
+inline const char *const *search_mode_options(size_t *out_count) {
+  static const char *const kModes[3] = {"BM25 Text", "Vector (Embed)", "Hybrid (RRF)"};
+  if (out_count) *out_count = 3U;
+  return kModes;
+}
+
+inline const char *const *search_rerank_options(size_t *out_count) {
+  static const char *const kReranks[2] = {"Standard", "Diversity (MMR)"};
+  if (out_count) *out_count = 2U;
+  return kReranks;
+}
+
+inline const char *const *collection_metric_options(size_t *out_count) {
+  static const char *const kMetrics[7] = {
+      "cosine", "euclidean", "inner_product", "squared_euclidean",
+      "manhattan", "chebyshev", "hamming"};
+  if (out_count) *out_count = 7U;
+  return kMetrics;
+}
+
+inline const char *option_label_at(
+    const char *const *options,
+    size_t count,
+    int index,
+    const char *fallback = "") {
+  if (!options || index < 0 || static_cast<size_t>(index) >= count || !options[index]) {
+    return fallback ? fallback : "";
+  }
+  return options[index];
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

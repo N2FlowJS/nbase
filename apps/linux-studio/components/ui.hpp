@@ -283,6 +283,52 @@ inline GtkWidget *make_button(const char *label, bool primary = false) {
   return btn;
 }
 
+inline GtkWidget *make_input(
+    const char *placeholder = nullptr,
+    const char *initial_text = nullptr,
+    bool editable = true,
+    bool secret = false,
+    bool mono = false) {
+#ifdef NBASE_HAS_NUI
+  GtkWidget *entry = nui::gtk3::make_input(placeholder, initial_text);
+#else
+  GtkWidget *entry = gtk_entry_new();
+  if (placeholder && placeholder[0] != '\0') {
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), placeholder);
+  }
+  if (initial_text && initial_text[0] != '\0') {
+    gtk_entry_set_text(GTK_ENTRY(entry), initial_text);
+  }
+#endif
+  if (!editable) gtk_editable_set_editable(GTK_EDITABLE(entry), FALSE);
+  if (secret) gtk_entry_set_visibility(GTK_ENTRY(entry), FALSE);
+  if (mono) add_class(entry, "nb-mono");
+  return entry;
+}
+
+inline GtkWidget *make_select(
+    const char *const *options = nullptr,
+    size_t count = 0U,
+    int active_index = 0) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_select(options, count, active_index);
+#else
+  GtkWidget *combo = gtk_combo_box_text_new();
+  if (options) {
+    for (size_t i = 0U; i < count; i++) {
+      if (options[i]) {
+        gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(combo), options[i]);
+      }
+    }
+    if (count > 0U) {
+      int idx = (active_index >= 0 && static_cast<size_t>(active_index) < count) ? active_index : 0;
+      gtk_combo_box_set_active(GTK_COMBO_BOX(combo), idx);
+    }
+  }
+  return combo;
+#endif
+}
+
 inline GtkWidget *make_progress_bar(
     const char *label,
     double percent,

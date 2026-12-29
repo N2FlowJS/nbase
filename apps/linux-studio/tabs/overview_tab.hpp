@@ -298,11 +298,8 @@ inline GtkWidget *build(State &s) {
 
   GtkWidget *card2 = ui::make_card("GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", upd_actions);
   GtkWidget *upd_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-  s.ov_tag_entry = gtk_entry_new();
-  gtk_entry_set_text(GTK_ENTRY(s.ov_tag_entry), "latest");
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.ov_tag_entry), "latest or v1.33.0");
+  s.ov_tag_entry = ui::make_input("latest or v1.33.0", "latest", true, false, true);
   gtk_widget_set_size_request(s.ov_tag_entry, 180, -1);
-  ui::add_class(s.ov_tag_entry, "nb-mono");
   s.ov_upd_lbl = gtk_label_new("Not checked yet.");
   gtk_widget_set_halign(s.ov_upd_lbl, GTK_ALIGN_START);
   gtk_label_set_ellipsize(GTK_LABEL(s.ov_upd_lbl), PANGO_ELLIPSIZE_END);

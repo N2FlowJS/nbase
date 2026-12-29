@@ -35,16 +35,21 @@ inline std::wstring format_item_text(const SearchResultItem &item) {
 inline void build(State &s, HINSTANCE hInst) {
   s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "SEARCH", 40, 192, 68, 20, s.theme.font_bold));
   s.srch_mode_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 112, 188, 114, 120, s.theme.font_ui));
-  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("BM25 Text"));
-  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Vector (Embed)"));
-  SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Hybrid (RRF)"));
+  size_t mode_cnt = 0U;
+  const char *const *modes = nbase_studio_cli::search_mode_options(&mode_cnt);
+  for (size_t i = 0U; i < mode_cnt; i++) {
+    SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(modes[i]));
+  }
   SendMessageA(s.srch_mode_combo, CB_SETCURSEL, 0, 0);
   s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 232, 188, 186, 160, s.theme.font_ui));
   SendMessageA(s.srch_emb_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("(Select model)"));
   SendMessageA(s.srch_emb_combo, CB_SETCURSEL, 0, 0);
   s.srch_rerank_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 424, 188, 118, 120, s.theme.font_ui));
-  SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Standard"));
-  SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Diversity (MMR)"));
+  size_t rerank_cnt = 0U;
+  const char *const *reranks = nbase_studio_cli::search_rerank_options(&rerank_cnt);
+  for (size_t i = 0U; i < rerank_cnt; i++) {
+    SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(reranks[i]));
+  }
   SendMessageA(s.srch_rerank_combo, CB_SETCURSEL, 0, 0);
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));

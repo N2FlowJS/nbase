@@ -339,17 +339,12 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card), scroll, TRUE, TRUE, 0);
 
   GtkWidget *form = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.col_name_entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.col_name_entry), "collection-name");
-  ui::add_class(s.col_name_entry, "nb-mono");
-  s.col_dim_entry = gtk_entry_new();
-  gtk_entry_set_text(GTK_ENTRY(s.col_dim_entry), "1024");
+  s.col_name_entry = ui::make_input("collection-name", nullptr, true, false, true);
+  s.col_dim_entry = ui::make_input(nullptr, "1024", true, false, true);
   gtk_widget_set_size_request(s.col_dim_entry, 80, -1);
-  ui::add_class(s.col_dim_entry, "nb-mono");
-  s.col_metric_combo = gtk_combo_box_text_new();
-  const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
-  for (const char *m : cmetrics) gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.col_metric_combo), m);
-  gtk_combo_box_set_active(GTK_COMBO_BOX(s.col_metric_combo), 0);
+  size_t cmetrics_cnt = 0U;
+  const char *const *cmetrics = nbase_studio_cli::collection_metric_options(&cmetrics_cnt);
+  s.col_metric_combo = ui::make_select(cmetrics, cmetrics_cnt, 0);
   GtkWidget *btn_create = ui::make_button("Create Collection", true);
   g_signal_connect(btn_create, "clicked", G_CALLBACK(on_create), &s);
 

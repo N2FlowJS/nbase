@@ -629,6 +629,27 @@ static void test_status_tone_helpers() {
   CHECK(vmiss.description != nullptr && vmiss.description[0] != '\0');
 }
 
+static void test_select_option_tables() {
+  size_t n_modes = 0U;
+  const char *const *modes = nbase_studio_cli::search_mode_options(&n_modes);
+  CHECK(n_modes == 3U && modes != nullptr);
+  CHECK(std::string(nbase_studio_cli::option_label_at(modes, n_modes, 0)) == "BM25 Text");
+  CHECK(std::string(nbase_studio_cli::option_label_at(modes, n_modes, 2)) == "Hybrid (RRF)");
+  CHECK(std::string(nbase_studio_cli::option_label_at(modes, n_modes, 99, "fallback")) == "fallback");
+  CHECK(std::string(nbase_studio_cli::option_label_at(modes, n_modes, -1, "neg")) == "neg");
+
+  size_t n_rerank = 0U;
+  const char *const *reranks = nbase_studio_cli::search_rerank_options(&n_rerank);
+  CHECK(n_rerank == 2U && reranks != nullptr);
+  CHECK(std::string(nbase_studio_cli::option_label_at(reranks, n_rerank, 1)) == "Diversity (MMR)");
+
+  size_t n_metrics = 0U;
+  const char *const *metrics = nbase_studio_cli::collection_metric_options(&n_metrics);
+  CHECK(n_metrics == 7U && metrics != nullptr);
+  CHECK(std::string(nbase_studio_cli::option_label_at(metrics, n_metrics, 0)) == "cosine");
+  CHECK(std::string(nbase_studio_cli::option_label_at(metrics, n_metrics, 6)) == "hamming");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -641,6 +662,7 @@ int main() {
   test_dir_and_file_uri_helpers();
   test_compute_overview_rates();
   test_status_tone_helpers();
+  test_select_option_tables();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

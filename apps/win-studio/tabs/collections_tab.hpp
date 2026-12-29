@@ -141,8 +141,11 @@ inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Dim:", 312, 416, 36, 20, s.theme.font_ui));
   s.col_dim = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "1024", 350, 412, 84, 26, s.theme.font_mono, ES_NUMBER));
   s.col_metric = s.col_group.add(ui::make_combo(s.hwnd_main, hInst, 446, 412, 240, 180, s.theme.font_ui));
-  const char *cmetrics[7] = {"cosine", "euclidean", "inner_product", "squared_euclidean", "manhattan", "chebyshev", "hamming"};
-  for (int i = 0; i < 7; i++) SendMessageA(s.col_metric, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cmetrics[i]));
+  size_t cmetrics_cnt = 0U;
+  const char *const *cmetrics = nbase_studio_cli::collection_metric_options(&cmetrics_cnt);
+  for (size_t i = 0U; i < cmetrics_cnt; i++) {
+    SendMessageA(s.col_metric, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(cmetrics[i]));
+  }
   SendMessageA(s.col_metric, CB_SETCURSEL, 0, 0);
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_CREATE, "Create Collection", 700, 412, 164, 26, s.theme.font_bold));
 }

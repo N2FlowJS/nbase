@@ -219,18 +219,14 @@ inline GtkWidget *build(State &s) {
   GtkWidget *card = ui::make_card("BM25 FULL-TEXT QUERY", actions);
 
   GtkWidget *mrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.srch_mode_combo = gtk_combo_box_text_new();
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "BM25 Text");
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "Vector (Embed)");
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_mode_combo), "Hybrid (RRF)");
-  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_mode_combo), 0);
-  s.srch_emb_combo = gtk_combo_box_text_new();
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_emb_combo), "(Select model)");
-  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_emb_combo), 0);
-  s.srch_rerank_combo = gtk_combo_box_text_new();
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_rerank_combo), "Standard");
-  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_rerank_combo), "Diversity (MMR)");
-  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_rerank_combo), 0);
+  size_t mode_cnt = 0U;
+  const char *const *modes = nbase_studio_cli::search_mode_options(&mode_cnt);
+  s.srch_mode_combo = ui::make_select(modes, mode_cnt, 0);
+  const char *emb_init[1] = {"(Select model)"};
+  s.srch_emb_combo = ui::make_select(emb_init, 1U, 0);
+  size_t rerank_cnt = 0U;
+  const char *const *reranks = nbase_studio_cli::search_rerank_options(&rerank_cnt);
+  s.srch_rerank_combo = ui::make_select(reranks, rerank_cnt, 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Mode:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_mode_combo, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Model:"), FALSE, FALSE, 0);
@@ -240,12 +236,9 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card), mrow, FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.srch_query_entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.srch_query_entry), "Enter BM25 full-text query...");
-  s.srch_k_entry = gtk_entry_new();
-  gtk_entry_set_text(GTK_ENTRY(s.srch_k_entry), "10");
+  s.srch_query_entry = ui::make_input("Enter BM25 full-text query...");
+  s.srch_k_entry = ui::make_input(nullptr, "10", true, false, true);
   gtk_widget_set_size_request(s.srch_k_entry, 58, -1);
-  ui::add_class(s.srch_k_entry, "nb-mono");
   GtkWidget *btn_run = ui::make_button("Run Search", true);
   g_signal_connect(btn_run, "clicked", G_CALLBACK(on_run), &s);
   g_signal_connect(s.srch_query_entry, "activate", G_CALLBACK(on_run), &s);

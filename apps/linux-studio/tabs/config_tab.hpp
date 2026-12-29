@@ -209,10 +209,7 @@ inline GtkWidget *build(State &s) {
 
   GtkWidget *card1 = ui::make_card("TOKEN & SECRET", t_actions);
   GtkWidget *tok_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  s.cfg_token_entry = gtk_entry_new();
-  gtk_entry_set_visibility(GTK_ENTRY(s.cfg_token_entry), FALSE);
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_token_entry), "NBASE_API_KEY (Bearer Token)");
-  ui::add_class(s.cfg_token_entry, "nb-mono");
+  s.cfg_token_entry = ui::make_input("NBASE_API_KEY (Bearer Token)", nullptr, true, true, true);
   s.cfg_show_btn = ui::make_button("Show");
   GtkWidget *btn_gen = ui::make_button("Generate");
   GtkWidget *btn_cp = ui::make_button("Copy");
@@ -239,34 +236,26 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(e_actions), btn_esave, FALSE, FALSE, 0);
 
   GtkWidget *card_emb = ui::make_card("EMBEDDING MODELS (OPENAI /embeddings)", e_actions);
-  s.cfg_emb_combo = gtk_combo_box_text_new();
+  s.cfg_emb_combo = ui::make_select();
   g_signal_connect(s.cfg_emb_combo, "changed", G_CALLBACK(on_emb_selected), &s);
   gtk_box_pack_start(GTK_BOX(card_emb), s.cfg_emb_combo, FALSE, FALSE, 0);
 
   GtkWidget *erow1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  s.cfg_emb_name = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_name), "Name (e.g. Qwen3 Local)");
-  s.cfg_emb_model = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_model), "Model ID (ai/qwen3-embedding)");
-  ui::add_class(s.cfg_emb_model, "nb-mono");
-  s.cfg_emb_dim = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_dim), "Dim");
+  s.cfg_emb_name = ui::make_input("Name (e.g. Qwen3 Local)");
+  s.cfg_emb_model = ui::make_input("Model ID (ai/qwen3-embedding)", nullptr, true, false, true);
+  s.cfg_emb_dim = ui::make_input("Dim", nullptr, true, false, true);
   gtk_widget_set_size_request(s.cfg_emb_dim, 72, -1);
-  ui::add_class(s.cfg_emb_dim, "nb-mono");
   gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_name, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_model, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(erow1), s.cfg_emb_dim, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card_emb), erow1, FALSE, FALSE, 0);
 
   GtkWidget *erow2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  s.cfg_emb_url = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_url), "http://127.0.0.1:12434/engines/llama.cpp/v1");
-  gtk_entry_set_text(GTK_ENTRY(s.cfg_emb_url), "http://127.0.0.1:12434/engines/llama.cpp/v1");
-  ui::add_class(s.cfg_emb_url, "nb-mono");
-  s.cfg_emb_key = gtk_entry_new();
-  gtk_entry_set_visibility(GTK_ENTRY(s.cfg_emb_key), FALSE);
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.cfg_emb_key), "API Key (optional)");
-  ui::add_class(s.cfg_emb_key, "nb-mono");
+  s.cfg_emb_url = ui::make_input(
+      "http://127.0.0.1:12434/engines/llama.cpp/v1",
+      "http://127.0.0.1:12434/engines/llama.cpp/v1",
+      true, false, true);
+  s.cfg_emb_key = ui::make_input("API Key (optional)", nullptr, true, true, true);
   gtk_box_pack_start(GTK_BOX(erow2), s.cfg_emb_url, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(erow2), s.cfg_emb_key, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card_emb), erow2, FALSE, FALSE, 0);
@@ -275,10 +264,7 @@ inline GtkWidget *build(State &s) {
   /* Card 3: Server & Storage */
   GtkWidget *card2 = ui::make_card("SERVER & STORAGE");
   GtkWidget *u_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  s.cfg_url_entry = gtk_entry_new();
-  gtk_editable_set_editable(GTK_EDITABLE(s.cfg_url_entry), FALSE);
-  gtk_entry_set_text(GTK_ENTRY(s.cfg_url_entry), s.url.c_str());
-  ui::add_class(s.cfg_url_entry, "nb-mono");
+  s.cfg_url_entry = ui::make_input(nullptr, s.url.c_str(), false, false, true);
   GtkWidget *btn_cpu = ui::make_button("Copy URL");
   g_signal_connect(btn_cpu, "clicked", G_CALLBACK(on_copy_url), &s);
   gtk_box_pack_start(GTK_BOX(u_row), s.cfg_url_entry, TRUE, TRUE, 0);
@@ -286,10 +272,7 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(card2), u_row, FALSE, FALSE, 0);
 
   GtkWidget *d_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  s.cfg_data_entry = gtk_entry_new();
-  gtk_editable_set_editable(GTK_EDITABLE(s.cfg_data_entry), FALSE);
-  gtk_entry_set_text(GTK_ENTRY(s.cfg_data_entry), s.data_dir.c_str());
-  ui::add_class(s.cfg_data_entry, "nb-mono");
+  s.cfg_data_entry = ui::make_input(nullptr, s.data_dir.c_str(), false, false, true);
   GtkWidget *btn_open = ui::make_button("Open Folder");
   g_signal_connect(btn_open, "clicked", G_CALLBACK(on_open_data), &s);
   gtk_box_pack_start(GTK_BOX(d_row), s.cfg_data_entry, TRUE, TRUE, 0);

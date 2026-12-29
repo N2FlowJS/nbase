@@ -296,9 +296,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *card = ui::make_card("VECTOR RECORDS (DEFAULT)", actions);
 
   GtkWidget *top_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-  s.vec_id_entry = gtk_entry_new();
-  gtk_entry_set_placeholder_text(GTK_ENTRY(s.vec_id_entry), "Lookup by ID (uint64)…");
-  ui::add_class(s.vec_id_entry, "nb-mono");
+  s.vec_id_entry = ui::make_input("Lookup by ID (uint64)\xE2\x80\xA6", nullptr, true, false, true);
   GtkWidget *btn_lookup = ui::make_button("Find", true);
   GtkWidget *btn_copy = ui::make_button("Copy Detail");
   g_signal_connect(btn_lookup, "clicked", G_CALLBACK(on_lookup), &s);
