@@ -242,12 +242,13 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     }
     if (s.srch_list) InvalidateRect(s.srch_list, nullptr, TRUE);
 
+    const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
     char smsg[128];
     if (count == 0U) {
-      std::snprintf(smsg, sizeof(smsg), "No matching documents found.");
+      std::snprintf(smsg, sizeof(smsg), "No matching documents found (%s).", mode_name);
     } else {
-      std::snprintf(smsg, sizeof(smsg), "BM25 search returned %u result(s). Double-click a card to inspect.",
-                    static_cast<unsigned int>(count));
+      std::snprintf(smsg, sizeof(smsg), "%s search returned %u result(s). Double-click a card to inspect.",
+                    mode_name, static_cast<unsigned int>(count));
     }
     s.set_status(smsg);
     return true;

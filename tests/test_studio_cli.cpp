@@ -396,6 +396,107 @@ static void test_preview_table_and_inspect_collection() {
   (void)nbase_studio_cli::remove_dir_recursive(base);
 }
 
+static void test_export_collection_ndjson_ui() {
+#ifdef _WIN32
+  std::string base = ".\\nb_studio_export_test_dir";
+  std::string out_tbl = ".\\nb_studio_export_tbl.ndjson";
+  std::string out_vec = ".\\nb_studio_export_vec.ndjson";
+  std::string dir_target = ".";
+  const char sep = '\\';
+#else
+  std::string base = "/tmp/nb_studio_export_test_dir";
+  std::string out_tbl = "/tmp/nb_studio_export_tbl.ndjson";
+  std::string out_vec = "/tmp/nb_studio_export_vec.ndjson";
+  std::string dir_target = "/tmp";
+  const char sep = '/';
+#endif
+  (void)nbase_studio_cli::remove_dir_recursive(base);
+  std::remove(out_tbl.c_str());
+  std::remove(out_vec.c_str());
+  CHECK(nb_mkdir(base.c_str()) == 0);
+
+  std::string err;
+  CHECK(nbase_studio_cli::create_collection_dir(base, "exp_tbl", 0U, NBASE_METRIC_COSINE, err));
+  CHECK(nbase_studio_cli::create_collection_dir(base, "exp_vec", 4U, NBASE_METRIC_COSINE, err));
+  std::string tdir = base + sep + "collections" + sep + "exp_tbl";
+  std::string vdir = base + sep + "collections" + sep + "exp_vec";
+
+  nbase_rel_table_t *tbl = nullptr;
+  CHECK(nbase_rel_table_open(tdir.c_str(), &tbl) == NBASE_OK && tbl != nullptr);
+  nbase_meta_field_t tf[2];
+  std::memset(tf, 0, sizeof(tf));
+  tf[0].key = "note";
+  tf[0].value.type = NBASE_META_STRING;
+  tf[0].value.as.str = "a\"b\\c";
+  tf[1].key = "count";
+  tf[1].value.type = NBASE_META_INT64;
+  tf[1].value.as.i64 = 7LL;
+  nbase_rel_upsert_opts_t topts;
+  std::memset(&topts, 0, sizeof(topts));
+  CHECK(nbase_rel_table_upsert(tbl, "row:1", tf, 2U, &topts, nbase_rel_now_ms(), nullptr) == NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  nbase_db_t *vdb = nullptr;
+  CHECK(nbase_open_wal(vdir.c_str(), &vdb) == NBASE_OK && vdb != nullptr);
+  const float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  const float v2[4] = {0.0f, 1.0f, 0.0f, 0.0f};
+  CHECK(nbase_upsert(vdb, 10ULL, v1, 4U) == NBASE_OK);
+  CHECK(nbase_set_text(vdb, 10ULL, "hello \"world\"") == NBASE_OK);
+  nbase_meta_field_t mf;
+  std::memset(&mf, 0, sizeof(mf));
+  mf.key = "tag";
+  mf.value.type = NBASE_META_STRING;
+  mf.value.as.str = "alpha";
+  CHECK(nbase_set_meta(vdb, 10ULL, &mf, 1U) == NBASE_OK);
+  CHECK(nbase_upsert(vdb, 20ULL, v2, 4U) == NBASE_OK);
+  CHECK(nbase_save(vdb, vdir.c_str()) == NBASE_OK);
+  CHECK(nbase_wal_checkpoint(vdb) == NBASE_OK);
+  nbase_close(vdb);
+
+  auto read_all = [](const std::string &p) -> std::string {
+    FILE *fp = std::fopen(p.c_str(), "rb");
+    if (!fp) return "";
+    std::string s;
+    char buf[1024];
+    size_t n = 0;
+    while ((n = std::fread(buf, 1U, sizeof(buf), fp)) > 0U) s.append(buf, n);
+    std::fclose(fp);
+    return s;
+  };
+
+  uint64_t exported = 0ULL;
+  std::string msg;
+  CHECK(nbase_studio_cli::export_collection_ndjson_ui(
+      base, "exp_tbl", "default", nullptr, out_tbl, exported, msg));
+  CHECK(exported == 1ULL);
+  std::string t_ndjson = read_all(out_tbl);
+  CHECK(t_ndjson.find("\"pk\":\"row:1\"") != std::string::npos);
+  CHECK(t_ndjson.find("\"note\":\"a\\\"b\\\\c\"") != std::string::npos);
+  CHECK(t_ndjson.find("\"count\":7") != std::string::npos);
+
+  CHECK(nbase_studio_cli::export_collection_ndjson_ui(
+      base, "exp_vec", "default", nullptr, out_vec, exported, msg));
+  CHECK(exported == 2ULL);
+  std::string v_ndjson = read_all(out_vec);
+  CHECK(v_ndjson.find("\"id\":10") != std::string::npos);
+  CHECK(v_ndjson.find("\"text\":\"hello \\\"world\\\"\"") != std::string::npos);
+  CHECK(v_ndjson.find("\"tag\":\"alpha\"") != std::string::npos);
+  CHECK(v_ndjson.find("\"id\":20") != std::string::npos);
+
+  CHECK(!nbase_studio_cli::export_collection_ndjson_ui(
+      base, "../bad", "default", nullptr, out_tbl, exported, msg));
+  CHECK(!nbase_studio_cli::export_collection_ndjson_ui(
+      base, "exp_tbl", "default", nullptr, "", exported, msg));
+  CHECK(!nbase_studio_cli::export_collection_ndjson_ui(
+      base, "exp_tbl", "default", nullptr, dir_target, exported, msg));
+  CHECK(!nbase_studio_cli::export_collection_ndjson_ui(
+      base, "missing_col", "default", nullptr, out_tbl, exported, msg));
+
+  std::remove(out_tbl.c_str());
+  std::remove(out_vec.c_str());
+  (void)nbase_studio_cli::remove_dir_recursive(base);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -403,6 +504,7 @@ int main() {
   test_create_collection_dir();
   test_maintain_table_collection_dir();
   test_preview_table_and_inspect_collection();
+  test_export_collection_ndjson_ui();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

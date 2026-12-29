@@ -192,7 +192,11 @@ inline void show_info_dialog(GtkWidget *parent, const char *title, const std::st
 }
 
 inline void open_url(const std::string &target) {
+#ifdef NBASE_HAS_NUI
+  nui::gtk3::open_url_safe(target.c_str());
+#else
   (void)gtk_show_uri_on_window(nullptr, target.c_str(), GDK_CURRENT_TIME, nullptr);
+#endif
 }
 
 }  // namespace linux_studio::ui

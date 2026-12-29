@@ -346,7 +346,7 @@ option(NBASE_BUILD_DESKTOP "Build native C++17 nbase-studio desktop application"
         target_compile_definitions(nbase_studio PRIVATE NBASE_HAS_NUI=1)
         message(STATUS "nbase-studio: using shared nui headers from ${NBASE_NUI_INCLUDE_DIR}")
       endif()
-      target_link_libraries(nbase_studio PRIVATE nbase_static ${NBASE_MATH_LIB} ${NBASE_THREADS_LIB} ws2_32 winhttp bcrypt shell32 user32 gdi32)
+      target_link_libraries(nbase_studio PRIVATE nbase_static ${NBASE_MATH_LIB} ${NBASE_THREADS_LIB} ws2_32 winhttp bcrypt comdlg32 shell32 user32 gdi32)
       set(NBASE_WIN_FILETYPE VFT_APP)
       set(NBASE_WIN_FILEDESC "nbase Studio Desktop Application")
       set(NBASE_WIN_INTERNALNAME "nbase-studio")

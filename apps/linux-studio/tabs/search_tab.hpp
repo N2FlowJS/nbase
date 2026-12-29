@@ -185,9 +185,10 @@ inline void on_run(GtkWidget *, gpointer data) {
   std::snprintf(cnt, sizeof(cnt), "%u RESULTS", static_cast<unsigned int>(count));
   gtk_label_set_text(GTK_LABEL(s->srch_count_lbl), cnt);
 
+  const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
   char smsg[128];
-  std::snprintf(smsg, sizeof(smsg), "BM25 search returned %u result(s). Click/Enter or double-click a card to inspect.",
-                static_cast<unsigned int>(count));
+  std::snprintf(smsg, sizeof(smsg), "%s search returned %u result(s). Click/Enter or double-click a card to inspect.",
+                mode_name, static_cast<unsigned int>(count));
   s->set_status(smsg);
 }
 

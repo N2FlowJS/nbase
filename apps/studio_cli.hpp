@@ -13,6 +13,7 @@ int nbase_http_server_delete_collection(nbase_http_server_t *srv,
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -910,6 +911,263 @@ inline bool delete_collection_ui(
     return false;
   }
   out_msg = "Deleted collection '" + cname + "'.";
+  return true;
+}
+
+inline void append_ndjson_meta_value(std::string &out, const nbase_meta_value_t &val) {
+  switch (val.type) {
+    case NBASE_META_INT64:
+      out += std::to_string(static_cast<long long>(val.as.i64));
+      break;
+    case NBASE_META_DOUBLE:
+      if (std::isfinite(val.as.f64)) {
+        char fbuf[64];
+        std::snprintf(fbuf, sizeof(fbuf), "%.17g", val.as.f64);
+        out += fbuf;
+      } else {
+        out += "0";
+      }
+      break;
+    case NBASE_META_BOOL:
+      out += (val.as.b ? "true" : "false");
+      break;
+    case NBASE_META_STRING:
+      out += "\"";
+      out += json_escape(val.as.str ? val.as.str : "");
+      out += "\"";
+      break;
+    default:
+      out += "null";
+      break;
+  }
+}
+
+struct NdjsonMetaCtx {
+  std::string *out;
+  bool first;
+};
+
+inline bool ndjson_meta_iter_cb(const char *key, const nbase_meta_value_t *val, void *user_ctx) {
+  auto *ctx = static_cast<NdjsonMetaCtx *>(user_ctx);
+  if (!ctx || !ctx->out || !key || !val) return true;
+  if (!ctx->first) *ctx->out += ',';
+  ctx->first = false;
+  *ctx->out += "\"";
+  *ctx->out += json_escape(key);
+  *ctx->out += "\":";
+  append_ndjson_meta_value(*ctx->out, *val);
+  return true;
+}
+
+inline bool export_collection_ndjson_ui(
+    const std::string &data_dir,
+    const std::string &cname,
+    const std::string &active_collection,
+    nbase_db_t *active_db,
+    const std::string &out_path,
+    uint64_t &out_records,
+    std::string &out_msg) {
+  out_records = 0ULL;
+  out_msg.clear();
+  if (cname.empty() || !is_valid_collection_name(cname.c_str())) {
+    out_msg = "Invalid collection name.";
+    return false;
+  }
+  if (out_path.empty()) {
+    out_msg = "Output NDJSON file path is required.";
+    return false;
+  }
+#ifdef _WIN32
+  DWORD oattr = GetFileAttributesA(out_path.c_str());
+  if (oattr != INVALID_FILE_ATTRIBUTES && (oattr & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+#else
+  struct stat ost;
+  if (stat(out_path.c_str(), &ost) == 0 && S_ISDIR(ost.st_mode)) {
+#endif
+    out_msg = "Output path cannot be a directory.";
+    return false;
+  }
+#ifdef _WIN32
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "\\collections\\" + cname);
+#else
+  const std::string target_dir = (cname == "default") ? data_dir : (data_dir + "/collections/" + cname);
+#endif
+
+  RelTableHeaderInfo rel;
+  if (cname != "default" && inspect_rel_table_dir(target_dir, rel)) {
+    nbase_rel_table_t *tbl = nullptr;
+    nbase_status_t st = nbase_rel_table_open(target_dir.c_str(), &tbl);
+    if (st != NBASE_OK || !tbl) {
+      out_msg = std::string("Failed to open table: ") + nbase_strerror(st);
+      return false;
+    }
+    FILE *fp = std::fopen(out_path.c_str(), "wb");
+    if (!fp) {
+      nbase_rel_table_close(tbl);
+      out_msg = "Failed to open NDJSON output file for writing.";
+      return false;
+    }
+    const int64_t now = nbase_rel_now_ms();
+    uint32_t offset = 0U;
+    bool io_ok = true;
+    std::string line;
+    for (;;) {
+      nbase_rel_row_t *rows = nullptr;
+      uint32_t count = 0U;
+      uint64_t total = 0ULL;
+      st = nbase_rel_table_query(tbl, nullptr, nullptr, false, 500U, offset, now, &rows, &count, &total);
+      if (st != NBASE_OK) {
+        io_ok = false;
+        out_msg = std::string("Failed to query table rows: ") + nbase_strerror(st);
+        break;
+      }
+      if (count == 0U) {
+        nbase_rel_rows_free(rows, count);
+        break;
+      }
+      for (uint32_t i = 0U; i < count; i++) {
+        const nbase_rel_row_t &row = rows[i];
+        line = "{\"pk\":\"";
+        line += json_escape(row.pk ? row.pk : "");
+        line += "\",\"expires_at_ms\":";
+        line += std::to_string(static_cast<long long>(row.expires_at_ms));
+        line += ",\"fields\":{";
+        for (uint32_t j = 0U; j < row.field_count; j++) {
+          if (j > 0U) line += ',';
+          line += "\"";
+          line += json_escape(row.fields[j].key ? row.fields[j].key : "");
+          line += "\":";
+          append_ndjson_meta_value(line, row.fields[j].value);
+        }
+        line += "}}\n";
+        if (std::fwrite(line.data(), 1U, line.size(), fp) != line.size()) {
+          io_ok = false;
+          out_msg = "Failed writing NDJSON output file.";
+          break;
+        }
+        out_records++;
+      }
+      nbase_rel_rows_free(rows, count);
+      if (!io_ok) break;
+      offset += count;
+      if (out_records >= total) break;
+    }
+    if (std::ferror(fp)) io_ok = false;
+    if (std::fclose(fp) != 0) io_ok = false;
+    nbase_rel_table_close(tbl);
+    if (!io_ok) {
+      std::remove(out_path.c_str());
+      out_records = 0ULL;
+      if (out_msg.empty()) out_msg = "Failed writing NDJSON output file.";
+      return false;
+    }
+    out_msg = "Exported " + std::to_string(static_cast<unsigned long long>(out_records)) +
+              " table row(s) from '" + cname + "' to " + out_path + ".";
+    return true;
+  }
+
+  NbvHeaderInfo nbv;
+  if (!inspect_nbv_dir(target_dir, nbv)) {
+    out_msg = "Selected collection has no initialized table or vector snapshot.";
+    return false;
+  }
+
+  nbase_db_t *db = nullptr;
+  nbase_db_t *opened_db = nullptr;
+  if (cname == active_collection && active_db != nullptr) {
+    db = active_db;
+  } else {
+    bool dummy_rebuild = false;
+    nbase_status_t ost_db = nbase_open_wal_fast(target_dir.c_str(), &opened_db, &dummy_rebuild);
+    if (ost_db != NBASE_OK || !opened_db) {
+      out_msg = std::string("Failed to open collection: ") + nbase_strerror(ost_db);
+      return false;
+    }
+    db = opened_db;
+  }
+
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  if (nbase_stats(db, &st) != NBASE_OK) {
+    if (opened_db) nbase_close(opened_db);
+    out_msg = "Failed to inspect vector collection stats.";
+    return false;
+  }
+
+  FILE *fp = std::fopen(out_path.c_str(), "wb");
+  if (!fp) {
+    if (opened_db) nbase_close(opened_db);
+    out_msg = "Failed to open NDJSON output file for writing.";
+    return false;
+  }
+
+  std::vector<float> vec((st.dim > 0U && st.dim <= 65536U) ? st.dim : 1U, 0.0f);
+  std::vector<char> tbuf(65536U, '\0');
+  std::string line;
+  uint64_t ids[256] = {0};
+  uint64_t offset = 0ULL;
+  bool io_ok = true;
+  for (;;) {
+    uint32_t count = 0U;
+    uint64_t total = 0ULL;
+    if (nbase_list_ids(db, offset, 256U, ids, &count, &total) != NBASE_OK) {
+      io_ok = false;
+      out_msg = "Failed to enumerate vector IDs.";
+      break;
+    }
+    if (count == 0U) break;
+    for (uint32_t i = 0U; i < count; i++) {
+      uint64_t vid = ids[i];
+      line = "{\"id\":";
+      line += std::to_string(static_cast<unsigned long long>(vid));
+      line += ",\"vector\":[";
+      if (st.dim > 0U && st.dim <= 65536U && nbase_get(db, vid, vec.data(), st.dim) == NBASE_OK) {
+        for (uint32_t d = 0U; d < st.dim; d++) {
+          if (d > 0U) line += ',';
+          if (std::isfinite(vec[d])) {
+            char fbuf[32];
+            std::snprintf(fbuf, sizeof(fbuf), "%.9g", vec[d]);
+            line += fbuf;
+          } else {
+            line += "0";
+          }
+        }
+      }
+      line += "]";
+      size_t tlen = 0U;
+      if (nbase_get_text(db, vid, tbuf.data(), tbuf.size() - 1U, &tlen) == NBASE_OK && tlen > 0U) {
+        size_t use = (tlen < tbuf.size() - 1U) ? tlen : (tbuf.size() - 1U);
+        tbuf[use] = '\0';
+        line += ",\"text\":\"";
+        line += json_escape(tbuf.data());
+        line += "\"";
+      }
+      line += ",\"metadata\":{";
+      NdjsonMetaCtx mctx{&line, true};
+      (void)nbase_foreach_meta(db, vid, ndjson_meta_iter_cb, &mctx);
+      line += "}}\n";
+      if (std::fwrite(line.data(), 1U, line.size(), fp) != line.size()) {
+        io_ok = false;
+        out_msg = "Failed writing NDJSON output file.";
+        break;
+      }
+      out_records++;
+    }
+    if (!io_ok) break;
+    offset += count;
+    if (offset >= total) break;
+  }
+  if (std::ferror(fp)) io_ok = false;
+  if (std::fclose(fp) != 0) io_ok = false;
+  if (opened_db) nbase_close(opened_db);
+  if (!io_ok) {
+    std::remove(out_path.c_str());
+    out_records = 0ULL;
+    if (out_msg.empty()) out_msg = "Failed writing NDJSON output file.";
+    return false;
+  }
+  out_msg = "Exported " + std::to_string(static_cast<unsigned long long>(out_records)) +
+            " vector record(s) from '" + cname + "' to " + out_path + ".";
   return true;
 }
 

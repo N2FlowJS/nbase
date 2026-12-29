@@ -3,6 +3,7 @@
 
 #ifdef _WIN32
 
+#include <commdlg.h>
 #include <shellapi.h>
 
 #include <cstdio>
@@ -126,13 +127,14 @@ inline void refresh(State &s) {
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "COLLECTIONS", 40, 192, 180, 20, s.theme.font_bold));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_INSPECT, "Inspect", 238, 188, 84, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_MAINTAIN, "Maintain", 330, 188, 98, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_SWITCH, "Set Active", 436, 188, 94, 26, s.theme.font_bold));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 538, 188, 92, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 638, 188, 130, 26, s.theme.font_ui));
-  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 776, 188, 88, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_label(s.hwnd_main, hInst, "COLLECTIONS", 40, 192, 164, 20, s.theme.font_bold));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_INSPECT, "Inspect", 212, 188, 72, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_EXPORT, "Export", 292, 188, 72, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_MAINTAIN, "Maintain", 372, 188, 82, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_SWITCH, "Set Active", 462, 188, 88, 26, s.theme.font_bold));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 558, 188, 84, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 650, 188, 124, 26, s.theme.font_ui));
+  s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 782, 188, 82, 26, s.theme.font_ui));
   s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 224, 824, 174, s.theme.font_mono));
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Name:", 40, 416, 48, 20, s.theme.font_ui));
   s.col_name = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "", 90, 412, 210, 26, s.theme.font_mono));
@@ -248,6 +250,54 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     }
     MessageBoxA(hwnd, body.c_str(), title.c_str(), MB_OK | MB_ICONINFORMATION);
     s.set_status(("Inspected collection '" + std::string(cname) + "'.").c_str());
+    return true;
+  }
+  if (id == ID_BTN_COL_EXPORT) {
+    int sel = s.col_list ? static_cast<int>(SendMessageA(s.col_list, LB_GETCURSEL, 0, 0)) : LB_ERR;
+    if (sel == LB_ERR) {
+      s.set_status("Select a collection to export.");
+      return true;
+    }
+    char buf[256] = {0};
+    SendMessageA(s.col_list, LB_GETTEXT, static_cast<WPARAM>(sel), reinterpret_cast<LPARAM>(buf));
+    char cname[64] = {0};
+    int ci = 0;
+    while (buf[ci] && buf[ci] != ' ' && buf[ci] != '|' && ci < 63) {
+      cname[ci] = buf[ci];
+      ci++;
+    }
+    if (!cname[0]) {
+      s.set_status("Select a collection to export.");
+      return true;
+    }
+    wchar_t wpath[MAX_PATH] = {0};
+    std::wstring def_name = engine::utf8_to_wide(std::string(cname) + ".ndjson");
+    if (def_name.size() < MAX_PATH) {
+      std::wmemcpy(wpath, def_name.c_str(), def_name.size() + 1U);
+    }
+    OPENFILENAMEW ofn;
+    std::memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd;
+    ofn.lpstrFilter = L"NDJSON Files (*.ndjson)\0*.ndjson\0All Files\0*.*\0";
+    ofn.lpstrDefExt = L"ndjson";
+    ofn.lpstrFile = wpath;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Export Collection as NDJSON";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!GetSaveFileNameW(&ofn)) return true;
+
+    char narrow[MAX_PATH * 3] = {0};
+    int np = WideCharToMultiByte(CP_ACP, 0, wpath, -1, narrow, static_cast<int>(sizeof(narrow)), nullptr, nullptr);
+    if (np <= 0 || narrow[0] == '\0') {
+      s.set_status("Invalid output file path.");
+      return true;
+    }
+    uint64_t exported = 0ULL;
+    std::string msg;
+    (void)nbase_studio_cli::export_collection_ndjson_ui(
+        s.data_dir, cname, s.active_collection, s.db, narrow, exported, msg);
+    s.set_status(msg.c_str());
     return true;
   }
   if (id == ID_BTN_COL_OPEN) {
