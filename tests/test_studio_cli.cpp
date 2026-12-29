@@ -727,6 +727,30 @@ static void test_studio_button_variant() {
   CHECK(std::string(nbase_studio_cli::studio_button_variant_name(StudioButtonVariant::DANGER)) == "danger");
 }
 
+static void test_collections_table_helpers() {
+  size_t col_cnt = 0U;
+  const char *const *cols = nbase_studio_cli::collections_table_columns(&col_cnt);
+  CHECK(col_cnt == 5U && cols != nullptr);
+  CHECK(std::string(cols[0]) == "COLLECTION" && std::string(cols[4]) == "STATE");
+
+  const auto vec_row = nbase_studio_cli::format_collection_table_cells(
+      "default", false, 384U, "cosine", 42ULL, 2048ULL, false, true);
+  CHECK(vec_row.name == "default" && vec_row.type_dim == "384d cosine");
+  CHECK(vec_row.records == "42 vecs" && vec_row.state == "ACTIVE" && vec_row.active);
+  CHECK(vec_row.storage == "2.0 KB");
+
+  const auto tbl_row = nbase_studio_cli::format_collection_table_cells(
+      "events", true, 0U, nullptr, 15ULL, 4096ULL, true, false);
+  CHECK(tbl_row.name == "events" && tbl_row.type_dim == "table (dim: 0)");
+  CHECK(tbl_row.records == "15 rows" && tbl_row.storage == "4.0 KB [+WAL]");
+  CHECK(tbl_row.state == "ON-DISK" && !tbl_row.active);
+
+  const auto empty_row = nbase_studio_cli::format_collection_table_cells(
+      "", false, 0U, nullptr, 0ULL, 0ULL, false, false);
+  CHECK(empty_row.name == "default" && empty_row.type_dim == "on-disk");
+  CHECK(empty_row.records == "-" && empty_row.storage == "-");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -744,6 +768,7 @@ int main() {
   test_overview_alert_helpers();
   test_studio_tab_meta();
   test_studio_button_variant();
+  test_collections_table_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

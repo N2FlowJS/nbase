@@ -106,7 +106,12 @@ inline void paint_main(HWND hwnd) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
-    if (g_state.active_tab == 2 && !g_state.vec_has_items) {
+    if (g_state.active_tab == 1) {
+      size_t col_hdr_cnt = 0U;
+      const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
+      RECT th_rc = {40, 220, (cli.right > 80) ? (cli.right - 40) : 864, 242};
+      ui::draw_table_header(hdc, th_rc, col_hdr, col_hdr_cnt, g_state.theme);
+    } else if (g_state.active_tab == 2 && !g_state.vec_has_items) {
       const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
       RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
       ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);

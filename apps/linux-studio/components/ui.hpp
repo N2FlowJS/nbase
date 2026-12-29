@@ -495,6 +495,30 @@ inline GtkWidget *make_kv_item(const char *key, const char *value, GtkWidget **o
 #endif
 }
 
+inline GtkWidget *make_table_row(
+    const char *const *cells,
+    size_t count,
+    bool header = false,
+    bool selected = false) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_table_row(cells, count, header, selected);
+#else
+  (void)header;
+  (void)selected;
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_box_set_homogeneous(GTK_BOX(row), TRUE);
+  if (cells) {
+    for (size_t i = 0U; i < count; i++) {
+      GtkWidget *lbl = gtk_label_new(cells[i] ? cells[i] : "");
+      gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+      add_class(lbl, "nb-mono");
+      gtk_box_pack_start(GTK_BOX(row), lbl, TRUE, TRUE, 0);
+    }
+  }
+  return row;
+#endif
+}
+
 inline void copy_to_clipboard(const std::string &text) {
   GtkClipboard *cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
   if (cb) {

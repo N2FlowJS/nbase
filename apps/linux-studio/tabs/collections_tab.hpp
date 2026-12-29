@@ -48,6 +48,19 @@ inline bool read_nbv_header(const std::string &dir, NbvHeaderLite &out, double &
   return n == sizeof(out) && std::memcmp(out.magic, "NBASEVC1", 8) == 0;
 }
 
+inline void insert_collection_table_row(
+    GtkWidget *list,
+    const nbase_studio_cli::CollectionTableCells &cells) {
+  const char *arr[5] = {
+      cells.name.c_str(),
+      cells.type_dim.c_str(),
+      cells.records.c_str(),
+      cells.storage.c_str(),
+      cells.state.c_str()};
+  GtkWidget *row = ui::make_table_row(arr, 5U, false, cells.active);
+  gtk_list_box_insert(GTK_LIST_BOX(list), row, -1);
+}
+
 inline void refresh(State &s) {
   if (!s.col_list) return;
   clear_listbox(s.col_list);
@@ -58,19 +71,11 @@ inline void refresh(State &s) {
   if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
     struct stat sb;
     std::string def_nbv = s.data_dir + "/vectors.nbv";
-    double mb = (stat(def_nbv.c_str(), &sb) == 0) ? (static_cast<double>(sb.st_size) / (1024.0 * 1024.0)) : 0.0;
-    char row[256];
-    std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %6.2f MB  |  %s",
-                  "default", st.dim, engine::metric_str(st.metric),
-                  static_cast<unsigned long long>(st.active_vectors), mb,
-                  s.active_collection == "default" ? "active" : "on-disk");
-    GtkWidget *lbl = gtk_label_new(row);
-    gtk_widget_set_halign(lbl, GTK_ALIGN_START);
-    gtk_widget_set_margin_start(lbl, 8);
-    gtk_widget_set_margin_top(lbl, 5);
-    gtk_widget_set_margin_bottom(lbl, 5);
-    ui::add_class(lbl, "nb-mono");
-    gtk_list_box_insert(GTK_LIST_BOX(s.col_list), lbl, -1);
+    uint64_t def_bytes = (stat(def_nbv.c_str(), &sb) == 0) ? static_cast<uint64_t>(sb.st_size) : 0ULL;
+    const auto cells = nbase_studio_cli::format_collection_table_cells(
+        "default", false, st.dim, engine::metric_str(st.metric), st.active_vectors,
+        def_bytes, false, s.active_collection == "default");
+    insert_collection_table_row(s.col_list, cells);
     s.col_names.emplace_back("default");
   }
 
@@ -86,31 +91,23 @@ inline void refresh(State &s) {
         NbvHeaderLite hdr;
         std::memset(&hdr, 0, sizeof(hdr));
         double mb = 0.0;
-        char row[512];
         nbase_studio_cli::RelTableHeaderInfo rel;
+        nbase_studio_cli::CollectionTableCells cells;
         if (nbase_studio_cli::inspect_rel_table_dir(full, rel)) {
-          const std::string tsz = nbase_studio_cli::format_size_human(rel.size_bytes);
-          const char *wtag = (rel.wal_bytes > 16ULL) ? " [+WAL]" : "";
-          std::snprintf(row, sizeof(row), "%-16s |  table (dim: 0)  |  %8llu rows  |  %s%s  |  %s",
-                        ent->d_name, static_cast<unsigned long long>(rel.active_rows),
-                        tsz.c_str(), wtag,
-                        s.active_collection == ent->d_name ? "active" : "on-disk");
+          cells = nbase_studio_cli::format_collection_table_cells(
+              ent->d_name, true, 0U, nullptr, rel.active_rows, rel.size_bytes,
+              rel.wal_bytes > 16ULL, s.active_collection == ent->d_name);
         } else if (read_nbv_header(full, hdr, mb)) {
-          const std::string vsz = nbase_studio_cli::format_size_human(static_cast<uint64_t>(mb * 1024.0 * 1024.0));
-          std::snprintf(row, sizeof(row), "%-16s |  %4u dim  |  %-12s  |  %8llu vecs  |  %s  |  %s",
-                        ent->d_name, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.active_count), vsz.c_str(),
-                        s.active_collection == ent->d_name ? "active" : "on-disk");
+          const uint64_t vbytes = static_cast<uint64_t>(mb * 1024.0 * 1024.0);
+          cells = nbase_studio_cli::format_collection_table_cells(
+              ent->d_name, false, hdr.dim, engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
+              hdr.active_count, vbytes, false, s.active_collection == ent->d_name);
         } else {
-          std::snprintf(row, sizeof(row), "%-16s |  on-disk collection (initializing)", ent->d_name);
+          cells = nbase_studio_cli::format_collection_table_cells(
+              ent->d_name, false, 0U, nullptr, 0ULL, 0ULL, false,
+              s.active_collection == ent->d_name);
         }
-        GtkWidget *lbl = gtk_label_new(row);
-        gtk_widget_set_halign(lbl, GTK_ALIGN_START);
-        gtk_widget_set_margin_start(lbl, 8);
-        gtk_widget_set_margin_top(lbl, 5);
-        gtk_widget_set_margin_bottom(lbl, 5);
-        ui::add_class(lbl, "nb-mono");
-        gtk_list_box_insert(GTK_LIST_BOX(s.col_list), lbl, -1);
+        insert_collection_table_row(s.col_list, cells);
         s.col_names.emplace_back(ent->d_name);
       }
     }
@@ -331,6 +328,9 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
 
   GtkWidget *card = ui::make_card("COLLECTIONS", actions);
+  size_t col_hdr_cnt = 0U;
+  const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_table_row(col_hdr, col_hdr_cnt, true, false), FALSE, FALSE, 0);
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_widget_set_vexpand(scroll, TRUE);
   gtk_widget_set_size_request(scroll, -1, 180);

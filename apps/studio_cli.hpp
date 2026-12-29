@@ -1573,6 +1573,50 @@ inline const char *studio_button_variant_name(StudioButtonVariant variant) {
   }
 }
 
+inline const char *const *collections_table_columns(size_t *out_count) {
+  static const char *const kCols[5] = {
+      "COLLECTION", "TYPE / DIM", "RECORDS", "STORAGE", "STATE"};
+  if (out_count) *out_count = 5U;
+  return kCols;
+}
+
+struct CollectionTableCells {
+  std::string name;
+  std::string type_dim;
+  std::string records;
+  std::string storage;
+  std::string state;
+  bool active = false;
+};
+
+inline CollectionTableCells format_collection_table_cells(
+    const std::string &name,
+    bool is_table,
+    uint32_t dim,
+    const char *metric_name,
+    uint64_t records,
+    uint64_t storage_bytes,
+    bool has_wal,
+    bool is_active) {
+  CollectionTableCells c;
+  c.name = name.empty() ? std::string("default") : name;
+  if (is_table) {
+    c.type_dim = "table (dim: 0)";
+    c.records = std::to_string(records) + " rows";
+  } else if (dim == 0U && (!metric_name || metric_name[0] == '\0')) {
+    c.type_dim = "on-disk";
+    c.records = "-";
+  } else {
+    c.type_dim = std::to_string(dim) + "d " + (metric_name ? metric_name : "");
+    c.records = std::to_string(records) + " vecs";
+  }
+  c.storage = (storage_bytes > 0ULL) ? format_size_human(storage_bytes) : std::string("-");
+  if (is_table && has_wal) c.storage += " [+WAL]";
+  c.active = is_active;
+  c.state = is_active ? "ACTIVE" : "ON-DISK";
+  return c;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

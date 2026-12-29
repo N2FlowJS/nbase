@@ -135,7 +135,7 @@ inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 558, 188, 84, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 650, 188, 124, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 782, 188, 82, 26, s.theme.font_ui));
-  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 224, 824, 174, s.theme.font_mono));
+  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 244, 824, 154, s.theme.font_mono));
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Name:", 40, 416, 48, 20, s.theme.font_ui));
   s.col_name = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "", 90, 412, 210, 26, s.theme.font_mono));
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Dim:", 312, 416, 36, 20, s.theme.font_ui));

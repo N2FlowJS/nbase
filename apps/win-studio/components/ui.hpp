@@ -550,6 +550,52 @@ inline void draw_tab_button(const DRAWITEMSTRUCT *dis, bool active, const Theme 
 #endif
 }
 
+inline void draw_table_header(
+    HDC hdc,
+    const RECT &rc,
+    const char *const *cells,
+    size_t count,
+    const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  if (!cells || count == 0U) return;
+  std::vector<std::wstring> wbuf(count);
+  std::vector<const wchar_t *> wptrs(count);
+  for (size_t i = 0U; i < count; i++) {
+    const char *src = cells[i] ? cells[i] : "";
+    int n = MultiByteToWideChar(CP_UTF8, 0, src, -1, nullptr, 0);
+    if (n > 1) {
+      wbuf[i].resize(static_cast<size_t>(n - 1));
+      MultiByteToWideChar(CP_UTF8, 0, src, -1, &wbuf[i][0], n);
+    }
+    wptrs[i] = wbuf[i].c_str();
+  }
+  nui::win32::Win32Theme nt;
+  nt.palette = t.nui_palette();
+  nt.dark = t.dark;
+  nt.font_bold = t.font_bold;
+  nt.font_ui = t.font_ui;
+  nt.font_mono = t.font_mono;
+  nui::win32::draw_table_row(hdc, rc, wptrs.data(), count, nt, true, false);
+#else
+  HBRUSH br_fill = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, br_fill);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+  DeleteObject(br_fill);
+  if (!cells || count == 0U) return;
+  int col_w = (rc.right - rc.left - 16) / static_cast<int>(count);
+  HGDIOBJ old_font = SelectObject(hdc, t.font_mono);
+  SetBkMode(hdc, TRANSPARENT);
+  SetTextColor(hdc, t.muted);
+  for (size_t i = 0U; i < count; i++) {
+    RECT cell_rc = {rc.left + 8 + static_cast<int>(i) * col_w, rc.top, rc.left + 8 + static_cast<int>(i + 1U) * col_w, rc.bottom};
+    DrawTextA(hdc, cells[i] ? cells[i] : "", -1, &cell_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
+  SelectObject(hdc, old_font);
+#endif
+}
+
 inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                        HFONT font, DWORD extra_style = 0) {
   HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | SS_NOPREFIX | extra_style, x, y, w, h, parent,
