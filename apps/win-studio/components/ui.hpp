@@ -753,6 +753,34 @@ inline void draw_list_item(
 #endif
 }
 
+inline void draw_pagination(
+    HDC hdc,
+    const RECT &rc,
+    const char *info_text,
+    const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  std::wstring wi = utf8_to_wide_local(info_text);
+  nui::win32::draw_pagination(hdc, rc, wi.c_str(), nt);
+#else
+  HBRUSH br_fill = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, br_fill);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+  DeleteObject(br_fill);
+  if (info_text && info_text[0] != '\0' && (rc.right - rc.left) > 32) {
+    int old_bk = SetBkMode(hdc, TRANSPARENT);
+    HGDIOBJ old_font = SelectObject(hdc, t.font_mono ? t.font_mono : t.font_ui);
+    SetTextColor(hdc, t.muted);
+    RECT trc = {rc.left + 12, rc.top, rc.right - 12, rc.bottom};
+    DrawTextA(hdc, info_text, -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetBkMode(hdc, old_bk);
+    SelectObject(hdc, old_font);
+  }
+#endif
+}
+
 inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                        HFONT font, DWORD extra_style = 0) {
   HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | SS_NOPREFIX | extra_style, x, y, w, h, parent,

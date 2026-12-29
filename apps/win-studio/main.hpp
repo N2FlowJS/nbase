@@ -118,10 +118,16 @@ inline void paint_main(HWND hwnd) {
         RECT div_rc = {36, 399, (cli.right > 80) ? (cli.right - 36) : 868, 411};
         ui::draw_divider(hdc, div_rc, nullptr, g_state.theme);
       }
-    } else if (g_state.active_tab == 2 && !g_state.vec_has_items) {
-      const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
-      RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
-      ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+    } else if (g_state.active_tab == 2) {
+      if (!g_state.vec_has_items) {
+        const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
+        RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 428};
+        ui::draw_empty_state(hdc, erc, ec.title, ec.description, g_state.theme);
+      }
+      const auto pg = nbase_studio_cli::format_studio_pagination(
+          g_state.vec_offset, g_state.vec_count, g_state.vec_total, tabs::vectors::PAGE_SIZE);
+      RECT pg_rc = {40, 436, 594, 464};
+      ui::draw_pagination(hdc, pg_rc, pg.info.c_str(), g_state.theme);
     } else if (g_state.active_tab == 3 && g_state.srch_items.empty()) {
       const auto ec = nbase_studio_cli::search_empty_state_copy(g_state.srch_ran);
       RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};

@@ -774,6 +774,23 @@ static void test_format_search_result_list_item() {
   CHECK(min.badge == "score: 0.00000");
 }
 
+static void test_format_studio_pagination() {
+  const auto empty_pg = nbase_studio_cli::format_studio_pagination(0ULL, 0ULL, 0ULL, 50ULL);
+  CHECK(empty_pg.page == 1ULL && empty_pg.total_pages == 1ULL);
+  CHECK(!empty_pg.can_prev && !empty_pg.can_next);
+  CHECK(empty_pg.info == "Page 1 of 1  (0 vectors)");
+
+  const auto p1 = nbase_studio_cli::format_studio_pagination(0ULL, 50ULL, 125ULL, 50ULL);
+  CHECK(p1.page == 1ULL && p1.total_pages == 3ULL);
+  CHECK(!p1.can_prev && p1.can_next);
+  CHECK(p1.info == "Page 1 of 3  (1-50 of 125)");
+
+  const auto p3 = nbase_studio_cli::format_studio_pagination(100ULL, 25ULL, 125ULL, 50ULL);
+  CHECK(p3.page == 3ULL && p3.total_pages == 3ULL);
+  CHECK(p3.can_prev && !p3.can_next);
+  CHECK(p3.info == "Page 3 of 3  (101-125 of 125)");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -794,6 +811,7 @@ int main() {
   test_collections_table_helpers();
   test_studio_section_copy();
   test_format_search_result_list_item();
+  test_format_studio_pagination();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

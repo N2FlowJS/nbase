@@ -119,6 +119,9 @@ inline void update_placeholder(State &s, bool lookup_missing) {
       ui::make_empty_state(ec.title, ec.description));
 }
 
+inline void on_prev(GtkWidget *, gpointer data);
+inline void on_next(GtkWidget *, gpointer data);
+
 inline void refresh_list(State &s) {
   if (!s.db || !s.vec_list) return;
   clear_list(s);
@@ -141,6 +144,24 @@ inline void refresh_list(State &s) {
     s.vec_ids.push_back(ids[i]);
   }
   gtk_widget_show_all(s.vec_list);
+
+  if (s.vec_pg_slot) {
+    GList *children = gtk_container_get_children(GTK_CONTAINER(s.vec_pg_slot));
+    for (GList *it = children; it != nullptr; it = it->next) {
+      gtk_widget_destroy(GTK_WIDGET(it->data));
+    }
+    g_list_free(children);
+    const auto pg = nbase_studio_cli::format_studio_pagination(
+        s.vec_offset, count, total, PAGE_SIZE);
+    GtkWidget *prev_btn = nullptr;
+    GtkWidget *next_btn = nullptr;
+    GtkWidget *pg_bar = ui::make_pagination(
+        pg.info.c_str(), pg.can_prev, pg.can_next, &prev_btn, &next_btn);
+    if (prev_btn) g_signal_connect(prev_btn, "clicked", G_CALLBACK(on_prev), &s);
+    if (next_btn) g_signal_connect(next_btn, "clicked", G_CALLBACK(on_next), &s);
+    gtk_box_pack_start(GTK_BOX(s.vec_pg_slot), pg_bar, TRUE, TRUE, 0);
+    gtk_widget_show_all(s.vec_pg_slot);
+  }
 
   char smsg[128];
   std::snprintf(smsg, sizeof(smsg), "Showing %u of %llu vector(s) (offset %llu). Double-click a card to inspect.",
@@ -251,16 +272,10 @@ inline void on_delete(GtkWidget *, gpointer data) {
 
 inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *btn_prev = ui::make_button("Prev");
-  GtkWidget *btn_next = ui::make_button("Next");
   GtkWidget *btn_ref = ui::make_button("Refresh");
   GtkWidget *btn_del = ui::make_danger_button("Delete ID");
-  g_signal_connect(btn_prev, "clicked", G_CALLBACK(on_prev), &s);
-  g_signal_connect(btn_next, "clicked", G_CALLBACK(on_next), &s);
   g_signal_connect(btn_ref, "clicked", G_CALLBACK(on_refresh), &s);
   g_signal_connect(btn_del, "clicked", G_CALLBACK(on_delete), &s);
-  gtk_box_pack_start(GTK_BOX(actions), btn_prev, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(actions), btn_next, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_del, FALSE, FALSE, 0);
 
@@ -279,7 +294,7 @@ inline GtkWidget *build(State &s) {
 
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_widget_set_vexpand(scroll, TRUE);
-  gtk_widget_set_size_request(scroll, -1, 240);
+  gtk_widget_set_size_request(scroll, -1, 220);
   s.vec_list = gtk_list_box_new();
   gtk_list_box_set_activate_on_single_click(GTK_LIST_BOX(s.vec_list), FALSE);
   update_placeholder(s, false);
@@ -287,6 +302,15 @@ inline GtkWidget *build(State &s) {
   g_signal_connect(s.vec_list, "row-activated", G_CALLBACK(on_row_activated), &s);
   gtk_container_add(GTK_CONTAINER(scroll), s.vec_list);
   gtk_box_pack_start(GTK_BOX(card), scroll, TRUE, TRUE, 0);
+
+  s.vec_pg_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *prev_btn = nullptr;
+  GtkWidget *next_btn = nullptr;
+  GtkWidget *pg_bar = ui::make_pagination("Page 1 of 1  (0 vectors)", false, false, &prev_btn, &next_btn);
+  if (prev_btn) g_signal_connect(prev_btn, "clicked", G_CALLBACK(on_prev), &s);
+  if (next_btn) g_signal_connect(next_btn, "clicked", G_CALLBACK(on_next), &s);
+  gtk_box_pack_start(GTK_BOX(s.vec_pg_slot), pg_bar, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(card), s.vec_pg_slot, FALSE, FALSE, 0);
 
   return card;
 }

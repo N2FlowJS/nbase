@@ -72,6 +72,7 @@ struct State {
   /* Vectors */
   GtkWidget *vec_id_entry = nullptr;
   GtkWidget *vec_list = nullptr;
+  GtkWidget *vec_pg_slot = nullptr;
   GtkWidget *vec_detail_view = nullptr;
   uint64_t vec_offset = 0ULL;
   uint64_t vec_total = 0ULL;

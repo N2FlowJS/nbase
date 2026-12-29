@@ -99,6 +99,7 @@ inline void refresh_list(State &s) {
     return;
   }
   s.vec_total = total;
+  s.vec_count = count;
   s.vec_lookup_missing = false;
   s.vec_has_items = (count > 0U);
   if (s.vec_list) ShowWindow(s.vec_list, s.vec_has_items ? SW_SHOW : SW_HIDE);
@@ -108,9 +109,13 @@ inline void refresh_list(State &s) {
     std::snprintf(row, sizeof(row), "%llu", static_cast<unsigned long long>(ids[i]));
     SendMessageA(s.vec_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
   }
-  if (!s.vec_has_items && s.hwnd_main) {
-    RECT erc = {36, 254, 920, 460};
-    InvalidateRect(s.hwnd_main, &erc, FALSE);
+  const auto pg = nbase_studio_cli::format_studio_pagination(
+      s.vec_offset, count, total, PAGE_SIZE);
+  if (s.vec_prev_btn) EnableWindow(s.vec_prev_btn, pg.can_prev ? TRUE : FALSE);
+  if (s.vec_next_btn) EnableWindow(s.vec_next_btn, pg.can_next ? TRUE : FALSE);
+  if (s.hwnd_main) {
+    RECT rrc = {36, 254, 920, 468};
+    InvalidateRect(s.hwnd_main, &rrc, FALSE);
   }
   char smsg[128];
   std::snprintf(smsg, sizeof(smsg), "Showing %u IDs (offset %llu / total %llu).",
@@ -121,8 +126,6 @@ inline void refresh_list(State &s) {
 
 inline void build(State &s, HINSTANCE hInst) {
   s.vec_group.add(ui::make_label(s.hwnd_main, hInst, "VECTOR BROWSER (DEFAULT)", 40, 192, 230, 20, s.theme.font_bold));
-  s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_PREV, "Prev", 422, 188, 60, 26, s.theme.font_ui));
-  s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_NEXT, "Next", 488, 188, 60, 26, s.theme.font_ui));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_REFRESH, "Refresh", 554, 188, 82, 26, s.theme.font_ui));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_DELETE, "Delete ID", 642, 188, 94, 26, s.theme.font_ui));
 
@@ -130,8 +133,13 @@ inline void build(State &s, HINSTANCE hInst) {
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_LOOKUP, "Lookup ID", 226, 222, 92, 26, s.theme.font_bold));
   s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_COPY, "Copy Detail", 630, 222, 106, 26, s.theme.font_ui));
 
-  s.vec_list = s.vec_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 258, 220, 196, s.theme.font_mono, LBS_NOTIFY, ID_VEC_LIST));
-  s.vec_detail = s.vec_group.add(ui::make_edit(s.hwnd_main, hInst, "", 272, 258, 464, 196, s.theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
+  s.vec_list = s.vec_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 258, 220, 170, s.theme.font_mono, LBS_NOTIFY, ID_VEC_LIST));
+  s.vec_detail = s.vec_group.add(ui::make_edit(s.hwnd_main, hInst, "", 272, 258, 464, 170, s.theme.font_mono, ES_MULTILINE | ES_READONLY | WS_VSCROLL));
+
+  s.vec_prev_btn = s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_PREV, "Prev", 602, 437, 62, 26, s.theme.font_ui));
+  s.vec_next_btn = s.vec_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_VEC_NEXT, "Next", 670, 437, 66, 26, s.theme.font_ui));
+  EnableWindow(s.vec_prev_btn, FALSE);
+  EnableWindow(s.vec_next_btn, FALSE);
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {

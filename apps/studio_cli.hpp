@@ -1657,6 +1657,40 @@ inline SearchResultItemCopy format_search_result_list_item(
   return out;
 }
 
+struct StudioPageCopy {
+  uint64_t page = 1ULL;
+  uint64_t total_pages = 1ULL;
+  bool can_prev = false;
+  bool can_next = false;
+  std::string info;
+};
+
+inline StudioPageCopy format_studio_pagination(
+    uint64_t offset,
+    uint64_t count,
+    uint64_t total,
+    uint64_t page_size) {
+  StudioPageCopy p;
+  const uint64_t ps = (page_size > 0ULL) ? page_size : 1ULL;
+  p.total_pages = (total == 0ULL) ? 1ULL : ((total + ps - 1ULL) / ps);
+  p.page = (offset / ps) + 1ULL;
+  if (p.page > p.total_pages) p.page = p.total_pages;
+  p.can_prev = (offset > 0ULL);
+  p.can_next = (offset + ps < total);
+  if (total == 0ULL || count == 0ULL) {
+    p.info = "Page 1 of 1  (0 vectors)";
+  } else {
+    const uint64_t first = offset + 1ULL;
+    const uint64_t last = offset + count;
+    p.info = "Page " + std::to_string(static_cast<unsigned long long>(p.page)) +
+             " of " + std::to_string(static_cast<unsigned long long>(p.total_pages)) +
+             "  (" + std::to_string(static_cast<unsigned long long>(first)) +
+             "-" + std::to_string(static_cast<unsigned long long>(last)) +
+             " of " + std::to_string(static_cast<unsigned long long>(total)) + ")";
+  }
+  return p;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

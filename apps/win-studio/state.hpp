@@ -104,8 +104,11 @@ struct State {
   HWND vec_id_edit = nullptr;
   HWND vec_list = nullptr;
   HWND vec_detail = nullptr;
+  HWND vec_prev_btn = nullptr;
+  HWND vec_next_btn = nullptr;
   uint64_t vec_offset = 0ULL;
   uint64_t vec_total = 0ULL;
+  uint32_t vec_count = 0U;
   bool vec_has_items = true;
   bool vec_lookup_missing = false;
 
