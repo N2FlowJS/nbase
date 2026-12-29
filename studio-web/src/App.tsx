@@ -13,7 +13,13 @@ import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
 import { OverviewPage } from "./components/OverviewPage";
 import { PageHeading } from "./components/PageHeading";
-import { SearchEngineMode, SearchMode, SearchPage, SearchRerankMethod } from "./components/SearchPage";
+import {
+  SearchEngineMode,
+  SearchMetric,
+  SearchMode,
+  SearchPage,
+  SearchRerankMethod,
+} from "./components/SearchPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { TabBar } from "./components/TabBar";
 import { Toast } from "./components/Toast";
@@ -98,6 +104,7 @@ export default function App() {
   const [searchMaxDist, setSearchMaxDist] = useState("");
   const [searchK, setSearchK] = useState(10);
   const [searchAlpha, setSearchAlpha] = useState(0.5);
+  const [searchMetric, setSearchMetric] = useState<SearchMetric>("");
   const [searchEngineMode, setSearchEngineMode] = useState<SearchEngineMode>("auto");
   const [searchEfSearch, setSearchEfSearch] = useState("");
   const [searchSkipCache, setSearchSkipCache] = useState(false);
@@ -419,6 +426,7 @@ export default function App() {
       if (filters !== undefined) extra.filters = filters;
       if (maxDistance !== undefined) extra.maxDistance = maxDistance;
       if (searchMode !== "text") {
+        if (searchMetric) extra.metric = searchMetric;
         extra.mode = searchEngineMode;
         const efSearch = parseOptionalIntegerInRange(searchEfSearch, "efSearch", 1, 100000);
         if (efSearch !== undefined) extra.efSearch = efSearch;
@@ -759,6 +767,7 @@ export default function App() {
             searchMaxDist={searchMaxDist}
             searchK={searchK}
             searchAlpha={searchAlpha}
+            searchMetric={searchMetric}
             searchEngineMode={searchEngineMode}
             searchEfSearch={searchEfSearch}
             searchSkipCache={searchSkipCache}
@@ -777,6 +786,7 @@ export default function App() {
             onMaxDistChange={setSearchMaxDist}
             onKChange={setSearchK}
             onAlphaChange={setSearchAlpha}
+            onMetricChange={setSearchMetric}
             onEngineModeChange={setSearchEngineMode}
             onEfSearchChange={setSearchEfSearch}
             onSkipCacheChange={setSearchSkipCache}

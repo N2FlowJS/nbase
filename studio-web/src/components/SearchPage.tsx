@@ -8,6 +8,26 @@ import { Button, MetadataView } from "./ui";
 export type SearchMode = "vector" | "text" | "hybrid" | "similar";
 export type SearchEngineMode = "auto" | "exact" | "hnsw";
 export type SearchRerankMethod = "off" | "standard" | "diversity" | "weighted";
+export type SearchMetric =
+  | ""
+  | "euclidean"
+  | "squared_euclidean"
+  | "cosine"
+  | "inner_product"
+  | "manhattan"
+  | "chebyshev"
+  | "hamming";
+
+const SEARCH_METRIC_OPTIONS: Array<{ value: SearchMetric; label: string }> = [
+  { value: "", label: "Collection default" },
+  { value: "euclidean", label: "euclidean" },
+  { value: "squared_euclidean", label: "squared_euclidean" },
+  { value: "cosine", label: "cosine" },
+  { value: "inner_product", label: "inner_product" },
+  { value: "manhattan", label: "manhattan" },
+  { value: "chebyshev", label: "chebyshev" },
+  { value: "hamming", label: "hamming" },
+];
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -51,6 +71,7 @@ interface SearchPageProps {
   searchMaxDist: string;
   searchK: number;
   searchAlpha: number;
+  searchMetric: SearchMetric;
   searchEngineMode: SearchEngineMode;
   searchEfSearch: string;
   searchSkipCache: boolean;
@@ -69,6 +90,7 @@ interface SearchPageProps {
   onMaxDistChange: (v: string) => void;
   onKChange: (k: number) => void;
   onAlphaChange: (a: number) => void;
+  onMetricChange: (m: SearchMetric) => void;
   onEngineModeChange: (m: SearchEngineMode) => void;
   onEfSearchChange: (v: string) => void;
   onSkipCacheChange: (v: boolean) => void;
@@ -100,6 +122,7 @@ export function SearchPage(props: SearchPageProps) {
     searchMaxDist,
     searchK,
     searchAlpha,
+    searchMetric,
     searchEngineMode,
     searchEfSearch,
     searchSkipCache,
@@ -118,6 +141,7 @@ export function SearchPage(props: SearchPageProps) {
     onMaxDistChange,
     onKChange,
     onAlphaChange,
+    onMetricChange,
     onEngineModeChange,
     onEfSearchChange,
     onSkipCacheChange,
@@ -295,7 +319,7 @@ export function SearchPage(props: SearchPageProps) {
               </div>
               <div
                 className={`grid grid-cols-1 gap-3 sm:grid-cols-2 ${
-                  searchMode === "hybrid" ? "lg:grid-cols-4" : "lg:grid-cols-3"
+                  searchMode === "hybrid" ? "lg:grid-cols-5" : "lg:grid-cols-4"
                 }`}
               >
                 <label className="block">
@@ -311,6 +335,23 @@ export function SearchPage(props: SearchPageProps) {
                     <option value="auto">auto</option>
                     <option value="exact">exact</option>
                     <option value="hnsw">hnsw</option>
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] font-bold uppercase text-slate-500">
+                    Metric override
+                  </span>
+                  <select
+                    value={searchMetric}
+                    onChange={(e) => onMetricChange(e.target.value as SearchMetric)}
+                    title="Distance metric override (collection default omits the field)"
+                    className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs"
+                  >
+                    {SEARCH_METRIC_OPTIONS.map((m) => (
+                      <option key={m.value || "default"} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="block">
