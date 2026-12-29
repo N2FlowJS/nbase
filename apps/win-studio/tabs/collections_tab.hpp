@@ -301,7 +301,7 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
     return true;
   }
   if (id == ID_BTN_COL_OPEN) {
-    ShellExecuteA(hwnd, "open", (std::string(s.url) + "/#collections").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    (void)ui::open_url(hwnd, (std::string(s.url) + "/#collections").c_str());
     s.set_status("Opened Collections page in Web Studio.");
     return true;
   }

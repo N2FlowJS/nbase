@@ -238,7 +238,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
       }
       if (id == ID_BTN_OPEN_WEB) {
-        ShellExecuteA(hwnd, "open", g_state.url, nullptr, nullptr, SW_SHOWNORMAL);
+        (void)ui::open_url(hwnd, g_state.url);
         g_state.set_status("Opened Web Studio in default browser.");
         return 0;
       }

@@ -59,7 +59,11 @@ inline void register_bundled_fonts() {
 }
 
 inline void apply_theme_css() {
+#ifdef NBASE_HAS_NUI
+  nui::gtk3::apply_studio_theme("nbase");
+#else
   register_bundled_fonts();
+#endif
   static const char *CSS =
       "window { background: #f3f5f8; font-family: 'Prompt', 'DejaVu Sans', sans-serif; color: #1e293b; }"
       ".nb-stripe-navy { background: #0b3c78; min-height: 4px; }"
@@ -133,6 +137,46 @@ inline void add_class(GtkWidget *w, const char *cls) {
   if (w && cls) {
     gtk_style_context_add_class(gtk_widget_get_style_context(w), cls);
   }
+}
+
+inline void set_dark_mode(GtkWidget *window, bool dark) {
+  if (!window) return;
+#ifdef NBASE_HAS_NUI
+  nui::gtk3::set_dark_mode(window, dark);
+#endif
+  GtkStyleContext *ctx = gtk_widget_get_style_context(window);
+  if (dark) {
+    gtk_style_context_add_class(ctx, "nb-dark");
+  } else {
+    gtk_style_context_remove_class(ctx, "nb-dark");
+  }
+}
+
+inline GtkWidget *make_stripe() {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_stripe();
+#else
+  GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *s1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *s2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  add_class(s1, "nb-stripe-navy");
+  add_class(s2, "nb-stripe-red");
+  gtk_widget_set_size_request(s2, 180, 4);
+  gtk_box_pack_start(GTK_BOX(row), s1, TRUE, TRUE, 0);
+  gtk_box_pack_end(GTK_BOX(row), s2, FALSE, FALSE, 0);
+  return row;
+#endif
+}
+
+inline GtkWidget *make_badge(const char *text, bool ok = true) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_badge(text, ok);
+#else
+  (void)ok;
+  GtkWidget *lbl = gtk_label_new(text ? text : "");
+  add_class(lbl, "nb-badge");
+  return lbl;
+#endif
 }
 
 inline GtkWidget *make_card(const char *title, GtkWidget *header_right = nullptr) {

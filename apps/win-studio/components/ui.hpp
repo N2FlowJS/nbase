@@ -9,7 +9,7 @@
 #include <windows.h>
 
 #ifdef NBASE_HAS_NUI
-#include "nui_tokens.h"
+#include "nui_win32.hpp"
 #endif
 
 #include <cstdint>
@@ -54,6 +54,9 @@ struct Theme {
   }
 
   static bool load_disk_font(const char *filename) {
+#ifdef NBASE_HAS_NUI
+    return nui::win32::load_disk_font("nbase", filename);
+#else
     char exe_path[512] = {0};
     DWORD elen = GetModuleFileNameA(nullptr, exe_path, static_cast<DWORD>(sizeof(exe_path) - 1));
     char cand[512];
@@ -78,6 +81,7 @@ struct Theme {
     if (try_add_font(cand)) return true;
     std::snprintf(cand, sizeof(cand), "studio\\fonts\\%s", filename);
     return try_add_font(cand);
+#endif
   }
 
   void init() {
@@ -100,6 +104,12 @@ struct Theme {
     br_white = CreateSolidBrush(white);
     br_navy = CreateSolidBrush(navy);
   }
+
+#ifdef NBASE_HAS_NUI
+  nui::Palette nui_palette() const {
+    return dark ? nui::dark_palette() : nui::light_palette();
+  }
+#endif
 
   void set_dark(bool enable) {
     dark = enable;
@@ -188,16 +198,23 @@ struct ControlGroup {
 };
 
 inline void draw_stripe(HDC hdc, int width, const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  nui::draw_stripe(hdc, width, t.nui_palette());
+#else
   RECT s1 = {0, 0, (width * 3) / 4, 4};
   RECT s2 = {(width * 3) / 4, 0, width, 4};
   FillRect(hdc, &s1, t.br_navy);
   HBRUSH br_acc = CreateSolidBrush(t.accent);
   FillRect(hdc, &s2, br_acc);
   DeleteObject(br_acc);
+#endif
 }
 
 inline void draw_card(HDC hdc, int x, int y, int w, int h, const Theme &t) {
   RECT rc = {x, y, x + w, y + h};
+#ifdef NBASE_HAS_NUI
+  nui::win32::draw_card(hdc, rc, t.nui_palette());
+#else
   FillRect(hdc, &rc, t.br_white);
   HPEN pen = CreatePen(PS_SOLID, 1, t.border);
   HGDIOBJ old_pen = SelectObject(hdc, pen);
@@ -208,9 +225,17 @@ inline void draw_card(HDC hdc, int x, int y, int w, int h, const Theme &t) {
   DeleteObject(pen);
   RECT accent = {x, y, x + 4, y + h};
   FillRect(hdc, &accent, t.br_navy);
+#endif
 }
 
 inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  wchar_t wbuf[128] = {0};
+  if (text) {
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf, static_cast<int>(sizeof(wbuf) / sizeof(wbuf[0])));
+  }
+  nui::win32::draw_badge(hdc, rc, wbuf, t.font_bold, t.nui_palette(), true);
+#else
   HBRUSH br = CreateSolidBrush(t.green_bg);
   HPEN pen = CreatePen(PS_SOLID, 1, t.green_bd);
   FillRect(hdc, &rc, br);
@@ -226,6 +251,7 @@ inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t
   RECT copy = rc;
   DrawTextA(hdc, text, -1, &copy, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
   SelectObject(hdc, old_font);
+#endif
 }
 
 inline void draw_owner_button(const DRAWITEMSTRUCT *dis, bool is_primary, const Theme &t) {
@@ -321,12 +347,28 @@ inline void copy_wide_to_clipboard(HWND hwnd, const wchar_t *wtext) {
 }
 
 inline void copy_to_clipboard(HWND hwnd, const char *text) {
+#ifdef NBASE_HAS_NUI
+  (void)nui::win32::copy_utf8_to_clipboard(hwnd, text);
+#else
   if (!text) return;
   int needed = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
   if (needed <= 0) return;
   std::vector<wchar_t> wbuf(static_cast<size_t>(needed));
   MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf.data(), needed);
   copy_wide_to_clipboard(hwnd, wbuf.data());
+#endif
+}
+
+inline bool open_url(HWND hwnd, const char *url) {
+#ifdef NBASE_HAS_NUI
+  (void)hwnd;
+  return nui::win32::open_url_safe(url);
+#else
+  if (!url || (std::strncmp(url, "https://", 8) != 0 && std::strncmp(url, "http://", 7) != 0)) {
+    return false;
+  }
+  return reinterpret_cast<INT_PTR>(ShellExecuteA(hwnd, "open", url, nullptr, nullptr, SW_SHOWNORMAL)) > 32;
+#endif
 }
 
 inline std::wstring get_window_text_wide(HWND ctrl) {

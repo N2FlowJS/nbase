@@ -127,13 +127,11 @@ inline void on_open_web(GtkWidget *, gpointer) {
 
 inline void on_toggle_theme(GtkWidget *, gpointer) {
   g_state.dark_mode = !g_state.dark_mode;
-  GtkStyleContext *ctx = gtk_widget_get_style_context(g_state.window);
+  ui::set_dark_mode(g_state.window, g_state.dark_mode);
   if (g_state.dark_mode) {
-    gtk_style_context_add_class(ctx, "nb-dark");
     gtk_button_set_label(GTK_BUTTON(g_state.btn_theme), "Light");
     g_state.set_status("Switched to Dark theme.");
   } else {
-    gtk_style_context_remove_class(ctx, "nb-dark");
     gtk_button_set_label(GTK_BUTTON(g_state.btn_theme), "Dark");
     g_state.set_status("Switched to Light theme.");
   }
@@ -186,17 +184,9 @@ inline int run(int argc, char **argv) {
   gtk_window_set_decorated(GTK_WINDOW(splash), FALSE);
   gtk_window_set_position(GTK_WINDOW(splash), GTK_WIN_POS_CENTER);
   gtk_window_set_default_size(GTK_WINDOW(splash), 480, 170);
-  if (g_state.dark_mode) ui::add_class(splash, "nb-dark");
+  ui::set_dark_mode(splash, g_state.dark_mode);
   GtkWidget *sroot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-  GtkWidget *sstripe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *ss1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *ss2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  ui::add_class(ss1, "nb-stripe-navy");
-  ui::add_class(ss2, "nb-stripe-red");
-  gtk_widget_set_size_request(ss2, 120, 4);
-  gtk_box_pack_start(GTK_BOX(sstripe), ss1, TRUE, TRUE, 0);
-  gtk_box_pack_end(GTK_BOX(sstripe), ss2, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(sroot), sstripe, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(sroot), ui::make_stripe(), FALSE, FALSE, 0);
   GtkWidget *sbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_set_margin_start(sbox, 28);
   gtk_widget_set_margin_end(sbox, 28);
@@ -322,7 +312,7 @@ inline int run(int argc, char **argv) {
   g_state.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
   gtk_window_set_title(GTK_WINDOW(g_state.window), title);
   gtk_window_set_default_size(GTK_WINDOW(g_state.window), 920, 640);
-  if (g_state.dark_mode) ui::add_class(g_state.window, "nb-dark");
+  ui::set_dark_mode(g_state.window, g_state.dark_mode);
   {
     const char *home = std::getenv("HOME");
     std::string local_icon = home ? (std::string(home) + "/.local/share/icons/hicolor/256x256/apps/nbase-studio.png") : "";
@@ -345,15 +335,7 @@ inline int run(int argc, char **argv) {
   gtk_container_add(GTK_CONTAINER(g_state.window), root);
 
   /* Top corporate stripe (75% navy / 25% red) */
-  GtkWidget *stripe = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *s1 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *s2 = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  ui::add_class(s1, "nb-stripe-navy");
-  ui::add_class(s2, "nb-stripe-red");
-  gtk_box_pack_start(GTK_BOX(stripe), s1, TRUE, TRUE, 0);
-  gtk_widget_set_size_request(s2, 200, 4);
-  gtk_box_pack_end(GTK_BOX(stripe), s2, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(root), stripe, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(root), ui::make_stripe(), FALSE, FALSE, 0);
 
   /* Header */
   GtkWidget *hdr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
@@ -376,8 +358,7 @@ inline int run(int argc, char **argv) {
   g_signal_connect(btn_web, "clicked", G_CALLBACK(on_open_web), nullptr);
   g_state.btn_theme = ui::make_button(g_state.dark_mode ? "Light" : "Dark");
   g_signal_connect(g_state.btn_theme, "clicked", G_CALLBACK(on_toggle_theme), nullptr);
-  GtkWidget *badge = gtk_label_new("SERVICE RUNNING");
-  ui::add_class(badge, "nb-badge");
+  GtkWidget *badge = ui::make_badge("SERVICE RUNNING", true);
   gtk_box_pack_end(GTK_BOX(hdr), badge, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(hdr), g_state.btn_theme, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(hdr), btn_web, FALSE, FALSE, 0);
