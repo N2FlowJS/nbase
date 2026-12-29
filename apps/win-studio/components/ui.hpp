@@ -596,6 +596,97 @@ inline void draw_table_header(
 #endif
 }
 
+#ifdef NBASE_HAS_NUI
+inline nui::win32::Win32Theme make_nui_theme(const Theme &t) {
+  nui::win32::Win32Theme nt;
+  nt.palette = t.nui_palette();
+  nt.dark = t.dark;
+  nt.font_ui = t.font_ui;
+  nt.font_bold = t.font_bold;
+  nt.font_mono = t.font_mono;
+  return nt;
+}
+
+inline std::wstring utf8_to_wide_local(const char *src) {
+  if (!src || src[0] == '\0') return std::wstring();
+  int n = MultiByteToWideChar(CP_UTF8, 0, src, -1, nullptr, 0);
+  if (n <= 1) return std::wstring();
+  std::wstring w(static_cast<size_t>(n - 1), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, src, -1, &w[0], n);
+  return w;
+}
+#endif
+
+inline void draw_divider(
+    HDC hdc,
+    const RECT &rc,
+    const char *label,
+    const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  std::wstring wl = utf8_to_wide_local(label);
+  nui::win32::draw_divider(hdc, rc, nt, label ? wl.c_str() : nullptr);
+#else
+  int mid_y = (rc.top + rc.bottom) / 2;
+  HPEN pen = CreatePen(PS_SOLID, 1, t.border);
+  HGDIOBJ old_pen = SelectObject(hdc, pen);
+  if (label && label[0] != '\0' && (rc.right - rc.left) > 120) {
+    int old_bk = SetBkMode(hdc, TRANSPARENT);
+    HGDIOBJ old_font = SelectObject(hdc, t.font_bold ? t.font_bold : t.font_ui);
+    SetTextColor(hdc, t.muted);
+    RECT mrc = {0, 0, rc.right - rc.left, rc.bottom - rc.top};
+    DrawTextA(hdc, label, -1, &mrc, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    int lw = mrc.right - mrc.left;
+    RECT lrc = {rc.left, rc.top, rc.left + lw, rc.bottom};
+    DrawTextA(hdc, label, -1, &lrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+    int line_x = rc.left + lw + 10;
+    if (line_x < rc.right) {
+      MoveToEx(hdc, line_x, mid_y, nullptr);
+      LineTo(hdc, rc.right, mid_y);
+    }
+    SetBkMode(hdc, old_bk);
+    SelectObject(hdc, old_font);
+  } else {
+    MoveToEx(hdc, rc.left, mid_y, nullptr);
+    LineTo(hdc, rc.right, mid_y);
+  }
+  SelectObject(hdc, old_pen);
+  DeleteObject(pen);
+#endif
+}
+
+inline void draw_toolbar(
+    HDC hdc,
+    int x,
+    int y,
+    int w,
+    int h,
+    const Theme &t,
+    const char *title = nullptr) {
+  RECT rc = {x, y, x + w, y + h};
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  std::wstring wt = utf8_to_wide_local(title);
+  nui::win32::draw_toolbar(hdc, rc, nt, title ? wt.c_str() : nullptr);
+#else
+  HBRUSH br_fill = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, br_fill);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+  DeleteObject(br_fill);
+  if (title && title[0] != '\0' && w > 24) {
+    int old_bk = SetBkMode(hdc, TRANSPARENT);
+    HGDIOBJ old_font = SelectObject(hdc, t.font_bold ? t.font_bold : t.font_ui);
+    SetTextColor(hdc, t.muted);
+    RECT trc = {rc.left + 12, rc.top, rc.right - 12, rc.bottom};
+    DrawTextA(hdc, title, -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetBkMode(hdc, old_bk);
+    SelectObject(hdc, old_font);
+  }
+#endif
+}
+
 inline HWND make_label(HWND parent, HINSTANCE hInst, const char *text, int x, int y, int w, int h,
                        HFONT font, DWORD extra_style = 0) {
   HWND ctrl = CreateWindowExA(0, "STATIC", text, WS_CHILD | SS_NOPREFIX | extra_style, x, y, w, h, parent,

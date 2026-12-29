@@ -1617,6 +1617,20 @@ inline CollectionTableCells format_collection_table_cells(
   return c;
 }
 
+struct StudioSectionCopy {
+  const char *collections_create_divider;
+  const char *mcp_setup_divider;
+  const char *vectors_toolbar;
+  const char *search_toolbar;
+};
+
+inline StudioSectionCopy studio_section_copy() {
+  return {"CREATE COLLECTION OR TABLE",
+          "AGENT MEMORY & MCP INTEGRATION",
+          "VECTOR RECORDS NAVIGATION",
+          "SEARCH MODE & RERANKING"};
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

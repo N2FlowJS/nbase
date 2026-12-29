@@ -106,11 +106,18 @@ inline void paint_main(HWND hwnd) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
+    if (cw > 36) {
+      ui::draw_toolbar(hdc, 30, 182, cw - 16, 36, g_state.theme);
+    }
     if (g_state.active_tab == 1) {
       size_t col_hdr_cnt = 0U;
       const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
       RECT th_rc = {40, 220, (cli.right > 80) ? (cli.right - 40) : 864, 242};
       ui::draw_table_header(hdc, th_rc, col_hdr, col_hdr_cnt, g_state.theme);
+      if (cw > 44) {
+        RECT div_rc = {36, 399, (cli.right > 80) ? (cli.right - 36) : 868, 411};
+        ui::draw_divider(hdc, div_rc, nullptr, g_state.theme);
+      }
     } else if (g_state.active_tab == 2 && !g_state.vec_has_items) {
       const auto ec = nbase_studio_cli::vectors_empty_state_copy(g_state.vec_lookup_missing);
       RECT erc = {40, 258, (cli.right > 80) ? (cli.right - 40) : 736, 454};
@@ -123,7 +130,14 @@ inline void paint_main(HWND hwnd) {
   } else {
     ui::draw_card(hdc, 22, 178, cw, 122, g_state.theme);
     ui::draw_card(hdc, 22, 316, cw, 156, g_state.theme);
+    if (cw > 20) {
+      RECT div_rc = {22, 472, 22 + cw, 484};
+      ui::draw_divider(hdc, div_rc, nullptr, g_state.theme);
+    }
     ui::draw_card(hdc, 22, 484, cw, 62, g_state.theme);
+    if (cw > 24) {
+      ui::draw_toolbar(hdc, 28, 488, cw - 12, 54, g_state.theme);
+    }
   }
 
   RECT ftr = {0, cli.bottom - 30, cli.right, cli.bottom};

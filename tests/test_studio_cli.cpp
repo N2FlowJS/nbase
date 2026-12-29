@@ -751,6 +751,14 @@ static void test_collections_table_helpers() {
   CHECK(empty_row.records == "-" && empty_row.storage == "-");
 }
 
+static void test_studio_section_copy() {
+  const auto sec = nbase_studio_cli::studio_section_copy();
+  CHECK(sec.collections_create_divider != nullptr && sec.collections_create_divider[0] != '\0');
+  CHECK(sec.mcp_setup_divider != nullptr && sec.mcp_setup_divider[0] != '\0');
+  CHECK(sec.vectors_toolbar != nullptr && sec.vectors_toolbar[0] != '\0');
+  CHECK(sec.search_toolbar != nullptr && sec.search_toolbar[0] != '\0');
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -769,6 +777,7 @@ int main() {
   test_studio_tab_meta();
   test_studio_button_variant();
   test_collections_table_helpers();
+  test_studio_section_copy();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

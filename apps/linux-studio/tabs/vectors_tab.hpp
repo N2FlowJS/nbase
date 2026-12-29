@@ -295,17 +295,16 @@ inline GtkWidget *build(State &s) {
 
   GtkWidget *card = ui::make_card("VECTOR RECORDS (DEFAULT)", actions);
 
-  GtkWidget *top_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *top_left = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   s.vec_id_entry = ui::make_input("Lookup by ID (uint64)\xE2\x80\xA6", nullptr, true, false, true);
   GtkWidget *btn_lookup = ui::make_button("Find", true);
   GtkWidget *btn_copy = ui::make_button("Copy Detail");
   g_signal_connect(btn_lookup, "clicked", G_CALLBACK(on_lookup), &s);
   g_signal_connect(btn_copy, "clicked", G_CALLBACK(on_copy), &s);
   g_signal_connect(s.vec_id_entry, "activate", G_CALLBACK(on_lookup), &s);
-  gtk_box_pack_start(GTK_BOX(top_row), s.vec_id_entry, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(top_row), btn_lookup, FALSE, FALSE, 0);
-  gtk_box_pack_end(GTK_BOX(top_row), btn_copy, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(card), top_row, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(top_left), s.vec_id_entry, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(top_left), btn_lookup, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(top_left, btn_copy), FALSE, FALSE, 0);
 
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_widget_set_vexpand(scroll, TRUE);

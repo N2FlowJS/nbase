@@ -300,6 +300,11 @@ inline GtkWidget *build(State &s) {
 
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
 
+  gtk_box_pack_start(
+      GTK_BOX(page),
+      ui::make_divider(nbase_studio_cli::studio_section_copy().mcp_setup_divider),
+      FALSE, FALSE, 2);
+
   /* Card 4: Agent Memory & MCP Setup (Coding Agents) */
   GtkWidget *card_mcp = ui::make_card("AGENT MEMORY & MCP SETUP (32 TOOLS)");
   GtkWidget *mcp_hint = gtk_label_new("Click an agent to auto-install nbase MCP directly into its config file (with .bak backup).");

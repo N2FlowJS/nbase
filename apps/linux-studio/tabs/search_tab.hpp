@@ -233,7 +233,7 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_emb_combo, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Rerank:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_rerank_combo, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(card), mrow, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(mrow, nullptr), FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   s.srch_query_entry = ui::make_input("Enter BM25 full-text query...");

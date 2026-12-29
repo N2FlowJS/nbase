@@ -354,7 +354,11 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(form), s.col_dim_entry, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(form), s.col_metric_combo, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(form), btn_create, FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(card), form, FALSE, FALSE, 0);
+  gtk_box_pack_start(
+      GTK_BOX(card),
+      ui::make_divider(nbase_studio_cli::studio_section_copy().collections_create_divider),
+      FALSE, FALSE, 2);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(form, nullptr), FALSE, FALSE, 0);
 
   return card;
 }
