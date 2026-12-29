@@ -124,6 +124,7 @@ struct State {
   HWND srch_k = nullptr;
   HWND srch_mode_combo = nullptr;
   HWND srch_emb_combo = nullptr;
+  HWND srch_rerank_combo = nullptr;
   HWND srch_list = nullptr;
   std::vector<SearchResultItem> srch_items;
 

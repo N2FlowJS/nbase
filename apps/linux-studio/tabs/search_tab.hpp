@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "../../studio_cli.hpp"
 #include "components/ui.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
@@ -120,44 +121,45 @@ inline void on_run(GtkWidget *, gpointer data) {
   uint32_t k = static_cast<uint32_t>(std::strtoul(kbuf ? kbuf : "10", nullptr, 10));
   if (k == 0U || k > 100U) k = 10U;
 
-  nbase_scored_id_t results[100];
-  uint32_t count = 0U;
   int mode = s->srch_mode_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_mode_combo)) : 0;
-  nbase_status_t st = NBASE_OK;
+  int ridx = s->srch_rerank_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_rerank_combo)) : 0;
+  bool rerank_mmr = (ridx == 1);
+  std::vector<float> qvec;
   if (mode == 1 || mode == 2) {
     int eidx = s->srch_emb_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_emb_combo)) - 1 : -1;
     if (eidx < 0 || static_cast<size_t>(eidx) >= s->emb_models.size()) {
       s->set_status("Select a saved embedding model (configure under Configuration tab).");
       return;
     }
-    std::vector<float> qvec;
     double ms = 0.0;
     std::string err;
     if (!studio_emb::fetch_embedding(s->emb_models[static_cast<size_t>(eidx)], query ? query : "", qvec, ms, err)) {
       s->set_status(err.empty() ? "Embedding failed." : err.c_str());
       return;
     }
-    if (mode == 2) {
-      st = nbase_search_hybrid(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()),
-                               query ? query : "", k, 0.5f, 60.0f, nullptr, results, &count);
-    } else {
-      nbase_result_t vres[100];
-      st = nbase_search(s->db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
-      for (uint32_t i = 0U; i < count; i++) {
-        results[i].id = vres[i].id;
-        results[i].score = vres[i].distance;
-      }
-    }
-  } else {
-    st = nbase_search_text(s->db, query ? query : "", k, nullptr, results, &count);
   }
+
+  std::vector<nbase_scored_id_t> results;
+  std::string serr;
+  bool ok = nbase_studio_cli::run_studio_search(
+      s->db,
+      mode,
+      query ? query : "",
+      qvec.empty() ? nullptr : qvec.data(),
+      static_cast<uint32_t>(qvec.size()),
+      k,
+      rerank_mmr,
+      0.5f,
+      results,
+      serr);
   s->srch_items.clear();
   clear_list(*s);
-  if (st != NBASE_OK) {
-    s->set_status(nbase_strerror(st));
+  if (!ok) {
+    s->set_status(serr.empty() ? "Search failed." : serr.c_str());
     return;
   }
 
+  uint32_t count = static_cast<uint32_t>(results.size());
   for (uint32_t i = 0U; i < count; i++) {
     SearchResultItem item;
     item.id = results[i].id;
@@ -186,9 +188,9 @@ inline void on_run(GtkWidget *, gpointer data) {
   gtk_label_set_text(GTK_LABEL(s->srch_count_lbl), cnt);
 
   const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
-  char smsg[128];
-  std::snprintf(smsg, sizeof(smsg), "%s search returned %u result(s). Click/Enter or double-click a card to inspect.",
-                mode_name, static_cast<unsigned int>(count));
+  char smsg[144];
+  std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Click/Enter or double-click a card to inspect.",
+                mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
   s->set_status(smsg);
 }
 
@@ -215,10 +217,16 @@ inline GtkWidget *build(State &s) {
   s.srch_emb_combo = gtk_combo_box_text_new();
   gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_emb_combo), "(Select model)");
   gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_emb_combo), 0);
+  s.srch_rerank_combo = gtk_combo_box_text_new();
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_rerank_combo), "Standard");
+  gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(s.srch_rerank_combo), "Diversity (MMR)");
+  gtk_combo_box_set_active(GTK_COMBO_BOX(s.srch_rerank_combo), 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Mode:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_mode_combo, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Model:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_emb_combo, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Rerank:"), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), s.srch_rerank_combo, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card), mrow, FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

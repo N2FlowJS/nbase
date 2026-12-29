@@ -1171,6 +1171,99 @@ inline bool export_collection_ndjson_ui(
   return true;
 }
 
+inline bool run_studio_search(
+    const nbase_db_t *db,
+    int mode,
+    const char *query,
+    const float *query_vec,
+    uint32_t query_dim,
+    uint32_t k,
+    bool rerank_mmr,
+    float mmr_lambda,
+    std::vector<nbase_scored_id_t> &out_results,
+    std::string &out_err) {
+  out_results.clear();
+  out_err.clear();
+  if (!db) {
+    out_err = "Database handle is not initialized.";
+    return false;
+  }
+  if (mode < 0 || mode > 2) {
+    out_err = "Unsupported search mode.";
+    return false;
+  }
+  if (rerank_mmr && (!std::isfinite(mmr_lambda) || mmr_lambda < 0.0f || mmr_lambda > 1.0f)) {
+    out_err = "MMR lambda must be between 0.0 and 1.0.";
+    return false;
+  }
+  if ((mode == 1 || mode == 2) && (!query_vec || query_dim == 0U)) {
+    out_err = "Query embedding vector is required for Vector/Hybrid search.";
+    return false;
+  }
+
+  uint32_t eff_k = (k == 0U || k > 100U) ? 10U : k;
+  uint32_t fetch_k = eff_k;
+  if (rerank_mmr) {
+    fetch_k = eff_k * 3U;
+    if (fetch_k < 20U) fetch_k = 20U;
+    if (fetch_k > 100U) fetch_k = 100U;
+  }
+
+  const char *qtxt = query ? query : "";
+  nbase_scored_id_t raw[100];
+  std::memset(raw, 0, sizeof(raw));
+  uint32_t count = 0U;
+  nbase_status_t st = NBASE_OK;
+
+  if (mode == 2) {
+    st = nbase_search_hybrid(db, query_vec, query_dim, qtxt, fetch_k, 0.5f, 60.0f, nullptr, raw, &count);
+  } else if (mode == 1) {
+    nbase_result_t vres[100];
+    std::memset(vres, 0, sizeof(vres));
+    st = nbase_search(db, query_vec, query_dim, fetch_k, nullptr, vres, &count);
+    for (uint32_t i = 0U; i < count; i++) {
+      raw[i].id = vres[i].id;
+      raw[i].score = vres[i].distance;
+    }
+  } else {
+    st = nbase_search_text(db, qtxt, fetch_k, nullptr, raw, &count);
+  }
+
+  if (st != NBASE_OK) {
+    out_err = nbase_strerror(st);
+    return false;
+  }
+  if (count == 0U) {
+    return true;
+  }
+
+  if (rerank_mmr && count > 1U) {
+    std::vector<nbase_result_t> cands(count);
+    for (uint32_t i = 0U; i < count; i++) {
+      cands[i].id = raw[i].id;
+      /* Vector mode returns smaller-is-better distance; BM25/Hybrid return larger-is-better score. */
+      cands[i].distance = (mode == 1) ? raw[i].score : -raw[i].score;
+    }
+    std::vector<nbase_result_t> reranked(eff_k);
+    uint32_t out_n = 0U;
+    st = nbase_rerank_mmr(db, cands.data(), count, eff_k, mmr_lambda, reranked.data(), &out_n);
+    if (st != NBASE_OK) {
+      out_err = nbase_strerror(st);
+      return false;
+    }
+    out_results.resize(out_n);
+    for (uint32_t i = 0U; i < out_n; i++) {
+      out_results[i].id = reranked[i].id;
+      out_results[i].score = (mode == 1) ? reranked[i].distance : -reranked[i].distance;
+    }
+    return true;
+  }
+
+  uint32_t keep = (count < eff_k) ? count : eff_k;
+  out_results.assign(raw, raw + keep);
+  return true;
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());

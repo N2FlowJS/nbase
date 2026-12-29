@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "../../studio_cli.hpp"
 #include "lib/engine.hpp"
 #include "state.hpp"
 
@@ -32,15 +33,19 @@ inline std::wstring format_item_text(const SearchResultItem &item) {
 }
 
 inline void build(State &s, HINSTANCE hInst) {
-  s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "SEARCH QUERY", 40, 192, 160, 20, s.theme.font_bold));
-  s.srch_mode_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 180, 188, 128, 120, s.theme.font_ui));
+  s.srch_group.add(ui::make_label(s.hwnd_main, hInst, "SEARCH", 40, 192, 68, 20, s.theme.font_bold));
+  s.srch_mode_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 112, 188, 114, 120, s.theme.font_ui));
   SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("BM25 Text"));
   SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Vector (Embed)"));
   SendMessageA(s.srch_mode_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Hybrid (RRF)"));
   SendMessageA(s.srch_mode_combo, CB_SETCURSEL, 0, 0);
-  s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 314, 188, 232, 160, s.theme.font_ui));
+  s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 232, 188, 186, 160, s.theme.font_ui));
   SendMessageA(s.srch_emb_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("(Select model)"));
   SendMessageA(s.srch_emb_combo, CB_SETCURSEL, 0, 0);
+  s.srch_rerank_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 424, 188, 118, 120, s.theme.font_ui));
+  SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Standard"));
+  SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("Diversity (MMR)"));
+  SendMessageA(s.srch_rerank_combo, CB_SETCURSEL, 0, 0);
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));
   s.srch_query = s.srch_group.add(ui::make_edit(s.hwnd_main, hInst, "", 40, 222, 480, 26, s.theme.font_ui));
@@ -177,44 +182,45 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     uint32_t k = static_cast<uint32_t>(std::strtoul(kbuf, nullptr, 10));
     if (k == 0U || k > 100U) k = 10U;
 
-    nbase_scored_id_t results[100];
-    uint32_t count = 0U;
     int mode = s.srch_mode_combo ? static_cast<int>(SendMessageA(s.srch_mode_combo, CB_GETCURSEL, 0, 0)) : 0;
-    nbase_status_t st = NBASE_OK;
+    int ridx = s.srch_rerank_combo ? static_cast<int>(SendMessageA(s.srch_rerank_combo, CB_GETCURSEL, 0, 0)) : 0;
+    bool rerank_mmr = (ridx == 1);
+    std::vector<float> qvec;
     if (mode == 1 || mode == 2) {
       int eidx = s.srch_emb_combo ? static_cast<int>(SendMessageA(s.srch_emb_combo, CB_GETCURSEL, 0, 0)) - 1 : -1;
       if (eidx < 0 || static_cast<size_t>(eidx) >= s.emb_models.size()) {
         s.set_status("Select a saved embedding model (configure under Configuration tab).");
         return true;
       }
-      std::vector<float> qvec;
       double ms = 0.0;
       std::string err;
       if (!studio_emb::fetch_embedding(s.emb_models[static_cast<size_t>(eidx)], query_utf8, qvec, ms, err)) {
         s.set_status(err.empty() ? "Embedding failed." : err.c_str());
         return true;
       }
-      if (mode == 2) {
-        st = nbase_search_hybrid(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()),
-                                 query_utf8.c_str(), k, 0.5f, 60.0f, nullptr, results, &count);
-      } else {
-        nbase_result_t vres[100];
-        st = nbase_search(s.db, qvec.data(), static_cast<uint32_t>(qvec.size()), k, nullptr, vres, &count);
-        for (uint32_t i = 0U; i < count; i++) {
-          results[i].id = vres[i].id;
-          results[i].score = vres[i].distance;
-        }
-      }
-    } else {
-      st = nbase_search_text(s.db, query_utf8.c_str(), k, nullptr, results, &count);
     }
+
+    std::vector<nbase_scored_id_t> results;
+    std::string serr;
+    bool ok = nbase_studio_cli::run_studio_search(
+        s.db,
+        mode,
+        query_utf8.c_str(),
+        qvec.empty() ? nullptr : qvec.data(),
+        static_cast<uint32_t>(qvec.size()),
+        k,
+        rerank_mmr,
+        0.5f,
+        results,
+        serr);
     s.srch_items.clear();
     if (s.srch_list) SendMessageA(s.srch_list, LB_RESETCONTENT, 0, 0);
-    if (st != NBASE_OK) {
-      s.set_status(nbase_strerror(st));
+    if (!ok) {
+      s.set_status(serr.empty() ? "Search failed." : serr.c_str());
       return true;
     }
 
+    uint32_t count = static_cast<uint32_t>(results.size());
     for (uint32_t i = 0U; i < count; i++) {
       SearchResultItem item;
       item.id = results[i].id;
@@ -243,12 +249,13 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     if (s.srch_list) InvalidateRect(s.srch_list, nullptr, TRUE);
 
     const char *mode_name = (mode == 2) ? "Hybrid" : ((mode == 1) ? "Vector" : "BM25");
-    char smsg[128];
+    char smsg[144];
     if (count == 0U) {
-      std::snprintf(smsg, sizeof(smsg), "No matching documents found (%s).", mode_name);
+      std::snprintf(smsg, sizeof(smsg), "No matching documents found (%s%s).",
+                    mode_name, rerank_mmr ? " MMR" : "");
     } else {
-      std::snprintf(smsg, sizeof(smsg), "%s search returned %u result(s). Double-click a card to inspect.",
-                    mode_name, static_cast<unsigned int>(count));
+      std::snprintf(smsg, sizeof(smsg), "%s search%s returned %u result(s). Double-click a card to inspect.",
+                    mode_name, rerank_mmr ? " (MMR diversity)" : "", static_cast<unsigned int>(count));
     }
     s.set_status(smsg);
     return true;

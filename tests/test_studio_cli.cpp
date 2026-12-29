@@ -497,6 +497,49 @@ static void test_export_collection_ndjson_ui() {
   (void)nbase_studio_cli::remove_dir_recursive(base);
 }
 
+static void test_run_studio_search() {
+  nbase_config_t cfg = nbase_config_default(4U);
+  cfg.metric = NBASE_METRIC_COSINE;
+  nbase_db_t *db = nullptr;
+  CHECK(nbase_create(&cfg, &db) == NBASE_OK && db != nullptr);
+
+  const float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  const float v2[4] = {0.99f, 0.14f, 0.0f, 0.0f};
+  const float v3[4] = {0.98f, 0.19f, 0.0f, 0.0f};
+  const float v4[4] = {0.6f, 0.8f, 0.0f, 0.0f};
+  CHECK(nbase_upsert(db, 1ULL, v1, 4U) == NBASE_OK);
+  CHECK(nbase_upsert(db, 2ULL, v2, 4U) == NBASE_OK);
+  CHECK(nbase_upsert(db, 3ULL, v3, 4U) == NBASE_OK);
+  CHECK(nbase_upsert(db, 4ULL, v4, 4U) == NBASE_OK);
+  CHECK(nbase_set_text(db, 1ULL, "alpha server cluster") == NBASE_OK);
+  CHECK(nbase_set_text(db, 2ULL, "alpha server node") == NBASE_OK);
+  CHECK(nbase_set_text(db, 4ULL, "distinct vector topic") == NBASE_OK);
+
+  std::vector<nbase_scored_id_t> res;
+  std::string err;
+
+  /* Standard vector search returns near-duplicates 1 then 2. */
+  CHECK(nbase_studio_cli::run_studio_search(db, 1, "", v1, 4U, 2U, false, 0.5f, res, err));
+  CHECK(res.size() == 2U && res[0].id == 1ULL && res[1].id == 2ULL);
+
+  /* Diversity (MMR) with low lambda promotes orthogonal vector 4 ahead of duplicates. */
+  CHECK(nbase_studio_cli::run_studio_search(db, 1, "", v1, 4U, 2U, true, 0.2f, res, err));
+  CHECK(res.size() == 2U && res[0].id == 1ULL && res[1].id == 4ULL);
+
+  /* BM25 and Hybrid modes with MMR reranking. */
+  CHECK(nbase_studio_cli::run_studio_search(db, 0, "alpha", nullptr, 0U, 2U, true, 0.5f, res, err));
+  CHECK(res.size() == 2U && err.empty());
+  CHECK(nbase_studio_cli::run_studio_search(db, 2, "alpha", v1, 4U, 2U, true, 0.5f, res, err));
+  CHECK(res.size() == 2U && err.empty());
+
+  /* Invalid arguments rejected cleanly. */
+  CHECK(!nbase_studio_cli::run_studio_search(nullptr, 0, "alpha", nullptr, 0U, 2U, false, 0.5f, res, err) && !err.empty());
+  CHECK(!nbase_studio_cli::run_studio_search(db, 1, "alpha", nullptr, 0U, 2U, false, 0.5f, res, err) && !err.empty());
+  CHECK(!nbase_studio_cli::run_studio_search(db, 1, "", v1, 4U, 2U, true, 1.5f, res, err) && !err.empty());
+
+  nbase_close(db);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -505,6 +548,7 @@ int main() {
   test_maintain_table_collection_dir();
   test_preview_table_and_inspect_collection();
   test_export_collection_ndjson_ui();
+  test_run_studio_search();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }
