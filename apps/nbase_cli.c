@@ -126,7 +126,9 @@ static void print_usage(const char *prog) {
       "  table-stats <dir>\n"
       "  table-sweep <dir>\n"
       "  table-compact <dir>\n"
-      "  table-checkpoint <dir>\n",
+      "  table-checkpoint <dir>\n"
+      "  table-export <dir> [file.ndjson|-] [--filter <json>] [--sort-by <key>] [--desc]\n"
+      "  table-import <dir> <file.ndjson|-> [--if-absent] [--replace]\n",
       prog);
 }
 
@@ -1126,6 +1128,325 @@ static int cmd_table_admin(const char *cmd, int argc, char **argv) {
   }
   nbase_rel_table_close(tbl);
   return rc;
+}
+
+static int cmd_table_export(int argc, char **argv) {
+  if (argc < 3) {
+    print_usage(argv[0]);
+    return 1;
+  }
+  const char *dir = argv[2];
+  if (!cli_dir_exists(dir)) {
+    fprintf(stderr, "table-export failed: table directory not found: %s\n", dir);
+    return 1;
+  }
+  const char *out_path = NULL;
+  const char *filter_json = NULL;
+  const char *sort_by = NULL;
+  bool sort_desc = false;
+  for (int i = 3; i < argc; i++) {
+    if (strcmp(argv[i], "--filter") == 0) {
+      if (i + 1 >= argc) {
+        fprintf(stderr, "Invalid --filter JSON\n");
+        return 1;
+      }
+      filter_json = argv[++i];
+    } else if (strcmp(argv[i], "--sort-by") == 0) {
+      if (i + 1 >= argc || argv[i + 1][0] == '\0' || strlen(argv[i + 1]) >= NBASE_REL_KEY_MAX) {
+        fprintf(stderr, "Invalid --sort-by key\n");
+        return 1;
+      }
+      sort_by = argv[++i];
+    } else if (strcmp(argv[i], "--desc") == 0) {
+      sort_desc = true;
+    } else if ((argv[i][0] != '-' || strcmp(argv[i], "-") == 0) && !out_path) {
+      out_path = argv[i];
+    } else {
+      fprintf(stderr, "Invalid argument: %s\n", argv[i]);
+      return 1;
+    }
+  }
+
+  nbase_json_t *flt_root = NULL;
+  nbase_meta_cond_t *conds = NULL;
+  nbase_meta_filter_t flt;
+  memset(&flt, 0, sizeof(flt));
+  if (filter_json) {
+    if (nbase_json_parse(filter_json, strlen(filter_json), &flt_root) != NBASE_OK ||
+        !flt_root || cli_parse_meta_filter_json(flt_root, &conds, &flt) != NBASE_OK) {
+      free(conds);
+      nbase_json_free(flt_root);
+      fprintf(stderr, "Invalid --filter JSON\n");
+      return 1;
+    }
+  }
+
+  bool to_stdout = (!out_path || strcmp(out_path, "-") == 0);
+  if (!to_stdout && cli_dir_exists(out_path)) {
+    free(conds);
+    nbase_json_free(flt_root);
+    fprintf(stderr, "table-export failed: output path cannot be a directory: %s\n", out_path);
+    return 1;
+  }
+
+  nbase_rel_table_t *tbl = NULL;
+  nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+  if (st != NBASE_OK || !tbl) {
+    free(conds);
+    nbase_json_free(flt_root);
+    fprintf(stderr, "table-export failed: %s\n", nbase_strerror(st));
+    return 1;
+  }
+
+  FILE *out = to_stdout ? stdout : fopen(out_path, "wb");
+  if (!out) {
+    free(conds);
+    nbase_json_free(flt_root);
+    nbase_rel_table_close(tbl);
+    fprintf(stderr, "Failed to open output %s\n", to_stdout ? "stdout" : out_path);
+    return 1;
+  }
+
+  const int64_t now_ms = nbase_rel_now_ms();
+  uint32_t offset = 0U;
+  uint64_t exported = 0ULL;
+  bool ok = true;
+  nbase_sbuf_t sb;
+  nbase_sbuf_init(&sb);
+
+  for (;;) {
+    nbase_rel_row_t *rows = NULL;
+    uint32_t count = 0U;
+    uint64_t total = 0ULL;
+    st = nbase_rel_table_query(
+        tbl,
+        filter_json ? &flt : NULL,
+        sort_by,
+        sort_desc,
+        500U,
+        offset,
+        now_ms,
+        &rows,
+        &count,
+        &total);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-export failed: %s\n", nbase_strerror(st));
+      ok = false;
+      break;
+    }
+    if (count == 0U) {
+      nbase_rel_rows_free(rows, count);
+      break;
+    }
+    for (uint32_t i = 0U; i < count; i++) {
+      sb.len = 0U;
+      cli_append_rel_row_json(&sb, &rows[i]);
+      nbase_sbuf_append_n(&sb, "\n", 1U);
+      if (sb.oom || !sb.data || fwrite(sb.data, 1U, sb.len, out) != sb.len) {
+        ok = false;
+        break;
+      }
+      exported++;
+    }
+    nbase_rel_rows_free(rows, count);
+    if (!ok || count < 500U || exported >= total) {
+      break;
+    }
+    if (offset > UINT32_MAX - count) {
+      break;
+    }
+    offset += count;
+  }
+
+  nbase_sbuf_free(&sb);
+  if (ferror(out) != 0) {
+    ok = false;
+  }
+  if (!to_stdout) {
+    if (fclose(out) != 0) {
+      ok = false;
+    }
+  } else if (fflush(out) != 0) {
+    ok = false;
+  }
+  free(conds);
+  nbase_json_free(flt_root);
+  nbase_rel_table_close(tbl);
+  if (!ok) {
+    return 1;
+  }
+  if (!to_stdout) {
+    printf("{\"success\":true,\"exported\":%llu}\n", (unsigned long long)exported);
+  }
+  return 0;
+}
+
+static int cmd_table_import(int argc, char **argv) {
+  if (argc < 4) {
+    print_usage(argv[0]);
+    return 1;
+  }
+  const char *dir = argv[2];
+  const char *in_path = argv[3];
+  if (!cli_dir_exists(dir)) {
+    fprintf(stderr, "table-import failed: table directory not found: %s\n", dir);
+    return 1;
+  }
+  bool if_absent = false;
+  bool replace_all = false;
+  for (int i = 4; i < argc; i++) {
+    if (strcmp(argv[i], "--if-absent") == 0) {
+      if_absent = true;
+    } else if (strcmp(argv[i], "--replace") == 0) {
+      replace_all = true;
+    } else {
+      fprintf(stderr, "Invalid argument: %s\n", argv[i]);
+      return 1;
+    }
+  }
+
+  bool from_stdin = (strcmp(in_path, "-") == 0);
+  if (!from_stdin && cli_dir_exists(in_path)) {
+    fprintf(stderr, "table-import failed: input path cannot be a directory: %s\n", in_path);
+    return 1;
+  }
+
+  nbase_rel_table_t *tbl = NULL;
+  nbase_status_t st = nbase_rel_table_open(dir, &tbl);
+  if (st != NBASE_OK || !tbl) {
+    fprintf(stderr, "table-import failed: %s\n", nbase_strerror(st));
+    return 1;
+  }
+
+  FILE *fp = from_stdin ? stdin : fopen(in_path, "r");
+  if (!fp) {
+    fprintf(stderr, "Failed to open input %s\n", in_path);
+    nbase_rel_table_close(tbl);
+    return 1;
+  }
+
+  char *line = NULL;
+  size_t line_cap = 0U;
+  ssize_t nread;
+  const int64_t now_ms = nbase_rel_now_ms();
+  uint64_t imported = 0ULL;
+  uint64_t skipped_expired = 0ULL;
+  bool ok = true;
+
+  while ((nread = getline(&line, &line_cap, fp)) >= 0) {
+    size_t len = (size_t)nread;
+    while (len > 0U && (line[len - 1U] == '\n' || line[len - 1U] == '\r')) {
+      len--;
+    }
+    line[len] = '\0';
+    const char *trim = line;
+    while (*trim != '\0' && isspace((unsigned char)*trim)) {
+      trim++;
+    }
+    if (*trim == '\0') {
+      continue;
+    }
+
+    nbase_json_t *root = NULL;
+    if (nbase_json_parse(line, len, &root) != NBASE_OK || !root || root->type != NBASE_JSON_OBJECT) {
+      fprintf(stderr, "Invalid JSON line in table NDJSON input\n");
+      nbase_json_free(root);
+      ok = false;
+      break;
+    }
+
+    const nbase_json_t *jpk = nbase_json_obj_get(root, "pk");
+    if (!jpk || jpk->type != NBASE_JSON_STRING || !jpk->str ||
+        jpk->str[0] == '\0' || strlen(jpk->str) >= NBASE_REL_PK_MAX) {
+      fprintf(stderr, "Table NDJSON record missing valid pk (1-255 bytes)\n");
+      nbase_json_free(root);
+      ok = false;
+      break;
+    }
+
+    nbase_rel_upsert_opts_t opts;
+    memset(&opts, 0, sizeof(opts));
+    opts.ttl_sec = -1LL;
+    opts.if_absent = if_absent;
+    opts.replace_all = replace_all;
+
+    const nbase_json_t *jttl = nbase_json_obj_get(root, "ttl_sec");
+    const nbase_json_t *jexp = nbase_json_obj_get(root, "expires_at_ms");
+    if (jttl != NULL) {
+      if (jttl->type != NBASE_JSON_NUMBER || !jttl->is_int || jttl->i64 < -1LL) {
+        fprintf(stderr, "Table NDJSON record has invalid ttl_sec\n");
+        nbase_json_free(root);
+        ok = false;
+        break;
+      }
+      opts.ttl_sec = jttl->i64;
+    } else if (jexp != NULL) {
+      if (jexp->type != NBASE_JSON_NUMBER || !jexp->is_int || jexp->i64 < 0LL) {
+        fprintf(stderr, "Table NDJSON record has invalid expires_at_ms\n");
+        nbase_json_free(root);
+        ok = false;
+        break;
+      }
+      if (jexp->i64 == 0LL) {
+        opts.ttl_sec = 0LL;
+      } else if (jexp->i64 <= now_ms) {
+        skipped_expired++;
+        nbase_json_free(root);
+        continue;
+      } else {
+        int64_t rem_ms = jexp->i64 - now_ms;
+        opts.ttl_sec = (rem_ms > (INT64_MAX - 999LL)) ? (rem_ms / 1000LL) : ((rem_ms + 999LL) / 1000LL);
+        if (opts.ttl_sec <= 0LL) {
+          opts.ttl_sec = 1LL;
+        }
+      }
+    }
+
+    nbase_meta_field_t *fields = NULL;
+    uint32_t fcnt = 0U;
+    const nbase_json_t *jfields = nbase_json_obj_get(root, "fields");
+    if (jfields != NULL && cli_parse_meta_obj(jfields, &fields, &fcnt) != NBASE_OK) {
+      fprintf(stderr, "Table NDJSON record has invalid fields object\n");
+      free(fields);
+      nbase_json_free(root);
+      ok = false;
+      break;
+    }
+
+    bool created = false;
+    st = nbase_rel_table_upsert(tbl, jpk->str, fields, fcnt, &opts, now_ms, &created);
+    free(fields);
+    nbase_json_free(root);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-import failed: %s\n", nbase_strerror(st));
+      ok = false;
+      break;
+    }
+    imported++;
+  }
+
+  if (ferror(fp) != 0) {
+    ok = false;
+  }
+  free(line);
+  if (!from_stdin) {
+    fclose(fp);
+  }
+  if (ok && imported > 0ULL) {
+    st = nbase_rel_table_checkpoint(tbl);
+    if (st != NBASE_OK) {
+      fprintf(stderr, "table-import checkpoint failed: %s\n", nbase_strerror(st));
+      ok = false;
+    }
+  }
+  nbase_rel_table_close(tbl);
+  if (!ok) {
+    return 1;
+  }
+  printf("{\"success\":true,\"imported\":%llu,\"skipped_expired\":%llu}\n",
+         (unsigned long long)imported,
+         (unsigned long long)skipped_expired);
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -4933,8 +5254,15 @@ int main(int argc, char **argv) {
       free(ids);
     }
 
+    if (ferror(out) != 0) {
+      ok = false;
+    }
     if (out != stdout) {
-      fclose(out);
+      if (fclose(out) != 0) {
+        ok = false;
+      }
+    } else if (fflush(out) != 0) {
+      ok = false;
     }
     free(req_ids);
     free(conds);
@@ -4947,6 +5275,12 @@ int main(int argc, char **argv) {
       strcmp(cmd, "table-sweep") == 0 || strcmp(cmd, "table-compact") == 0 ||
       strcmp(cmd, "table-checkpoint") == 0) {
     return cmd_table_admin(cmd, argc, argv);
+  }
+  if (strcmp(cmd, "table-export") == 0) {
+    return cmd_table_export(argc, argv);
+  }
+  if (strcmp(cmd, "table-import") == 0) {
+    return cmd_table_import(argc, argv);
   }
 
   if (strcmp(cmd, "table-upsert") == 0) {

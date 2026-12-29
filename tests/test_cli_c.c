@@ -370,6 +370,58 @@ static void test_cli_table_workflow(const char *cli) {
   CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
   CHECK(strstr(out, "Invalid --ttl") != NULL);
 
+  /* table-export -> file & stdout, plus table-import into a second table dir */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-upsert \"%s\" \"user:carol\" '{\"role\":\"admin\",\"score\":88,\"active\":true}' --ttl 3600", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  char ndjson[512];
+  snprintf(ndjson, sizeof(ndjson), "%s-export.ndjson", dir);
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-export \"%s\" \"%s\" --filter '{\"role\":\"admin\"}' --sort-by score --desc", cli, dir, ndjson);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"exported\":1") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-export \"%s\" -", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"pk\":\"user:carol\"") != NULL && strstr(out, "\"pk\":\"user:bob\"") != NULL);
+
+  /* Append one expired record & one future ttl_sec record, import into dst dir */
+  FILE *nfp = fopen(ndjson, "a");
+  CHECK(nfp != NULL);
+  fprintf(nfp, "{\"pk\":\"user:expired\",\"expires_at_ms\":1000,\"fields\":{\"role\":\"old\"}}\n");
+  fprintf(nfp, "{\"pk\":\"user:ttl\",\"ttl_sec\":120,\"fields\":{\"score\":5,\"ratio\":1.5}}\n");
+  fclose(nfp);
+
+  char dst_tpl[] = "/tmp/nbase-cli-tbl-dst-XXXXXX";
+  char *dst_dir = mkdtemp(dst_tpl);
+  CHECK(dst_dir != NULL);
+  rmdir(dst_dir);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-init \"%s\"", cli, dst_dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-import \"%s\" \"%s\"", cli, dst_dir, ndjson);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"imported\":2") != NULL && strstr(out, "\"skipped_expired\":1") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" \"user:carol\"", cli, dst_dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc == 0);
+  CHECK(strstr(out, "\"score\":88") != NULL && strstr(out, "\"active\":true") != NULL);
+
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-get \"%s\" \"user:expired\" 2>&1", cli, dst_dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  /* --if-absent rejects duplicate primary key */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-import \"%s\" \"%s\" --if-absent 2>&1", cli, dst_dir, ndjson);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  /* Reject directory output path & malformed filter flag */
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-export \"%s\" \"%s\" 2>&1", cli, dir, dst_dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" table-export \"%s\" - --filter 2>&1", cli, dir);
+  CHECK(run_capture(cmd, &rc, out, sizeof(out)) && rc != 0);
+
+  remove(ndjson);
+  rm_rf(dst_dir);
   rm_rf(dir);
 }
 

@@ -91,4 +91,6 @@ Commands:
   table-sweep <dir>
   table-compact <dir>
   table-checkpoint <dir>
+  table-export <dir> [file.ndjson|-] [--filter <json>] [--sort-by <key>] [--desc]
+  table-import <dir> <file.ndjson|-> [--if-absent] [--replace]
 ```
