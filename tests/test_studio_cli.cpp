@@ -684,7 +684,7 @@ static void test_overview_alert_helpers() {
   CHECK(ok_al.description.find("120 active vectors") != std::string::npos);
 
   const auto wal_al = nbase_studio_cli::format_overview_alert(st, 4096ULL);
-  CHECK(wal_al.tone == "neutral");
+  CHECK(wal_al.tone == "warn");
   CHECK(wal_al.title == "Uncheckpointed Table WAL Detected");
 
   st.total_slots = 100ULL;
@@ -697,7 +697,7 @@ static void test_overview_alert_helpers() {
   st.hnsw_active_nodes = 100ULL;
   st.hnsw_deleted_nodes = 30ULL;
   const auto hnsw_al = nbase_studio_cli::format_overview_alert(st, 0ULL);
-  CHECK(hnsw_al.tone == "neutral");
+  CHECK(hnsw_al.tone == "warn");
   CHECK(hnsw_al.title == "HNSW Graph Rebuild Advised");
 }
 
@@ -841,6 +841,8 @@ static void test_studio_search_input_helpers() {
         "Hybrid search (MMR diversity) returned 2 result(s). Double-click a card to inspect.");
   CHECK(nbase_studio_cli::format_search_results_status(0U, 1, false) ==
         "No matching documents found (Vector).");
+  CHECK(std::strcmp(nbase_studio_cli::search_result_tone(3U), "ok") == 0);
+  CHECK(std::strcmp(nbase_studio_cli::search_result_tone(0U), "warn") == 0);
 }
 
 int main() {

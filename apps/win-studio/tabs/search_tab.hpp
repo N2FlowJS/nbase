@@ -215,7 +215,7 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     }
 
     const std::string smsg = nbase_studio_cli::format_search_results_status(count, mode, rerank_mmr);
-    s.set_status(smsg.c_str(), count > 0U ? "ok" : "neutral");
+    s.set_status(smsg.c_str(), nbase_studio_cli::search_result_tone(count));
     return true;
   }
   return false;

@@ -477,7 +477,7 @@ inline OverviewAlertCopy format_overview_health_alert(
     uint64_t pending_table_wal_bytes = 0ULL) {
   OverviewAlertCopy a;
   if (pending_table_wal_bytes > 16ULL) {
-    a.tone = "neutral";
+    a.tone = "warn";
     a.title = "Uncheckpointed Table WAL Detected";
     a.description = format_size_human(pending_table_wal_bytes) +
                     " pending across dim=0 table WAL files; run Maintain on Collections to checkpoint.";
@@ -493,7 +493,7 @@ inline OverviewAlertCopy format_overview_health_alert(
   }
   if (hnsw_enabled && hnsw_active_nodes >= 16ULL &&
       hnsw_deleted_nodes * 4ULL >= hnsw_active_nodes) {
-    a.tone = "neutral";
+    a.tone = "warn";
     a.title = "HNSW Graph Rebuild Advised";
     a.description = std::to_string(static_cast<unsigned long long>(hnsw_deleted_nodes)) +
                     " deleted graph nodes vs " +
@@ -1774,6 +1774,10 @@ inline std::string format_search_results_status(uint32_t count, int mode, bool r
   return std::string(mode_name) + " search" + (rerank_mmr ? " (MMR diversity)" : "") +
          " returned " + std::to_string(static_cast<unsigned int>(count)) +
          " result(s). Double-click a card to inspect.";
+}
+
+inline const char *search_result_tone(uint32_t count) {
+  return (count > 0U) ? "ok" : "warn";
 }
 
 }  // namespace nbase_studio_cli
