@@ -230,14 +230,21 @@ inline void draw_card(HDC hdc, int x, int y, int w, int h, const Theme &t) {
 #endif
 }
 
-inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t) {
+inline void draw_badge_tone(HDC hdc, const RECT &rc, const char *text, const char *tone, const Theme &t) {
 #ifdef NBASE_HAS_NUI
   wchar_t wbuf[128] = {0};
   if (text) {
     MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf, static_cast<int>(sizeof(wbuf) / sizeof(wbuf[0])));
   }
-  nui::win32::draw_badge(hdc, rc, wbuf, t.font_bold, t.nui_palette(), true);
+  nui_tone_t nt_tone = NUI_TONE_NEUTRAL;
+  if (tone && std::strcmp(tone, "ok") == 0) {
+    nt_tone = NUI_TONE_OK;
+  } else if (tone && std::strcmp(tone, "err") == 0) {
+    nt_tone = NUI_TONE_ERR;
+  }
+  nui::win32::draw_badge_tone(hdc, rc, wbuf, t.font_bold, t.nui_palette(), nt_tone);
 #else
+  (void)tone;
   HBRUSH br = CreateSolidBrush(t.green_bg);
   HPEN pen = CreatePen(PS_SOLID, 1, t.green_bd);
   FillRect(hdc, &rc, br);
@@ -251,7 +258,44 @@ inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t
   HGDIOBJ old_font = SelectObject(hdc, t.font_bold);
   SetTextColor(hdc, t.green_tx);
   RECT copy = rc;
-  DrawTextA(hdc, text, -1, &copy, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  DrawTextA(hdc, text ? text : "", -1, &copy, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  SelectObject(hdc, old_font);
+#endif
+}
+
+inline void draw_badge(HDC hdc, const RECT &rc, const char *text, const Theme &t) {
+  draw_badge_tone(hdc, rc, text, "ok", t);
+}
+
+inline void draw_toast(HDC hdc, const RECT &rc, const char *text, const char *tone, const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  wchar_t wbuf[256] = {0};
+  if (text) {
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wbuf, static_cast<int>(sizeof(wbuf) / sizeof(wbuf[0])));
+  }
+  nui::win32::Win32Theme nt;
+  nt.palette = t.nui_palette();
+  nt.dark = t.dark;
+  nt.font_bold = t.font_bold;
+  nui_tone_t nt_tone = NUI_TONE_NEUTRAL;
+  if (tone && std::strcmp(tone, "ok") == 0) {
+    nt_tone = NUI_TONE_OK;
+  } else if (tone && std::strcmp(tone, "err") == 0) {
+    nt_tone = NUI_TONE_ERR;
+  }
+  nui::win32::draw_toast(hdc, rc, wbuf, nt, nt_tone);
+#else
+  (void)tone;
+  HBRUSH br_fill = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, br_fill);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+  DeleteObject(br_fill);
+  HGDIOBJ old_font = SelectObject(hdc, t.font_ui);
+  SetTextColor(hdc, t.muted);
+  RECT inner = {rc.left + 10, rc.top + 2, rc.right - 10, rc.bottom - 2};
+  DrawTextA(hdc, text ? text : "", -1, &inner, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
   SelectObject(hdc, old_font);
 #endif
 }

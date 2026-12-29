@@ -88,7 +88,7 @@ inline void paint_main(HWND hwnd) {
   DrawTextA(hdc, sub, -1, &rsub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
   RECT badge = {cli.right - 390, 21, cli.right - 232, 51};
-  ui::draw_badge(hdc, badge, "SERVICE RUNNING", g_state.theme);
+  ui::draw_badge_tone(hdc, badge, "SERVICE RUNNING", "ok", g_state.theme);
 
   SelectObject(hdc, g_state.theme.font_title);
   SetTextColor(hdc, g_state.theme.navy_text);
@@ -122,8 +122,17 @@ inline void paint_main(HWND hwnd) {
     ui::draw_card(hdc, 22, 484, cw, 62, g_state.theme);
   }
 
-  RECT ftr = {0, cli.bottom - 27, cli.right, cli.bottom};
+  RECT ftr = {0, cli.bottom - 30, cli.right, cli.bottom};
   FillRect(hdc, &ftr, g_state.theme.br_white);
+  RECT toast_rc = {20, cli.bottom - 27, (cli.right > 240) ? (cli.right - 220) : (cli.right - 20), cli.bottom - 3};
+  ui::draw_toast(hdc, toast_rc, g_state.status_text.c_str(), g_state.status_tone.c_str(), g_state.theme);
+  if (cli.right >= 400) {
+    SelectObject(hdc, g_state.theme.font_mono);
+    SetTextColor(hdc, g_state.theme.muted);
+    RECT sr_rc = {cli.right - 210, cli.bottom - 27, cli.right - 20, cli.bottom - 3};
+    DrawTextA(hdc, NBASE_COMPANY_NAME "  |  " NBASE_LICENSE_NAME, -1, &sr_rc,
+              DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+  }
   SelectObject(hdc, old_font);
   EndPaint(hwnd, &ps);
 }
@@ -155,7 +164,6 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       if (w > 200 && h > 200) {
         if (g_state.btn_open_web) MoveWindow(g_state.btn_open_web, w - 222, 21, 120, 30, TRUE);
         if (g_state.btn_theme) MoveWindow(g_state.btn_theme, w - 94, 21, 74, 30, TRUE);
-        if (g_state.lbl_status_bar) MoveWindow(g_state.lbl_status_bar, 22, h - 24, w - 44, 20, TRUE);
         InvalidateRect(hwnd, nullptr, TRUE);
       }
       return 0;
@@ -208,7 +216,12 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       std::string *msg = reinterpret_cast<std::string *>(lParam);
       if (msg) {
         if (g_state.ov_upd_lbl) SetWindowTextA(g_state.ov_upd_lbl, msg->c_str());
-        g_state.set_status(msg->c_str());
+        const bool is_err =
+            (msg->find("Failed") != std::string::npos || msg->find("failed") != std::string::npos);
+        const bool is_ok = !is_err &&
+                           (msg->find("Verified") != std::string::npos ||
+                            msg->find("Up to date") != std::string::npos);
+        g_state.set_status(msg->c_str(), is_err ? "err" : (is_ok ? "ok" : "neutral"));
         delete msg;
       }
       if (wParam != 0) {
@@ -579,8 +592,6 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
     g_state.tab_btns[i] = ui::make_button(g_state.hwnd_main, hInst, ID_TAB_0 + i, tab_labels[i],
                                           22 + i * 116, 76, 110, 30, g_state.theme.font_ui, WS_VISIBLE | BS_OWNERDRAW);
   }
-  g_state.lbl_status_bar = ui::make_label(g_state.hwnd_main, hInst, "Ready.",
-                                          22, H - 62, W - 56, 20, g_state.theme.font_ui, WS_VISIBLE | SS_LEFT);
 
   tabs::overview::build(g_state, hInst);
   tabs::collections::build(g_state, hInst);
@@ -624,6 +635,9 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
       }
       set_bg_stage("Ready (HNSW active, WAL compacted).");
       g_bg_maint_busy.store(false);
+      if (g_state.hwnd_main) {
+        g_state.set_status(g_bg_maint_stage, "ok");
+      }
     });
   }
 

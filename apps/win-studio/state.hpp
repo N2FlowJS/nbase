@@ -95,7 +95,8 @@ struct State {
   HWND tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   HWND btn_open_web = nullptr;
   HWND btn_theme = nullptr;
-  HWND lbl_status_bar = nullptr;
+  mutable std::string status_text = "Ready.";
+  mutable std::string status_tone = "neutral";
 
   ui::ControlGroup ov_group, col_group, vec_group, srch_group, cfg_group;
 
@@ -142,9 +143,14 @@ struct State {
   HWND cfg_url_edit = nullptr;
   HWND cfg_data_edit = nullptr;
 
-  void set_status(const char *msg) const {
-    if (lbl_status_bar) {
-      SetWindowTextA(lbl_status_bar, msg);
+  void set_status(const char *msg, const char *tone = "neutral") const {
+    if (msg) status_text = msg;
+    status_tone = (tone && tone[0] != '\0') ? tone : "neutral";
+    if (hwnd_main) {
+      RECT cli;
+      GetClientRect(hwnd_main, &cli);
+      RECT ftr = {0, (cli.bottom > 34) ? (cli.bottom - 34) : 0, cli.right, cli.bottom};
+      InvalidateRect(hwnd_main, &ftr, FALSE);
     }
   }
 };

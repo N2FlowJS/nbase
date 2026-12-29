@@ -13,6 +13,7 @@ extern "C" {
 #include "nbase.h"
 #include "nbase_updater.h"
 }
+#include "components/ui.hpp"
 #include "../studio_embeddings.hpp"
 
 namespace linux_studio {
@@ -44,7 +45,7 @@ struct State {
   GtkWidget *tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   GtkWidget *lbl_page_title = nullptr;
   GtkWidget *lbl_page_sub = nullptr;
-  GtkWidget *lbl_status = nullptr;
+  GtkWidget *status_toast_slot = nullptr;
 
   /* Overview */
   GtkWidget *ov_stat_val[4] = {nullptr, nullptr, nullptr, nullptr};
@@ -100,9 +101,9 @@ struct State {
   GtkWidget *cfg_url_entry = nullptr;
   GtkWidget *cfg_data_entry = nullptr;
 
-  void set_status(const char *msg) const {
-    if (lbl_status && msg) {
-      gtk_label_set_text(GTK_LABEL(lbl_status), msg);
+  void set_status(const char *msg, const char *tone = "neutral") const {
+    if (status_toast_slot && msg) {
+      ui::set_toast(status_toast_slot, msg, tone);
     }
   }
 };

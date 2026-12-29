@@ -607,6 +607,14 @@ static void test_compute_overview_rates() {
   CHECK(kv.cache_capacity == "512");
 }
 
+static void test_status_tone_helpers() {
+  CHECK(std::string(nbase_studio_cli::status_tone_from_code(NBASE_OK)) == "ok");
+  CHECK(std::string(nbase_studio_cli::status_tone_from_code(NBASE_ERR_IO)) == "err");
+  CHECK(std::string(nbase_studio_cli::status_tone_from_code(NBASE_ERR_INVALID_ARG)) == "err");
+  CHECK(std::string(nbase_studio_cli::action_tone(true)) == "ok");
+  CHECK(std::string(nbase_studio_cli::action_tone(false)) == "err");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -618,6 +626,7 @@ int main() {
   test_run_studio_search();
   test_dir_and_file_uri_helpers();
   test_compute_overview_rates();
+  test_status_tone_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

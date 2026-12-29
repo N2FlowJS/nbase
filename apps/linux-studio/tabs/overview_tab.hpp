@@ -84,41 +84,46 @@ inline void refresh(State &s) {
 
 inline void on_save(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   nbase_status_t st = nbase_save(s->db, s->data_dir.c_str());
-  s->set_status(st == NBASE_OK ? "Snapshot saved to disk." : nbase_strerror(st));
+  s->set_status(st == NBASE_OK ? "Snapshot saved to disk." : nbase_strerror(st),
+                nbase_studio_cli::status_tone_from_code(st));
   refresh(*s);
 }
 
 inline void on_checkpoint(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   nbase_status_t st = nbase_wal_checkpoint(s->db);
-  s->set_status(st == NBASE_OK ? "WAL checkpoint completed." : nbase_strerror(st));
+  s->set_status(st == NBASE_OK ? "WAL checkpoint completed." : nbase_strerror(st),
+                nbase_studio_cli::status_tone_from_code(st));
   refresh(*s);
 }
 
 inline void on_compact(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   nbase_status_t st = nbase_compact(s->db);
-  s->set_status(st == NBASE_OK ? "Storage compaction completed." : nbase_strerror(st));
+  s->set_status(st == NBASE_OK ? "Storage compaction completed." : nbase_strerror(st),
+                nbase_studio_cli::status_tone_from_code(st));
   refresh(*s);
 }
 
 inline void on_rebuild(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   nbase_status_t st = nbase_rebuild_hnsw(s->db);
-  s->set_status(st == NBASE_OK ? "HNSW index rebuilt." : nbase_strerror(st));
+  s->set_status(st == NBASE_OK ? "HNSW index rebuilt." : nbase_strerror(st),
+                nbase_studio_cli::status_tone_from_code(st));
   refresh(*s);
 }
 
 inline void on_clear_cache(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  if (!s->db) { s->set_status("Database handle is not initialized."); return; }
+  if (!s->db) { s->set_status("Database handle is not initialized.", "err"); return; }
   nbase_status_t st = nbase_cache_clear(s->db);
-  s->set_status(st == NBASE_OK ? "Query cache cleared." : nbase_strerror(st));
+  s->set_status(st == NBASE_OK ? "Query cache cleared." : nbase_strerror(st),
+                nbase_studio_cli::status_tone_from_code(st));
   refresh(*s);
 }
 
@@ -161,13 +166,13 @@ inline void on_check_update(GtkWidget *btn, gpointer data) {
                         r->info.current, r->info.latest, r->info.asset_name);
         }
         gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), text);
-        r->s->set_status(text);
+        r->s->set_status(text, "ok");
       } else {
         r->s->has_update_info = false;
         gtk_widget_set_sensitive(r->s->ov_install_btn, FALSE);
         const char *msg = r->err[0] ? r->err : "Failed to check updates.";
         gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), msg);
-        r->s->set_status(msg);
+        r->s->set_status(msg, "err");
       }
       delete r;
       return G_SOURCE_REMOVE;

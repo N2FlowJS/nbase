@@ -401,14 +401,14 @@ inline int run(int argc, char **argv) {
   gtk_stack_add_named(GTK_STACK(g_state.stack), tabs::config::build(g_state), "config");
   gtk_box_pack_start(GTK_BOX(main_box), g_state.stack, TRUE, TRUE, 0);
 
-  /* Footer status bar */
+  /* Footer status toast */
   GtkWidget *ftr = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   ui::add_class(ftr, "nb-footer");
-  g_state.lbl_status = gtk_label_new("Ready.");
-  gtk_widget_set_halign(g_state.lbl_status, GTK_ALIGN_START);
+  g_state.status_toast_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  g_state.set_status("Ready.", "neutral");
   GtkWidget *ftr_dev = gtk_label_new(NBASE_COMPANY_NAME "  |  " NBASE_LICENSE_NAME);
   gtk_widget_set_halign(ftr_dev, GTK_ALIGN_END);
-  gtk_box_pack_start(GTK_BOX(ftr), g_state.lbl_status, TRUE, TRUE, 0);
+  gtk_box_pack_start(GTK_BOX(ftr), g_state.status_toast_slot, TRUE, TRUE, 0);
   gtk_box_pack_end(GTK_BOX(ftr), ftr_dev, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(root), ftr, FALSE, FALSE, 0);
 
@@ -434,7 +434,7 @@ inline int run(int argc, char **argv) {
       if (bg_stop.load() || !g_state.db) return;
       (void)nbase_wal_checkpoint(g_state.db);
       g_idle_add([](gpointer) -> gboolean {
-        g_state.set_status("Background HNSW rebuild & WAL checkpoint complete.");
+        g_state.set_status("Background HNSW rebuild & WAL checkpoint complete.", "ok");
         if (g_state.active_tab == 0) tabs::overview::refresh(g_state);
         return G_SOURCE_REMOVE;
       }, nullptr);

@@ -1334,6 +1334,14 @@ inline OverviewKvStrings format_overview_kv(const nbase_stats_t &st) {
   return kv;
 }
 
+inline const char *status_tone_from_code(nbase_status_t st) {
+  return (st == NBASE_OK) ? "ok" : "err";
+}
+
+inline const char *action_tone(bool ok) {
+  return ok ? "ok" : "err";
+}
+
 inline int dump_status(const StudioCliOptions &opts) {
   const std::string json = build_status_json(opts);
   std::printf("%s\n", json.c_str());
