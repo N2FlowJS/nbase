@@ -401,6 +401,17 @@ static bool nb_http_request(
   return true;
 }
 
+static bool path_exists_any(const char *path) {
+  if (!path || path[0] == '\0') return false;
+#ifdef _WIN32
+  struct _stat sb;
+  return _stat(path, &sb) == 0;
+#else
+  struct stat sb;
+  return stat(path, &sb) == 0;
+#endif
+}
+
 static bool is_regular_file_path(const char *path) {
   if (!path || path[0] == '\0') return false;
 #ifdef _WIN32
@@ -412,26 +423,30 @@ static bool is_regular_file_path(const char *path) {
 #endif
 }
 
-static void print_json_escaped(const char *s) {
-  putchar('"');
+static void fprint_json_escaped(FILE *fp, const char *s) {
+  fputc('"', fp);
   if (s) {
     for (const unsigned char *p = (const unsigned char *)s; *p != '\0'; p++) {
       switch (*p) {
-        case '"': fputs("\\\"", stdout); break;
-        case '\\': fputs("\\\\", stdout); break;
-        case '\b': fputs("\\b", stdout); break;
-        case '\f': fputs("\\f", stdout); break;
-        case '\n': fputs("\\n", stdout); break;
-        case '\r': fputs("\\r", stdout); break;
-        case '\t': fputs("\\t", stdout); break;
+        case '"': fputs("\\\"", fp); break;
+        case '\\': fputs("\\\\", fp); break;
+        case '\b': fputs("\\b", fp); break;
+        case '\f': fputs("\\f", fp); break;
+        case '\n': fputs("\\n", fp); break;
+        case '\r': fputs("\\r", fp); break;
+        case '\t': fputs("\\t", fp); break;
         default:
-          if (*p < 0x20U) printf("\\u%04x", (unsigned int)*p);
-          else putchar((int)*p);
+          if (*p < 0x20U) fprintf(fp, "\\u%04x", (unsigned int)*p);
+          else fputc((int)*p, fp);
           break;
       }
     }
   }
-  putchar('"');
+  fputc('"', fp);
+}
+
+static void print_json_escaped(const char *s) {
+  fprint_json_escaped(stdout, s);
 }
 
 static bool verify_ndjson_file(
@@ -467,6 +482,7 @@ static bool verify_ndjson_file(
     int ch;
     while ((ch = fgetc(fp)) != EOF) {
       if (pos + 2U > cap) {
+        if (cap > (SIZE_MAX / 2U)) { ok = false; break; }
         cap *= 2U;
         char *nl = (char *)realloc(line, cap);
         if (!nl) { ok = false; break; }
@@ -492,8 +508,24 @@ static bool verify_ndjson_file(
     }
     const nbase_json_t *jid = nbase_json_obj_get(obj, "id");
     const nbase_json_t *jvec = nbase_json_obj_get(obj, "vector");
-    if (!jid || !jvec || jvec->type != NBASE_JSON_ARRAY || jvec->len == 0U) {
+    if (!jid || jid->type != NBASE_JSON_NUMBER || !jid->is_uint64 ||
+        !jvec || jvec->type != NBASE_JSON_ARRAY || jvec->len == 0U ||
+        jvec->len > (size_t)NBASE_MAX_DIM || !jvec->items) {
       fprintf(stderr, "Invalid record fields at line %llu\n", (unsigned long long)lineno);
+      nbase_json_free(obj);
+      ok = false;
+      break;
+    }
+    bool vec_valid = true;
+    for (size_t vi = 0U; vi < jvec->len; vi++) {
+      const nbase_json_t *el = jvec->items[vi];
+      if (!el || el->type != NBASE_JSON_NUMBER || !isfinite(el->num)) {
+        vec_valid = false;
+        break;
+      }
+    }
+    if (!vec_valid) {
+      fprintf(stderr, "Invalid vector element at line %llu\n", (unsigned long long)lineno);
       nbase_json_free(obj);
       ok = false;
       break;
@@ -528,6 +560,10 @@ static bool verify_ndjson_file(
   int mlen = snprintf(mpath, sizeof(mpath), "%s.manifest.json", ndjson_path);
   if (mlen < 0 || (size_t)mlen >= sizeof(mpath)) {
     fprintf(stderr, "Manifest path too long: %s.manifest.json\n", ndjson_path);
+    return false;
+  }
+  if (path_exists_any(mpath) && !is_regular_file_path(mpath)) {
+    fprintf(stderr, "Manifest is not a regular file: %s\n", mpath);
     return false;
   }
   FILE *mfp = fopen(mpath, "rb");
@@ -689,6 +725,7 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
 
   time_t now = time(NULL);
   char ndjson_path[1024];
+  char ndjson_tmp[1056];
   char manifest_path[1056];
   char manifest_tmp[1072];
   int np_len = (strcmp(eff_coll, "default") == 0)
@@ -696,9 +733,11 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
                               backup_dir, (unsigned long long)now)
                    : snprintf(ndjson_path, sizeof(ndjson_path), "%s/nbase-backup-%s-%llu.ndjson",
                               backup_dir, eff_coll, (unsigned long long)now);
+  int nt_len = snprintf(ndjson_tmp, sizeof(ndjson_tmp), "%s.tmp", ndjson_path);
   int mp_len = snprintf(manifest_path, sizeof(manifest_path), "%s.manifest.json", ndjson_path);
   int mt_len = snprintf(manifest_tmp, sizeof(manifest_tmp), "%s.tmp", manifest_path);
   if (np_len < 0 || (size_t)np_len >= sizeof(ndjson_path) ||
+      nt_len < 0 || (size_t)nt_len >= sizeof(ndjson_tmp) ||
       mp_len < 0 || (size_t)mp_len >= sizeof(manifest_path) ||
       mt_len < 0 || (size_t)mt_len >= sizeof(manifest_tmp)) {
     free(er.body);
@@ -706,21 +745,21 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
     return EXIT_IO_ERR;
   }
 
-  FILE *fp = fopen(ndjson_path, "wb");
+  FILE *fp = fopen(ndjson_tmp, "wb");
   if (!fp) {
     free(er.body);
-    fprintf(stderr, "Failed to write %s\n", ndjson_path);
+    fprintf(stderr, "Failed to write %s\n", ndjson_tmp);
     return EXIT_IO_ERR;
   }
   if (er.body_len > 0U && fwrite(er.body, 1U, er.body_len, fp) != er.body_len) {
     fclose(fp);
     free(er.body);
-    (void)remove(ndjson_path);
+    (void)remove(ndjson_tmp);
     return EXIT_IO_ERR;
   }
-  if (fclose(fp) != 0) {
+  if (fflush(fp) != 0 || fclose(fp) != 0) {
     free(er.body);
-    (void)remove(ndjson_path);
+    (void)remove(ndjson_tmp);
     return EXIT_IO_ERR;
   }
   free(er.body);
@@ -728,22 +767,32 @@ static int cmd_backup(const char *base_url, const char *backup_dir, const char *
   uint64_t count = 0ULL;
   uint32_t vdim = 0U;
   char sha[65];
-  if (!verify_ndjson_file(ndjson_path, &count, &vdim, sha)) {
-    (void)remove(ndjson_path);
+  if (!verify_ndjson_file(ndjson_tmp, &count, &vdim, sha)) {
+    (void)remove(ndjson_tmp);
     return EXIT_INVALID_DATA;
   }
   if (vdim != 0U) dim = vdim;
+
+  if (nbase_rename_replace(ndjson_tmp, ndjson_path) != 0) {
+    (void)remove(ndjson_tmp);
+    return EXIT_IO_ERR;
+  }
 
   FILE *mfp = fopen(manifest_tmp, "wb");
   if (!mfp) {
     (void)remove(ndjson_path);
     return EXIT_IO_ERR;
   }
-  int mf_rc = fprintf(
-      mfp,
-      "{\"server_version\":\"%s\",\"collection\":\"%s\",\"dim\":%u,\"metric\":\"%s\",\"record_count\":%llu,\"sha256\":\"%s\"}\n",
-      version, eff_coll, dim, metric, (unsigned long long)count, sha);
-  if (mf_rc < 0 || fflush(mfp) != 0) {
+  fputs("{\"server_version\":", mfp);
+  fprint_json_escaped(mfp, version);
+  fputs(",\"collection\":", mfp);
+  fprint_json_escaped(mfp, eff_coll);
+  fprintf(mfp, ",\"dim\":%u,\"metric\":", dim);
+  fprint_json_escaped(mfp, metric);
+  fprintf(mfp, ",\"record_count\":%llu,\"sha256\":", (unsigned long long)count);
+  fprint_json_escaped(mfp, sha);
+  fputs("}\n", mfp);
+  if (ferror(mfp) || fflush(mfp) != 0) {
     fclose(mfp);
     (void)remove(manifest_tmp);
     (void)remove(ndjson_path);

@@ -151,6 +151,34 @@ static void test_verify_invalid_and_legacy(const char *backup_bin) {
   snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, bad);
   CHECK(run_prog(cmd) == 3);
 
+  /* Corrupt record payloads: non-integer ID, negative ID, string element in vector */
+  const char *bad_records[] = {
+      "{\"id\":\"abc\",\"vector\":[1,2,3]}\n",
+      "{\"id\":-5,\"vector\":[1,2,3]}\n",
+      "{\"id\":1.5,\"vector\":[1,2,3]}\n",
+      "{\"id\":null,\"vector\":[1,2,3]}\n",
+      "{\"id\":1,\"vector\":[\"bad\",2,3]}\n",
+      "{\"id\":1,\"vector\":[1,null,3]}\n",
+  };
+  for (size_t i = 0U; i < sizeof(bad_records) / sizeof(bad_records[0]); i++) {
+    fp = fopen(bad, "wb");
+    CHECK(fp != NULL);
+    fputs(bad_records[i], fp);
+    fclose(fp);
+    snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, bad);
+    CHECK(run_prog(cmd) == 3);
+  }
+
+  /* Directory masquerading as .manifest.json sidecar must be rejected cleanly */
+  char dir_man[544];
+  snprintf(dir_man, sizeof(dir_man), "%s.manifest.json", legacy);
+#ifndef _WIN32
+  CHECK(mkdir(dir_man, 0755) == 0);
+  snprintf(cmd, sizeof(cmd), "\"%s\" verify \"%s\" >/dev/null 2>&1", backup_bin, legacy);
+  CHECK(run_prog(cmd) == 3);
+  CHECK(rmdir(dir_man) == 0);
+#endif
+
   rm_rf(dir);
 }
 

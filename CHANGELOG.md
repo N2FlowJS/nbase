@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Backup Record/Element Validation, Atomic NDJSON Write & Safe Manifest Escaping (`tools/nbase_backup.c`, `tests/test_backup_c.c`)**:
+  - Updated `verify_ndjson_file()` in `tools/nbase_backup.c` to enforce strict `uint64` record ID validation (`is_uint64`), finite numeric vector element checks up to `NBASE_MAX_DIM`, bounded line growth (`<= SIZE_MAX / 2`), and regular-file validation when a `.manifest.json` sidecar path exists.
+  - Updated `cmd_backup()` to stage NDJSON exports via `.tmp`, verify integrity, and atomically rename via `nbase_rename_replace()`, while sharing `fprint_json_escaped()` across manifest JSON generation and `--json` output.
+  - Expanded `test_verify_invalid_and_legacy()` in `tests/test_backup_c.c` (`docker_backup_suite`) covering non-uint64 IDs, non-numeric vector elements, and directory-sidecar manifests.
+
 - **Table Snapshot Consistency, `ttl_sec` Overflow & Query Param Validation (`src/rel_table.c`, `src/http_server.c`, `tests/test_rel_table.c`, `tests/test_server.c`)**:
   - Updated `rel_load_snapshot()` in `src/rel_table.c` to reject corrupted snapshot headers with `active_rows > 0 && payload_bytes == 0` (`NBASE_ERR_CORRUPT`) instead of opening an empty table, and guarded `nbase_rel_table_upsert()` against 64-bit signed integer overflow when computing `now_ms + ttl_sec * 1000` (`NBASE_ERR_INVALID_ARG`).
   - Sanitized non-finite `NBASE_META_DOUBLE` values in `meta_json_cb()` (`src/http_server.c`) and validated URL decoding + `NBASE_REL_KEY_MAX` length bounds for `sort_by`/`sort_key` query parameters in `GET /api/collections/:name/rows` (`400 Bad Request`).
