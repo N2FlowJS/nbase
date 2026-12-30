@@ -843,6 +843,10 @@ static void test_studio_search_input_helpers() {
         "No matching documents found (Vector).");
   CHECK(std::strcmp(nbase_studio_cli::search_result_tone(3U), "ok") == 0);
   CHECK(std::strcmp(nbase_studio_cli::search_result_tone(0U), "warn") == 0);
+  CHECK(nbase_studio_cli::format_search_mmr_toggle_status(true) ==
+        "MMR diversity rerank ON (lambda 0.50).");
+  CHECK(nbase_studio_cli::format_search_mmr_toggle_status(false) ==
+        "MMR diversity rerank OFF (standard relevance ranking).");
 }
 
 static void test_collection_filter_helpers() {

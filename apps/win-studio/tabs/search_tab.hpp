@@ -44,13 +44,8 @@ inline void build(State &s, HINSTANCE hInst) {
   s.srch_emb_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 232, 188, 186, 160, s.theme.font_ui));
   SendMessageA(s.srch_emb_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>("(Select model)"));
   SendMessageA(s.srch_emb_combo, CB_SETCURSEL, 0, 0);
-  s.srch_rerank_combo = s.srch_group.add(ui::make_combo(s.hwnd_main, hInst, 424, 188, 118, 120, s.theme.font_ui));
-  size_t rerank_cnt = 0U;
-  const char *const *reranks = nbase_studio_cli::search_rerank_options(&rerank_cnt);
-  for (size_t i = 0U; i < rerank_cnt; i++) {
-    SendMessageA(s.srch_rerank_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(reranks[i]));
-  }
-  SendMessageA(s.srch_rerank_combo, CB_SETCURSEL, 0, 0);
+  s.srch_mmr_btn = s.srch_group.add(
+      ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_MMR, "MMR Rerank", 424, 189, 122, 24, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_CLEAR, "Clear", 552, 188, 68, 26, s.theme.font_ui));
   s.srch_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_SRCH_COPY, "Copy Results", 626, 188, 110, 26, s.theme.font_ui));
   const auto srch_copy = nbase_studio_cli::search_tab_input_copy();
@@ -97,6 +92,12 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     }
     return true;
   }
+  if (id == ID_BTN_SRCH_MMR) {
+    s.srch_mmr_on = !s.srch_mmr_on;
+    if (s.srch_mmr_btn) InvalidateRect(s.srch_mmr_btn, nullptr, FALSE);
+    s.set_status(nbase_studio_cli::format_search_mmr_toggle_status(s.srch_mmr_on).c_str(), "neutral");
+    return true;
+  }
   if (id == ID_BTN_SRCH_CLEAR) {
     SetWindowTextW(s.srch_query, L"");
     s.srch_items.clear();
@@ -136,8 +137,7 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
     if (k == 0U || k > 100U) k = 10U;
 
     int mode = s.srch_mode_combo ? static_cast<int>(SendMessageA(s.srch_mode_combo, CB_GETCURSEL, 0, 0)) : 0;
-    int ridx = s.srch_rerank_combo ? static_cast<int>(SendMessageA(s.srch_rerank_combo, CB_GETCURSEL, 0, 0)) : 0;
-    bool rerank_mmr = (ridx == 1);
+    bool rerank_mmr = s.srch_mmr_on;
     std::vector<float> qvec;
     if (mode == 1 || mode == 2) {
       int eidx = s.srch_emb_combo ? static_cast<int>(SendMessageA(s.srch_emb_combo, CB_GETCURSEL, 0, 0)) - 1 : -1;

@@ -267,6 +267,15 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         tabs::vectors::draw_item(g_state, dis);
         return TRUE;
       }
+      if (dis->CtlID == ID_BTN_SRCH_MMR) {
+        HBRUSH br_tb = CreateSolidBrush(g_state.theme.surface_muted);
+        FillRect(dis->hDC, &dis->rcItem, br_tb);
+        DeleteObject(br_tb);
+        ui::draw_switch(
+            dis->hDC, dis->rcItem, "MMR Rerank", g_state.srch_mmr_on,
+            g_state.theme, (dis->itemState & ODS_DISABLED) != 0);
+        return TRUE;
+      }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
       if (is_tab) {
         ui::draw_tab_button(dis, static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab, g_state.theme);

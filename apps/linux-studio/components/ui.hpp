@@ -803,6 +803,29 @@ inline void set_chip_text(GtkWidget *chip, const char *label, size_t count) {
   gtk_button_set_label(GTK_BUTTON(chip), text.c_str());
 }
 
+inline GtkWidget *make_switch(
+    const char *label = nullptr,
+    bool checked = false,
+    GtkWidget **out_switch = nullptr) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_switch(label, checked, out_switch);
+#else
+  GtkWidget *chk = gtk_check_button_new_with_label(label ? label : "");
+  gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(chk), checked ? TRUE : FALSE);
+  if (out_switch) *out_switch = chk;
+  return chk;
+#endif
+}
+
+inline bool get_switch_active(GtkWidget *sw) {
+  if (!sw) return false;
+#ifdef NBASE_HAS_NUI
+  return gtk_switch_get_active(GTK_SWITCH(sw)) != FALSE;
+#else
+  return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(sw)) != FALSE;
+#endif
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

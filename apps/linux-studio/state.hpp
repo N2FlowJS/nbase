@@ -87,7 +87,7 @@ struct State {
   GtkWidget *srch_k_entry = nullptr;
   GtkWidget *srch_mode_combo = nullptr;
   GtkWidget *srch_emb_combo = nullptr;
-  GtkWidget *srch_rerank_combo = nullptr;
+  GtkWidget *srch_rerank_sw = nullptr;
   GtkWidget *srch_list = nullptr;
   GtkWidget *srch_count_lbl = nullptr;
   std::vector<SearchResultItem> srch_items;

@@ -96,8 +96,7 @@ inline void on_run(GtkWidget *, gpointer data) {
   if (k == 0U || k > 100U) k = 10U;
 
   int mode = s->srch_mode_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_mode_combo)) : 0;
-  int ridx = s->srch_rerank_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_rerank_combo)) : 0;
-  bool rerank_mmr = (ridx == 1);
+  bool rerank_mmr = ui::get_switch_active(s->srch_rerank_sw);
   std::vector<float> qvec;
   if (mode == 1 || mode == 2) {
     int eidx = s->srch_emb_combo ? gtk_combo_box_get_active(GTK_COMBO_BOX(s->srch_emb_combo)) - 1 : -1;
@@ -166,6 +165,22 @@ inline void on_run(GtkWidget *, gpointer data) {
   s->set_status(smsg.c_str(), nbase_studio_cli::search_result_tone(count));
 }
 
+#ifdef NBASE_HAS_NUI
+inline void on_mmr_notify(GObject *obj, GParamSpec *, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  if (!s || !obj) return;
+  const bool on = gtk_switch_get_active(GTK_SWITCH(obj)) != FALSE;
+  s->set_status(nbase_studio_cli::format_search_mmr_toggle_status(on).c_str(), "neutral");
+}
+#else
+inline void on_mmr_toggled(GtkToggleButton *btn, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  if (!s || !btn) return;
+  const bool on = gtk_toggle_button_get_active(btn) != FALSE;
+  s->set_status(nbase_studio_cli::format_search_mmr_toggle_status(on).c_str(), "neutral");
+}
+#endif
+
 inline GtkWidget *build(State &s) {
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.srch_count_lbl = gtk_label_new("0 RESULTS");
@@ -186,15 +201,17 @@ inline GtkWidget *build(State &s) {
   s.srch_mode_combo = ui::make_select(modes, mode_cnt, 0);
   const char *emb_init[1] = {"(Select model)"};
   s.srch_emb_combo = ui::make_select(emb_init, 1U, 0);
-  size_t rerank_cnt = 0U;
-  const char *const *reranks = nbase_studio_cli::search_rerank_options(&rerank_cnt);
-  s.srch_rerank_combo = ui::make_select(reranks, rerank_cnt, 0);
+  GtkWidget *mmr_row = ui::make_switch("MMR Rerank", false, &s.srch_rerank_sw);
+#ifdef NBASE_HAS_NUI
+  g_signal_connect(s.srch_rerank_sw, "notify::active", G_CALLBACK(on_mmr_notify), &s);
+#else
+  g_signal_connect(s.srch_rerank_sw, "toggled", G_CALLBACK(on_mmr_toggled), &s);
+#endif
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Mode:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_mode_combo, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Model:"), FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(mrow), s.srch_emb_combo, TRUE, TRUE, 0);
-  gtk_box_pack_start(GTK_BOX(mrow), gtk_label_new("Rerank:"), FALSE, FALSE, 0);
-  gtk_box_pack_start(GTK_BOX(mrow), s.srch_rerank_combo, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(mrow), mmr_row, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(mrow, nullptr), FALSE, FALSE, 0);
 
   GtkWidget *qrow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);

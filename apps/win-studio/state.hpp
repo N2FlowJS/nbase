@@ -44,6 +44,7 @@ enum ControlId {
   ID_BTN_SRCH_COPY = 141,
   ID_BTN_SRCH_CLEAR = 142,
   ID_SRCH_LIST = 143,
+  ID_BTN_SRCH_MMR = 144,
   ID_BTN_CFG_SHOW = 150,
   ID_BTN_CFG_GEN = 151,
   ID_BTN_CFG_COPY_TOK = 152,
@@ -139,7 +140,8 @@ struct State {
   HWND srch_k = nullptr;
   HWND srch_mode_combo = nullptr;
   HWND srch_emb_combo = nullptr;
-  HWND srch_rerank_combo = nullptr;
+  HWND srch_mmr_btn = nullptr;
+  bool srch_mmr_on = false;
   HWND srch_list = nullptr;
   bool srch_ran = false;
   std::vector<SearchResultItem> srch_items;

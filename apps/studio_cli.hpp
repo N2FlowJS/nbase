@@ -1834,6 +1834,12 @@ inline std::string format_collection_filter_status(
          " collections (" + collection_filter_chip_label(collection_filter_index(mode)) + ").";
 }
 
+inline std::string format_search_mmr_toggle_status(bool enabled) {
+  return enabled
+             ? std::string("MMR diversity rerank ON (lambda 0.50).")
+             : std::string("MMR diversity rerank OFF (standard relevance ranking).");
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
