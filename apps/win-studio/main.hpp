@@ -101,6 +101,12 @@ inline void paint_main(HWND hwnd) {
   SetTextColor(hdc, g_state.theme.muted);
   TextOutA(hdc, 22, 150, meta.subtitle, static_cast<int>(std::strlen(meta.subtitle)));
 
+  if (cli.right > 460) {
+    RECT hdot_rc = {cli.right - 190, 128, cli.right - 22, 152};
+    ui::draw_status_dot(
+        hdc, hdot_rc, g_state.header_health.label.c_str(), g_state.header_health.tone, g_state.theme);
+  }
+
   const int cw = cli.right - 44;
   if (g_state.active_tab == 0) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);

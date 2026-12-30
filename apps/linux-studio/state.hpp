@@ -46,6 +46,7 @@ struct State {
   GtkWidget *lbl_page_title = nullptr;
   GtkWidget *lbl_page_sub = nullptr;
   GtkWidget *status_toast_slot = nullptr;
+  GtkWidget *hdr_health_slot = nullptr;
 
   /* Overview */
   GtkWidget *ov_stat_val[4] = {nullptr, nullptr, nullptr, nullptr};
@@ -111,6 +112,12 @@ struct State {
   void set_status(const char *msg, const char *tone = "neutral") const {
     if (status_toast_slot && msg) {
       ui::set_toast(status_toast_slot, msg, tone);
+    }
+  }
+
+  void set_header_health(const char *label, const char *tone = "neutral") const {
+    if (hdr_health_slot) {
+      ui::set_status_dot(hdr_health_slot, label, tone);
     }
   }
 };

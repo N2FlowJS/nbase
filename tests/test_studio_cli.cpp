@@ -879,6 +879,46 @@ static void test_collection_filter_helpers() {
         "Showing 1 / 3 collections (Table).");
 }
 
+static void test_header_health_status() {
+  using nbase_studio_cli::summarize_header_health_status;
+
+  const auto init_st = summarize_header_health_status(false, nullptr, 0ULL);
+  CHECK(init_st.label == "Connecting...");
+  CHECK(std::strcmp(init_st.tone, "neutral") == 0);
+
+  nbase_stats_t st;
+  std::memset(&st, 0, sizeof(st));
+  st.active_vectors = 12ULL;
+  st.total_slots = 32ULL;
+  st.tombstones = 1ULL;
+  st.hnsw_enabled = 1;
+  st.hnsw_active_nodes = 12ULL;
+  st.hnsw_deleted_nodes = 0ULL;
+  st.mmap_backed = 1;
+
+  const auto ok_st = summarize_header_health_status(true, &st, 0ULL);
+  CHECK(ok_st.label == "Engine Online");
+  CHECK(std::strcmp(ok_st.tone, "ok") == 0);
+
+  const auto wal_st = summarize_header_health_status(true, &st, 64ULL);
+  CHECK(wal_st.label == "WAL Pending");
+  CHECK(std::strcmp(wal_st.tone, "warn") == 0);
+
+  nbase_stats_t hnsw_st = st;
+  hnsw_st.hnsw_active_nodes = 20ULL;
+  hnsw_st.hnsw_deleted_nodes = 6ULL;
+  const auto reb_st = summarize_header_health_status(true, &hnsw_st, 0ULL);
+  CHECK(reb_st.label == "Rebuild Advised");
+  CHECK(std::strcmp(reb_st.tone, "warn") == 0);
+
+  nbase_stats_t cmp_st = st;
+  cmp_st.total_slots = 20ULL;
+  cmp_st.tombstones = 6ULL;
+  const auto err_st = summarize_header_health_status(true, &cmp_st, 0ULL);
+  CHECK(err_st.label == "Compact Needed");
+  CHECK(std::strcmp(err_st.tone, "err") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -904,6 +944,7 @@ int main() {
   test_format_vector_list_item();
   test_studio_search_input_helpers();
   test_collection_filter_helpers();
+  test_header_health_status();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

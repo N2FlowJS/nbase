@@ -103,6 +103,8 @@ struct State {
   HWND btn_theme = nullptr;
   mutable std::string status_text = "Ready.";
   mutable std::string status_tone = "neutral";
+  nbase_studio_cli::HeaderHealthStatusCopy header_health =
+      nbase_studio_cli::summarize_header_health_status(false, nullptr, 0ULL);
 
   ui::ControlGroup ov_group, col_group, vec_group, srch_group, cfg_group;
 

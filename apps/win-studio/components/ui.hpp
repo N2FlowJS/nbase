@@ -1045,6 +1045,47 @@ inline void draw_switch(
 #endif
 }
 
+inline void draw_status_dot(
+    HDC hdc,
+    const RECT &rc,
+    const char *text,
+    const char *tone,
+    const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  const std::wstring wbuf = utf8_to_wide_local(text);
+  nui::win32::draw_status_dot(hdc, rc, wbuf.c_str(), to_nui_tone(tone), nt);
+#else
+  const int dot_d = 8;
+  const int cy = (rc.top + rc.bottom) / 2;
+  const int dx = rc.left + 2;
+  const int dy = cy - dot_d / 2;
+  COLORREF fill = t.muted;
+  if (tone && std::strcmp(tone, "ok") == 0) fill = t.green_tx;
+  else if (tone && std::strcmp(tone, "warn") == 0) fill = RGB(180, 83, 9);
+  else if (tone && std::strcmp(tone, "err") == 0) fill = t.accent;
+  HBRUSH br = CreateSolidBrush(fill);
+  HPEN pen = CreatePen(PS_SOLID, 1, fill);
+  HGDIOBJ obr = SelectObject(hdc, br);
+  HGDIOBJ op = SelectObject(hdc, pen);
+  Ellipse(hdc, dx, dy, dx + dot_d, dy + dot_d);
+  SelectObject(hdc, op);
+  SelectObject(hdc, obr);
+  DeleteObject(pen);
+  DeleteObject(br);
+  if (text && text[0] != '\0' && rc.right > dx + dot_d + 6) {
+    const int obk = SetBkMode(hdc, TRANSPARENT);
+    HFONT of = t.font_ui ? reinterpret_cast<HFONT>(SelectObject(hdc, t.font_ui)) : nullptr;
+    COLORREF otx = SetTextColor(hdc, t.text);
+    RECT lrc = {dx + dot_d + 6, rc.top, rc.right, rc.bottom};
+    DrawTextA(hdc, text, -1, &lrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    SetBkMode(hdc, obk);
+    SetTextColor(hdc, otx);
+    if (of) SelectObject(hdc, of);
+  }
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

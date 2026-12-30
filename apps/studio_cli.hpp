@@ -532,6 +532,33 @@ inline OverviewAlertCopy format_overview_alert(
       pending_table_wal_bytes);
 }
 
+struct HeaderHealthStatusCopy {
+  std::string label = "Connecting...";
+  const char *tone = "neutral";
+};
+
+inline HeaderHealthStatusCopy summarize_header_health_status(
+    bool db_ready,
+    const nbase_stats_t *st,
+    uint64_t pending_table_wal_bytes = 0ULL) {
+  HeaderHealthStatusCopy out;
+  if (!db_ready || !st) return out;
+  const OverviewAlertCopy al = format_overview_alert(*st, pending_table_wal_bytes);
+  if (al.tone == "err") {
+    out.label = "Compact Needed";
+    out.tone = "err";
+    return out;
+  }
+  if (al.tone == "warn") {
+    out.label = (pending_table_wal_bytes > 16ULL) ? "WAL Pending" : "Rebuild Advised";
+    out.tone = "warn";
+    return out;
+  }
+  out.label = "Engine Online";
+  out.tone = "ok";
+  return out;
+}
+
 inline std::string build_status_json(const StudioCliOptions &opts) {
   const DataDirSummary sum = inspect_data_dir(opts.data_dir);
 #ifdef NBASE_HAS_NUI

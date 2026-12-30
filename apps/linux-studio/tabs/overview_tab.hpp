@@ -81,8 +81,10 @@ inline void refresh(State &s) {
                 static_cast<unsigned long long>(st.total_slots));
   gtk_label_set_text(GTK_LABEL(s.ov_slot_lbl), sbuf);
 
+  const uint64_t twal = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
+  const auto hd = nbase_studio_cli::summarize_header_health_status(true, &st, twal);
+  s.set_header_health(hd.label.c_str(), hd.tone);
   if (s.ov_alert_slot) {
-    const uint64_t twal = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
     const auto alert = nbase_studio_cli::format_overview_alert(st, twal);
     ui::set_alert(s.ov_alert_slot, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str());
   }

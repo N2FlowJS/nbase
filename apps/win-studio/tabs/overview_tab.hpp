@@ -126,14 +126,25 @@ inline void refresh(State &s) {
     if (g_cached_stats_ok) {
       g_cached_stats = st;
       g_cached_table_wal_bytes = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
+      s.header_health = nbase_studio_cli::summarize_header_health_status(
+          true, &g_cached_stats, g_cached_table_wal_bytes);
+    } else {
+      g_cached_table_wal_bytes = 0ULL;
+      s.header_health = nbase_studio_cli::summarize_header_health_status(false, nullptr, 0ULL);
     }
   } else {
     g_cached_stats_ok = false;
     g_cached_table_wal_bytes = 0ULL;
+    s.header_health = nbase_studio_cli::summarize_header_health_status(false, nullptr, 0ULL);
   }
-  if (s.hwnd_main && s.active_tab == 0) {
-    RECT rc = {0, 174, 960, 552};
-    InvalidateRect(s.hwnd_main, &rc, FALSE);
+  if (s.hwnd_main) {
+    if (s.active_tab == 0) {
+      RECT rc = {0, 120, 960, 552};
+      InvalidateRect(s.hwnd_main, &rc, FALSE);
+    } else {
+      RECT hrc = {0, 120, 960, 160};
+      InvalidateRect(s.hwnd_main, &hrc, FALSE);
+    }
   }
 }
 

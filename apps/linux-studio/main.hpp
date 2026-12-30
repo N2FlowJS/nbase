@@ -339,7 +339,11 @@ inline int run(int argc, char **argv) {
   g_state.btn_theme = ui::make_button(g_state.dark_mode ? "Light" : "Dark");
   g_signal_connect(g_state.btn_theme, "clicked", G_CALLBACK(on_toggle_theme), nullptr);
   GtkWidget *badge = ui::make_badge("SERVICE RUNNING", true);
+  g_state.hdr_health_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_valign(g_state.hdr_health_slot, GTK_ALIGN_CENTER);
+  g_state.set_header_health("Connecting...", "neutral");
   gtk_box_pack_end(GTK_BOX(hdr), badge, FALSE, FALSE, 0);
+  gtk_box_pack_end(GTK_BOX(hdr), g_state.hdr_health_slot, FALSE, FALSE, 4);
   gtk_box_pack_end(GTK_BOX(hdr), g_state.btn_theme, FALSE, FALSE, 0);
   gtk_box_pack_end(GTK_BOX(hdr), btn_web, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(root), hdr, FALSE, FALSE, 0);

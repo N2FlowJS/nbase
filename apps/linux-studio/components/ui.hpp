@@ -206,13 +206,18 @@ inline GtkWidget *make_neutral_badge(const char *text) {
   return make_badge_tone(text, "neutral");
 }
 
-inline void set_toast(GtkWidget *slot, const char *msg, const char *tone = "neutral") {
-  if (!slot) return;
-  GList *children = gtk_container_get_children(GTK_CONTAINER(slot));
+inline void clear_container(GtkWidget *box) {
+  if (!box) return;
+  GList *children = gtk_container_get_children(GTK_CONTAINER(box));
   for (GList *it = children; it != nullptr; it = it->next) {
     gtk_widget_destroy(GTK_WIDGET(it->data));
   }
   g_list_free(children);
+}
+
+inline void set_toast(GtkWidget *slot, const char *msg, const char *tone = "neutral") {
+  if (!slot) return;
+  clear_container(slot);
 #ifdef NBASE_HAS_NUI
   GtkWidget *toast = nui::gtk3::make_toast(msg ? msg : "", to_nui_tone(tone));
 #else
@@ -824,6 +829,44 @@ inline bool get_switch_active(GtkWidget *sw) {
 #else
   return gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(sw)) != FALSE;
 #endif
+}
+
+inline GtkWidget *make_status_dot(
+    const char *label = nullptr,
+    const char *tone = "neutral") {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_status_dot(label, to_nui_tone(tone));
+#else
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  const char *dot_markup = "<span foreground='#64748b'>&#9679;</span>";
+  if (tone && std::strcmp(tone, "ok") == 0) {
+    dot_markup = "<span foreground='#047857'>&#9679;</span>";
+  } else if (tone && std::strcmp(tone, "warn") == 0) {
+    dot_markup = "<span foreground='#b45309'>&#9679;</span>";
+  } else if (tone && std::strcmp(tone, "err") == 0) {
+    dot_markup = "<span foreground='#b91c1c'>&#9679;</span>";
+  }
+  GtkWidget *dot = gtk_label_new(nullptr);
+  gtk_label_set_markup(GTK_LABEL(dot), dot_markup);
+  gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(box), dot, FALSE, FALSE, 0);
+  if (label && label[0] != '\0') {
+    GtkWidget *lbl = gtk_label_new(label);
+    gtk_widget_set_valign(lbl, GTK_ALIGN_CENTER);
+    add_class(lbl, "nb-muted");
+    gtk_box_pack_start(GTK_BOX(box), lbl, FALSE, FALSE, 0);
+  }
+  return box;
+#endif
+}
+
+inline void set_status_dot(GtkWidget *slot, const char *label, const char *tone = "neutral") {
+  if (!slot) return;
+  clear_container(slot);
+  GtkWidget *dot = make_status_dot(label, tone);
+  gtk_widget_set_valign(dot, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(slot), dot, FALSE, FALSE, 0);
+  gtk_widget_show_all(slot);
 }
 
 }  // namespace linux_studio::ui
