@@ -1900,6 +1900,37 @@ inline StudioBreadcrumbCopy format_studio_breadcrumbs(int active_tab) {
   return out;
 }
 
+struct StudioUpdateStepper {
+  const char *labels[3] = {"Check", "Verify SHA-256", "Install"};
+  int states[3] = {0, 0, 0};  // 0=pending, 1=active, 2=done
+};
+
+inline StudioUpdateStepper format_update_stepper(const char *stage) {
+  StudioUpdateStepper out;
+  if (!stage || std::strcmp(stage, "not_checked") == 0) {
+    out.states[0] = 0;
+    out.states[1] = 0;
+    out.states[2] = 0;
+  } else if (std::strcmp(stage, "checking") == 0) {
+    out.states[0] = 1;
+    out.states[1] = 0;
+    out.states[2] = 0;
+  } else if (std::strcmp(stage, "update_available") == 0) {
+    out.states[0] = 2;
+    out.states[1] = 1;
+    out.states[2] = 0;
+  } else if (std::strcmp(stage, "up_to_date") == 0) {
+    out.states[0] = 2;
+    out.states[1] = 2;
+    out.states[2] = 2;
+  } else if (std::strcmp(stage, "error") == 0) {
+    out.states[0] = 1;
+    out.states[1] = 0;
+    out.states[2] = 0;
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

@@ -1219,6 +1219,49 @@ inline void draw_breadcrumbs(
 #endif
 }
 
+inline void draw_stepper(
+    HDC hdc,
+    const RECT &rc,
+    const char *const *labels,
+    const int *states,
+    size_t count,
+    const Theme &t) {
+  if (!labels || count == 0U || rc.right <= rc.left || rc.bottom <= rc.top) return;
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  std::vector<std::wstring> wbuf(count);
+  std::vector<const wchar_t *> wptrs(count);
+  for (size_t i = 0U; i < count; ++i) {
+    wbuf[i] = utf8_to_wide_local(labels[i] ? labels[i] : "");
+    wptrs[i] = wbuf[i].c_str();
+  }
+  nui::win32::draw_stepper(hdc, rc, wptrs.data(), states, count, nt);
+#else
+  std::string line;
+  for (size_t i = 0U; i < count; ++i) {
+    if (i > 0U) line += "  ->  ";
+    const int st = states ? states[i] : 0;
+    if (st == 2) {
+      line += "[v] ";
+    } else if (st == 1) {
+      line += "[>] ";
+    } else {
+      line += "[ ] ";
+    }
+    line += labels[i] ? labels[i] : "";
+  }
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  HFONT of = t.font_ui ? reinterpret_cast<HFONT>(SelectObject(hdc, t.font_ui)) : nullptr;
+  COLORREF otx = SetTextColor(hdc, t.muted);
+  RECT trc = rc;
+  DrawTextA(hdc, line.c_str(), -1, &trc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (of) SelectObject(hdc, of);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

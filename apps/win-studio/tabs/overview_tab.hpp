@@ -113,6 +113,11 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
 
   /* Card 3: GitHub Release Updates */
   ui::draw_card(hdc, margin, 384, cw, 92, s.theme);
+  if (cw > 60) {
+    const auto stp = nbase_studio_cli::format_update_stepper(s.upd_stage.c_str());
+    RECT step_rc = {margin + 18, 450, total_w - margin - 18, 470};
+    ui::draw_stepper(hdc, step_rc, stp.labels, stp.states, 3U, s.theme);
+  }
   RECT arc = {margin, 486, total_w - margin, 544};
   if (ok && s.overview_loaded) {
     const auto alert = nbase_studio_cli::format_overview_alert(st, g_cached_table_wal_bytes);
@@ -165,8 +170,8 @@ inline void build(State &s, HINSTANCE hInst) {
 
   s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "GITHUB RELEASE UPDATES (SHA-256 VERIFIED)", 40, 396, 380, 20, s.theme.font_bold));
   s.ov_check_btn = s.ov_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_CHECK_UPDATE, "Check & Update", 738, 392, 130, 26, s.theme.font_bold));
-  s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 428, 180, 26, s.theme.font_mono));
-  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 433, 630, 22, s.theme.font_ui));
+  s.ov_tag_edit = s.ov_group.add(ui::make_edit(s.hwnd_main, hInst, "latest", 40, 422, 180, 24, s.theme.font_mono));
+  s.ov_upd_lbl = s.ov_group.add(ui::make_label(s.hwnd_main, hInst, "Not checked yet.", 234, 425, 630, 20, s.theme.font_ui));
 }
 
 inline bool handle_command(State &s, HWND hwnd, int id) {
@@ -218,6 +223,7 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
       if (s.ov_tag_edit) GetWindowTextA(s.ov_tag_edit, tag, static_cast<int>(sizeof(tag)));
       std::string req_tag = tag[0] ? std::string(tag) : std::string("latest");
       s.upd_busy = true;
+      s.set_update_stage("checking");
       if (s.ov_check_btn) EnableWindow(s.ov_check_btn, FALSE);
       std::string start_msg = "Checking GitHub releases (" + req_tag + ")...";
       SetWindowTextA(s.ov_upd_lbl, start_msg.c_str());

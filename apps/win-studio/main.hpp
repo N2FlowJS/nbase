@@ -333,6 +333,13 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         const bool is_ok = !is_err &&
                            (msg->find("Verified") != std::string::npos ||
                             msg->find("Up to date") != std::string::npos);
+        if (is_err) {
+          g_state.set_update_stage("error");
+        } else if (is_ok) {
+          g_state.set_update_stage("up_to_date");
+        } else if (msg->find("verifying SHA-256") != std::string::npos) {
+          g_state.set_update_stage("update_available");
+        }
         g_state.set_status(msg->c_str(), is_err ? "err" : (is_ok ? "ok" : "neutral"));
         delete msg;
       }

@@ -951,6 +951,31 @@ static void test_studio_breadcrumbs() {
   CHECK(std::strcmp(b_oob.section_label, "Overview") == 0);
 }
 
+static void test_update_stepper() {
+  using nbase_studio_cli::format_update_stepper;
+
+  const auto s0 = format_update_stepper("not_checked");
+  CHECK(std::strcmp(s0.labels[0], "Check") == 0);
+  CHECK(std::strcmp(s0.labels[1], "Verify SHA-256") == 0);
+  CHECK(std::strcmp(s0.labels[2], "Install") == 0);
+  CHECK(s0.states[0] == 0 && s0.states[1] == 0 && s0.states[2] == 0);
+
+  const auto s_null = format_update_stepper(nullptr);
+  CHECK(s_null.states[0] == 0 && s_null.states[1] == 0 && s_null.states[2] == 0);
+
+  const auto s_chk = format_update_stepper("checking");
+  CHECK(s_chk.states[0] == 1 && s_chk.states[1] == 0 && s_chk.states[2] == 0);
+
+  const auto s_upd = format_update_stepper("update_available");
+  CHECK(s_upd.states[0] == 2 && s_upd.states[1] == 1 && s_upd.states[2] == 0);
+
+  const auto s_ok = format_update_stepper("up_to_date");
+  CHECK(s_ok.states[0] == 2 && s_ok.states[1] == 2 && s_ok.states[2] == 2);
+
+  const auto s_err = format_update_stepper("error");
+  CHECK(s_err.states[0] == 1 && s_err.states[1] == 0 && s_err.states[2] == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -979,6 +1004,7 @@ int main() {
   test_header_health_status();
   test_curl_accordion_copy();
   test_studio_breadcrumbs();
+  test_update_stepper();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

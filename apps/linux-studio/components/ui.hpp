@@ -945,6 +945,61 @@ inline void set_breadcrumbs(
   gtk_widget_show_all(slot);
 }
 
+inline GtkWidget *make_stepper(
+    const char *const *labels,
+    const int *states,
+    size_t count) {
+#ifdef NBASE_HAS_NUI
+  if (!labels || count == 0U) return nui::gtk3::make_stepper(nullptr, 0U);
+  std::vector<nui::gtk3::StepperItem> items(count);
+  for (size_t i = 0U; i < count; ++i) {
+    items[i].label = labels[i] ? labels[i] : "";
+    const int st = states ? states[i] : 0;
+    if (st == 2) {
+      items[i].state = nui::gtk3::STEP_DONE;
+    } else if (st == 1) {
+      items[i].state = nui::gtk3::STEP_ACTIVE;
+    } else {
+      items[i].state = nui::gtk3::STEP_PENDING;
+    }
+  }
+  return nui::gtk3::make_stepper(items.data(), count);
+#else
+  std::string text;
+  if (labels) {
+    for (size_t i = 0U; i < count; ++i) {
+      if (i > 0U) text += "  ->  ";
+      const int st = states ? states[i] : 0;
+      if (st == 2) {
+        text += "[v] ";
+      } else if (st == 1) {
+        text += "[>] ";
+      } else {
+        text += "[ ] ";
+      }
+      text += labels[i] ? labels[i] : "";
+    }
+  }
+  GtkWidget *lbl = gtk_label_new(text.c_str());
+  gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+  add_class(lbl, "nb-muted");
+  return lbl;
+#endif
+}
+
+inline void set_stepper(
+    GtkWidget *slot,
+    const char *const *labels,
+    const int *states,
+    size_t count) {
+  if (!slot) return;
+  clear_container(slot);
+  GtkWidget *st = make_stepper(labels, states, count);
+  gtk_widget_set_halign(st, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(slot), st, FALSE, FALSE, 0);
+  gtk_widget_show_all(slot);
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

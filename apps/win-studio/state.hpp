@@ -127,6 +127,7 @@ struct State {
   HWND ov_upd_lbl = nullptr;
   HWND ov_check_btn = nullptr;
   bool upd_busy = false;
+  std::string upd_stage = "not_checked";
   bool overview_loaded = false;
 
   /* Collections */
@@ -172,6 +173,14 @@ struct State {
       GetClientRect(hwnd_main, &cli);
       RECT ftr = {0, (cli.bottom > 34) ? (cli.bottom - 34) : 0, cli.right, cli.bottom};
       InvalidateRect(hwnd_main, &ftr, FALSE);
+    }
+  }
+
+  void set_update_stage(const char *stage) {
+    upd_stage = (stage && stage[0] != '\0') ? stage : "not_checked";
+    if (hwnd_main && active_tab == 0) {
+      RECT rc = {22, 448, 938, 476};
+      InvalidateRect(hwnd_main, &rc, FALSE);
     }
   }
 };

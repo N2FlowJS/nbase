@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` Update Stepper in `nbase-studio` Overview (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `StudioUpdateStepper` and `format_update_stepper()` in `apps/studio_cli.hpp` (tested via `test_update_stepper()` in `nbase_studio_cli_suite`) mapping update states (`not_checked`, `checking`, `update_available`, `up_to_date`, `error`) to 3 steps (`Check`, `Verify SHA-256`, `Install`).
+  - Added `linux_studio::ui::make_stepper()` / `set_stepper()` (`nui::gtk3::make_stepper()` with `GtkLabel` fallback) inside the Overview Updates card, refreshed on startup and check/install state changes.
+  - Added `win_studio::ui::draw_stepper()` (`nui::win32::draw_stepper()` with GDI fallback) rendered cleanly inside Card 3 (`y=450..470`) without overlapping `ov_tag_edit` / `ov_upd_lbl` / buttons.
 - **Shared `nui` Studio Breadcrumbs & Overview Loading Skeletons (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioBreadcrumbCopy` and `format_studio_breadcrumbs()` in `apps/studio_cli.hpp` (tested via `test_studio_breadcrumbs()` in `nbase_studio_cli_suite`).
   - Added `linux_studio::ui::make_skeleton_line()`, `make_skeleton_card()`, `make_breadcrumbs()`, and `set_breadcrumbs()` (`nui::gtk3::*` with GTK fallback), rendering live tab breadcrumbs above the page title and a loading skeleton card in Overview until initial `nbase_stats()` refresh completes.
