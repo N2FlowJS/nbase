@@ -845,6 +845,36 @@ static void test_studio_search_input_helpers() {
   CHECK(std::strcmp(nbase_studio_cli::search_result_tone(0U), "warn") == 0);
 }
 
+static void test_collection_filter_helpers() {
+  using nbase_studio_cli::CollectionFilterMode;
+  CHECK(nbase_studio_cli::collection_filter_index(CollectionFilterMode::ALL) == 0);
+  CHECK(nbase_studio_cli::collection_filter_index(CollectionFilterMode::VECTOR) == 1);
+  CHECK(nbase_studio_cli::collection_filter_index(CollectionFilterMode::TABLE) == 2);
+  CHECK(nbase_studio_cli::parse_collection_filter_index(1) == CollectionFilterMode::VECTOR);
+  CHECK(nbase_studio_cli::parse_collection_filter_index(2) == CollectionFilterMode::TABLE);
+  CHECK(nbase_studio_cli::parse_collection_filter_index(99) == CollectionFilterMode::ALL);
+  CHECK(std::strcmp(nbase_studio_cli::collection_filter_chip_label(0), "All") == 0);
+  CHECK(std::strcmp(nbase_studio_cli::collection_filter_chip_label(1), "Vector") == 0);
+  CHECK(std::strcmp(nbase_studio_cli::collection_filter_chip_label(2), "Table") == 0);
+  CHECK(std::strcmp(nbase_studio_cli::collection_filter_chip_label(-1), "All") == 0);
+
+  CHECK(nbase_studio_cli::collection_matches_filter(false, CollectionFilterMode::ALL));
+  CHECK(nbase_studio_cli::collection_matches_filter(true, CollectionFilterMode::ALL));
+  CHECK(nbase_studio_cli::collection_matches_filter(false, CollectionFilterMode::VECTOR));
+  CHECK(!nbase_studio_cli::collection_matches_filter(true, CollectionFilterMode::VECTOR));
+  CHECK(nbase_studio_cli::collection_matches_filter(true, CollectionFilterMode::TABLE));
+  CHECK(!nbase_studio_cli::collection_matches_filter(false, CollectionFilterMode::TABLE));
+
+  nbase_studio_cli::CollectionFilterCounts counts;
+  nbase_studio_cli::tally_collection_filter_counts(false, &counts);
+  nbase_studio_cli::tally_collection_filter_counts(false, &counts);
+  nbase_studio_cli::tally_collection_filter_counts(true, &counts);
+  CHECK(counts.all == 3U && counts.vector == 2U && counts.table == 1U);
+
+  CHECK(nbase_studio_cli::format_collection_filter_status(1U, 3U, CollectionFilterMode::TABLE) ==
+        "Showing 1 / 3 collections (Table).");
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -869,6 +899,7 @@ int main() {
   test_confirm_copy_helpers();
   test_format_vector_list_item();
   test_studio_search_input_helpers();
+  test_collection_filter_helpers();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

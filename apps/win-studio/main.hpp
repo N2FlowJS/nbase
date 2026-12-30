@@ -110,9 +110,31 @@ inline void paint_main(HWND hwnd) {
       ui::draw_toolbar(hdc, 30, 182, cw - 16, 36, g_state.theme);
     }
     if (g_state.active_tab == 1) {
+      RECT chip_rc[3];
+      tabs::collections::compute_chip_rects(chip_rc);
+      const size_t cnts[3] = {
+          g_state.col_counts.all, g_state.col_counts.vector, g_state.col_counts.table};
+      const int active_ci = nbase_studio_cli::collection_filter_index(g_state.col_filter);
+      for (int ci = 0; ci < 3; ci++) {
+        const std::string cstr = std::to_string(static_cast<unsigned long long>(cnts[ci]));
+        ui::draw_chip(
+            hdc, chip_rc[ci], nbase_studio_cli::collection_filter_chip_label(ci),
+            ci == active_ci, g_state.theme, cstr.c_str());
+      }
+      const int summary_right = (cli.right > 80) ? (cli.right - 40) : 864;
+      if (summary_right > chip_rc[2].right + 12) {
+        const std::string match_txt =
+            std::to_string(static_cast<unsigned long long>(g_state.col_visible_count)) + " / " +
+            std::to_string(static_cast<unsigned long long>(g_state.col_counts.all)) + " collections";
+        SelectObject(hdc, g_state.theme.font_ui);
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, g_state.theme.muted);
+        RECT mrc = {chip_rc[2].right + 12, 220, summary_right, 246};
+        DrawTextA(hdc, match_txt.c_str(), -1, &mrc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      }
       size_t col_hdr_cnt = 0U;
       const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
-      RECT th_rc = {40, 220, (cli.right > 80) ? (cli.right - 40) : 864, 242};
+      RECT th_rc = {40, 250, summary_right, 272};
       ui::draw_table_header(hdc, th_rc, col_hdr, col_hdr_cnt, g_state.theme);
       if (cw > 44) {
         RECT div_rc = {36, 399, (cli.right > 80) ? (cli.right - 36) : 868, 411};
@@ -296,12 +318,27 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       }
       return 0;
     case WM_LBUTTONDOWN: {
+      const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
+      const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
+      if (g_state.active_tab == 1) {
+        RECT chip_rc[3];
+        tabs::collections::compute_chip_rects(chip_rc);
+        for (int ci = 0; ci < 3; ci++) {
+          if (mx >= chip_rc[ci].left && mx <= chip_rc[ci].right &&
+              my >= chip_rc[ci].top && my <= chip_rc[ci].bottom) {
+            g_state.col_filter = nbase_studio_cli::parse_collection_filter_index(ci);
+            tabs::collections::refresh(g_state);
+            g_state.set_status(
+                nbase_studio_cli::format_collection_filter_status(
+                    g_state.col_visible_count, g_state.col_counts.all, g_state.col_filter).c_str());
+            return 0;
+          }
+        }
+      }
 #ifdef NBASE_HAS_NUI
       if (g_state.active_tab == 2 || g_state.active_tab == 3) {
         HWND target = (g_state.active_tab == 2) ? g_state.vec_id_edit : g_state.srch_query;
         const int sw = (g_state.active_tab == 2) ? 180 : 480;
-        const int mx = static_cast<int>(static_cast<short>(LOWORD(lParam)));
-        const int my = static_cast<int>(static_cast<short>(HIWORD(lParam)));
         if (target && GetWindowTextLengthW(target) > 0 &&
             mx >= 40 + sw - 24 && mx <= 40 + sw && my >= 222 && my <= 248) {
           SetWindowTextW(target, L"");

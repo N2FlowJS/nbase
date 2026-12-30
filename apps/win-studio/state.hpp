@@ -130,6 +130,9 @@ struct State {
   HWND col_name = nullptr;
   HWND col_dim = nullptr;
   HWND col_metric = nullptr;
+  nbase_studio_cli::CollectionFilterMode col_filter = nbase_studio_cli::CollectionFilterMode::ALL;
+  nbase_studio_cli::CollectionFilterCounts col_counts;
+  size_t col_visible_count = 0U;
 
   /* Search */
   HWND srch_query = nullptr;

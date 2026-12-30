@@ -36,38 +36,58 @@ inline double dir_file_mb(const std::string &path) {
   return static_cast<double>(sz.QuadPart) / (1024.0 * 1024.0);
 }
 
+inline void compute_chip_rects(RECT out_rc[3]) {
+  static constexpr int kWidths[3] = {96, 108, 104};
+  int x = 40;
+  for (int i = 0; i < 3; i++) {
+    out_rc[i] = {x, 220, x + kWidths[i], 246};
+    x += kWidths[i] + 8;
+  }
+}
+
 inline void refresh(State &s) {
   if (!s.col_list) return;
   SendMessageA(s.col_list, LB_RESETCONTENT, 0, 0);
+  s.col_counts = {};
+  s.col_visible_count = 0U;
   const bool def_active = (s.active_collection.empty() || s.active_collection == "default");
-  if (def_active) {
-    nbase_stats_t st;
-    std::memset(&st, 0, sizeof(st));
-    if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
-      char row[256];
-      std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  * active",
-                    "default", st.dim, engine::metric_str(st.metric),
-                    static_cast<unsigned long long>(st.active_vectors));
-      SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
-    }
-  } else {
-    std::string def_nbv = s.data_dir + "\\vectors.nbv";
-    FILE *fp = std::fopen(def_nbv.c_str(), "rb");
-    NbvHeaderLite hdr;
-    std::memset(&hdr, 0, sizeof(hdr));
-    bool ok_hdr = (fp && std::fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
-                   std::memcmp(hdr.magic, "NBASEVC1", 8) == 0);
-    if (fp) std::fclose(fp);
-    char row[256];
-    if (ok_hdr) {
-      std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %.1f MB",
-                    "default", hdr.dim,
-                    engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                    static_cast<unsigned long long>(hdr.active_count), dir_file_mb(def_nbv));
+  {
+    bool has_def = false;
+    char row[256] = {0};
+    if (def_active) {
+      nbase_stats_t st;
+      std::memset(&st, 0, sizeof(st));
+      if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
+        has_def = true;
+        std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  * active",
+                      "default", st.dim, engine::metric_str(st.metric),
+                      static_cast<unsigned long long>(st.active_vectors));
+      }
     } else {
-      std::snprintf(row, sizeof(row), "%-14s |  (on-disk)", "default");
+      has_def = true;
+      std::string def_nbv = s.data_dir + "\\vectors.nbv";
+      FILE *fp = std::fopen(def_nbv.c_str(), "rb");
+      NbvHeaderLite hdr;
+      std::memset(&hdr, 0, sizeof(hdr));
+      bool ok_hdr = (fp && std::fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
+                     std::memcmp(hdr.magic, "NBASEVC1", 8) == 0);
+      if (fp) std::fclose(fp);
+      if (ok_hdr) {
+        std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %.1f MB",
+                      "default", hdr.dim,
+                      engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
+                      static_cast<unsigned long long>(hdr.active_count), dir_file_mb(def_nbv));
+      } else {
+        std::snprintf(row, sizeof(row), "%-14s |  (on-disk)", "default");
+      }
     }
-    SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
+    if (has_def) {
+      nbase_studio_cli::tally_collection_filter_counts(false, &s.col_counts);
+      if (nbase_studio_cli::collection_matches_filter(false, s.col_filter)) {
+        SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
+        s.col_visible_count++;
+      }
+    }
   }
   std::string col_dir = s.data_dir + "\\collections\\*";
   WIN32_FIND_DATAA fd;
@@ -77,52 +97,60 @@ inline void refresh(State &s) {
       if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
           std::strcmp(fd.cFileName, ".") != 0 && std::strcmp(fd.cFileName, "..") != 0) {
         const bool is_cur = (s.active_collection == fd.cFileName);
+        char row[256] = {0};
+        bool is_table = false;
+        bool active_added = false;
         if (is_cur && s.db) {
           nbase_stats_t st;
           std::memset(&st, 0, sizeof(st));
           if (nbase_stats(s.db, &st) == NBASE_OK) {
-            char row[256];
             std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  * active",
                           fd.cFileName, st.dim, engine::metric_str(st.metric),
                           static_cast<unsigned long long>(st.active_vectors));
-            SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
-            continue;
+            active_added = true;
           }
         }
         const std::string col_full = s.data_dir + "\\collections\\" + fd.cFileName;
-        nbase_studio_cli::RelTableHeaderInfo rel;
-        if (nbase_studio_cli::inspect_rel_table_dir(col_full, rel)) {
-          char row[256];
-          const std::string tsz = nbase_studio_cli::format_size_human(rel.size_bytes);
-          const char *wtag = (rel.wal_bytes > 16ULL) ? " [+WAL]" : "";
-          std::snprintf(row, sizeof(row), "%-14s |  table (dim: 0) |  %8llu rows |  %s%s",
-                        fd.cFileName, static_cast<unsigned long long>(rel.active_rows),
-                        tsz.c_str(), wtag);
+        if (!active_added) {
+          nbase_studio_cli::RelTableHeaderInfo rel;
+          if (nbase_studio_cli::inspect_rel_table_dir(col_full, rel)) {
+            is_table = true;
+            const std::string tsz = nbase_studio_cli::format_size_human(rel.size_bytes);
+            const char *wtag = (rel.wal_bytes > 16ULL) ? " [+WAL]" : "";
+            std::snprintf(row, sizeof(row), "%-14s |  table (dim: 0) |  %8llu rows |  %s%s",
+                          fd.cFileName, static_cast<unsigned long long>(rel.active_rows),
+                          tsz.c_str(), wtag);
+          } else {
+            std::string nbv_path = col_full + "\\vectors.nbv";
+            FILE *fp = std::fopen(nbv_path.c_str(), "rb");
+            NbvHeaderLite hdr;
+            std::memset(&hdr, 0, sizeof(hdr));
+            bool ok_hdr = (fp && std::fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
+                           std::memcmp(hdr.magic, "NBASEVC1", 8) == 0);
+            if (fp) std::fclose(fp);
+            if (ok_hdr) {
+              const uint64_t bytes = static_cast<uint64_t>(dir_file_mb(nbv_path) * 1024.0 * 1024.0);
+              const std::string vsz = nbase_studio_cli::format_size_human(bytes);
+              std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %s",
+                            fd.cFileName, hdr.dim,
+                            engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
+                            static_cast<unsigned long long>(hdr.active_count), vsz.c_str());
+            } else {
+              std::snprintf(row, sizeof(row), "%-14s |  (empty / initializing)", fd.cFileName);
+            }
+          }
+        }
+        nbase_studio_cli::tally_collection_filter_counts(is_table, &s.col_counts);
+        if (nbase_studio_cli::collection_matches_filter(is_table, s.col_filter)) {
           SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
-          continue;
+          s.col_visible_count++;
         }
-        std::string nbv_path = col_full + "\\vectors.nbv";
-        FILE *fp = std::fopen(nbv_path.c_str(), "rb");
-        NbvHeaderLite hdr;
-        std::memset(&hdr, 0, sizeof(hdr));
-        bool ok_hdr = (fp && std::fread(&hdr, sizeof(hdr), 1, fp) == 1 &&
-                       std::memcmp(hdr.magic, "NBASEVC1", 8) == 0);
-        if (fp) std::fclose(fp);
-        char row[256];
-        if (ok_hdr) {
-          const uint64_t bytes = static_cast<uint64_t>(dir_file_mb(nbv_path) * 1024.0 * 1024.0);
-          const std::string vsz = nbase_studio_cli::format_size_human(bytes);
-          std::snprintf(row, sizeof(row), "%-14s |  %4u dim  |  %-10s  |  %8llu vec  |  %s",
-                        fd.cFileName, hdr.dim,
-                        engine::metric_str(static_cast<nbase_metric_t>(hdr.metric)),
-                        static_cast<unsigned long long>(hdr.active_count), vsz.c_str());
-        } else {
-          std::snprintf(row, sizeof(row), "%-14s |  (empty / initializing)", fd.cFileName);
-        }
-        SendMessageA(s.col_list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(row));
       }
     } while (FindNextFileA(h, &fd));
     FindClose(h);
+  }
+  if (s.hwnd_main) {
+    InvalidateRect(s.hwnd_main, nullptr, FALSE);
   }
 }
 
@@ -135,7 +163,7 @@ inline void build(State &s, HINSTANCE hInst) {
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_OPEN, "Open Web", 558, 188, 84, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_DELETE, "Delete Selected", 650, 188, 124, 26, s.theme.font_ui));
   s.col_group.add(ui::make_button(s.hwnd_main, hInst, ID_BTN_COL_REFRESH, "Refresh", 782, 188, 82, 26, s.theme.font_ui));
-  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 244, 824, 154, s.theme.font_mono));
+  s.col_list = s.col_group.add(ui::make_listbox(s.hwnd_main, hInst, 40, 276, 824, 122, s.theme.font_mono));
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Name:", 40, 416, 48, 20, s.theme.font_ui));
   s.col_name = s.col_group.add(ui::make_edit(s.hwnd_main, hInst, "", 90, 412, 210, 26, s.theme.font_mono));
   s.col_group.add(ui::make_label(s.hwnd_main, hInst, "Dim:", 312, 416, 36, 20, s.theme.font_ui));

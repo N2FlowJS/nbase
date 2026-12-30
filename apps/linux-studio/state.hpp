@@ -67,6 +67,10 @@ struct State {
   GtkWidget *col_name_entry = nullptr;
   GtkWidget *col_dim_entry = nullptr;
   GtkWidget *col_metric_combo = nullptr;
+  std::vector<GtkWidget *> col_chips;
+  GtkWidget *col_match_lbl = nullptr;
+  nbase_studio_cli::CollectionFilterMode col_filter = nbase_studio_cli::CollectionFilterMode::ALL;
+  nbase_studio_cli::CollectionFilterCounts col_counts;
   std::vector<std::string> col_names;
 
   /* Vectors */

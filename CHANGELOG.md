@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Shared `nui` Collection Filter Chip Group & Live Counts in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**: Added `CollectionFilterMode`, `CollectionFilterCounts`, `tally_collection_filter_counts()`, `collection_matches_filter()`, `collection_filter_chip_label()`, and `format_collection_filter_status()` in `apps/studio_cli.hpp` (tested in `nbase_studio_cli_suite`); added interactive type-filter chips (`All`, `Vector`, `Table`) with live counts via `nui::gtk3::make_chip_group()` / `set_active_chip()` on Linux GTK3 (fixing non-default table deletion when filtered to `Table`) and `nui::win32::draw_chip()` + `WM_LBUTTONDOWN` hit testing (`y=220..246`, aligned `th_rc=250..272` and `col_list=276..398`) on Windows Win32 with non-`nui` fallbacks.
+
 ## [1.35.53] - 2026-12-30
 
 ### Fixed

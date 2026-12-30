@@ -61,22 +61,42 @@ inline void insert_collection_table_row(
   gtk_list_box_insert(GTK_LIST_BOX(list), row, -1);
 }
 
+inline void sync_filter_chips(State &s, size_t visible) {
+  const size_t cnts[3] = {s.col_counts.all, s.col_counts.vector, s.col_counts.table};
+  const size_t active_ci = static_cast<size_t>(nbase_studio_cli::collection_filter_index(s.col_filter));
+  for (size_t i = 0U; i < s.col_chips.size() && i < 3U; i++) {
+    ui::set_chip_text(
+        s.col_chips[i], nbase_studio_cli::collection_filter_chip_label(static_cast<int>(i)), cnts[i]);
+  }
+  if (!s.col_chips.empty()) {
+    ui::set_active_chip(s.col_chips.data(), s.col_chips.size(), active_ci);
+  }
+  if (s.col_match_lbl) {
+    std::string mlbl = std::to_string(visible) + " / " + std::to_string(s.col_counts.all) + " collections";
+    gtk_label_set_text(GTK_LABEL(s.col_match_lbl), mlbl.c_str());
+  }
+}
+
 inline void refresh(State &s) {
   if (!s.col_list) return;
   clear_listbox(s.col_list);
   s.col_names.clear();
+  s.col_counts = {};
 
   nbase_stats_t st;
   std::memset(&st, 0, sizeof(st));
   if (s.db && nbase_stats(s.db, &st) == NBASE_OK) {
-    struct stat sb;
-    std::string def_nbv = s.data_dir + "/vectors.nbv";
-    uint64_t def_bytes = (stat(def_nbv.c_str(), &sb) == 0) ? static_cast<uint64_t>(sb.st_size) : 0ULL;
-    const auto cells = nbase_studio_cli::format_collection_table_cells(
-        "default", false, st.dim, engine::metric_str(st.metric), st.active_vectors,
-        def_bytes, false, s.active_collection == "default");
-    insert_collection_table_row(s.col_list, cells);
-    s.col_names.emplace_back("default");
+    nbase_studio_cli::tally_collection_filter_counts(false, &s.col_counts);
+    if (nbase_studio_cli::collection_matches_filter(false, s.col_filter)) {
+      struct stat sb;
+      std::string def_nbv = s.data_dir + "/vectors.nbv";
+      uint64_t def_bytes = (stat(def_nbv.c_str(), &sb) == 0) ? static_cast<uint64_t>(sb.st_size) : 0ULL;
+      const auto cells = nbase_studio_cli::format_collection_table_cells(
+          "default", false, st.dim, engine::metric_str(st.metric), st.active_vectors,
+          def_bytes, false, s.active_collection == "default");
+      insert_collection_table_row(s.col_list, cells);
+      s.col_names.emplace_back("default");
+    }
   }
 
   std::string col_dir = s.data_dir + "/collections";
@@ -93,7 +113,9 @@ inline void refresh(State &s) {
         double mb = 0.0;
         nbase_studio_cli::RelTableHeaderInfo rel;
         nbase_studio_cli::CollectionTableCells cells;
+        bool is_table = false;
         if (nbase_studio_cli::inspect_rel_table_dir(full, rel)) {
+          is_table = true;
           cells = nbase_studio_cli::format_collection_table_cells(
               ent->d_name, true, 0U, nullptr, rel.active_rows, rel.size_bytes,
               rel.wal_bytes > 16ULL, s.active_collection == ent->d_name);
@@ -107,12 +129,16 @@ inline void refresh(State &s) {
               ent->d_name, false, 0U, nullptr, 0ULL, 0ULL, false,
               s.active_collection == ent->d_name);
         }
-        insert_collection_table_row(s.col_list, cells);
-        s.col_names.emplace_back(ent->d_name);
+        nbase_studio_cli::tally_collection_filter_counts(is_table, &s.col_counts);
+        if (nbase_studio_cli::collection_matches_filter(is_table, s.col_filter)) {
+          insert_collection_table_row(s.col_list, cells);
+          s.col_names.emplace_back(ent->d_name);
+        }
       }
     }
     closedir(dir);
   }
+  sync_filter_chips(s, s.col_names.size());
   gtk_widget_show_all(s.col_list);
 }
 
@@ -278,11 +304,15 @@ inline void on_delete(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
   GtkListBoxRow *row = gtk_list_box_get_selected_row(GTK_LIST_BOX(s->col_list));
   int idx = row ? gtk_list_box_row_get_index(row) : -1;
-  if (idx <= 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
+  if (idx < 0 || static_cast<size_t>(idx) >= s->col_names.size()) {
     s->set_status("Select a non-default collection to delete.");
     return;
   }
-  const std::string &cname = s->col_names[static_cast<size_t>(idx)];
+  const std::string cname = s->col_names[static_cast<size_t>(idx)];
+  if (cname == "default") {
+    s->set_status("Select a non-default collection to delete.");
+    return;
+  }
   if (cname == s->active_collection) {
     s->set_status("Cannot delete the active collection. Switch to 'default' first.");
     return;
@@ -297,6 +327,24 @@ inline void on_delete(GtkWidget *, gpointer data) {
     }
     s->set_status(dmsg.c_str());
   }
+}
+
+inline void on_chip_clicked(GtkWidget *btn, gpointer data) {
+  auto *s = static_cast<State *>(data);
+  if (!s || !btn) return;
+  int picked = -1;
+  for (size_t i = 0U; i < s->col_chips.size(); i++) {
+    if (s->col_chips[i] == btn) {
+      picked = static_cast<int>(i);
+      break;
+    }
+  }
+  if (picked < 0) return;
+  s->col_filter = nbase_studio_cli::parse_collection_filter_index(picked);
+  refresh(*s);
+  s->set_status(
+      nbase_studio_cli::format_collection_filter_status(
+          s->col_names.size(), s->col_counts.all, s->col_filter).c_str());
 }
 
 inline GtkWidget *build(State &s) {
@@ -324,6 +372,18 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
 
   GtkWidget *card = ui::make_card("COLLECTIONS", actions);
+  const char *const chip_labels[3] = {
+      nbase_studio_cli::collection_filter_chip_label(0),
+      nbase_studio_cli::collection_filter_chip_label(1),
+      nbase_studio_cli::collection_filter_chip_label(2)};
+  GtkWidget *chip_group = ui::make_chip_group(chip_labels, 3U, 0U, &s.col_chips);
+  for (size_t ci = 0U; ci < s.col_chips.size(); ci++) {
+    g_signal_connect(s.col_chips[ci], "clicked", G_CALLBACK(on_chip_clicked), &s);
+  }
+  s.col_match_lbl = gtk_label_new("0 / 0 collections");
+  ui::add_class(s.col_match_lbl, "nb-muted");
+  sync_filter_chips(s, 0U);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(chip_group, s.col_match_lbl), FALSE, FALSE, 0);
   size_t col_hdr_cnt = 0U;
   const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
   gtk_box_pack_start(GTK_BOX(card), ui::make_table_row(col_hdr, col_hdr_cnt, true, false), FALSE, FALSE, 0);

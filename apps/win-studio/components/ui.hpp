@@ -940,6 +940,57 @@ inline std::wstring get_window_text_wide(HWND ctrl) {
   return buf;
 }
 
+inline void draw_chip(
+    HDC hdc,
+    const RECT &rc,
+    const char *label,
+    bool active,
+    const Theme &t,
+    const char *count_text = nullptr,
+    bool disabled = false) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  const std::wstring wlbl = utf8_to_wide_local(label);
+  const std::wstring wcnt = utf8_to_wide_local(count_text);
+  nui::win32::draw_chip(
+      hdc, rc, wlbl.c_str(), active, nt, wcnt.empty() ? nullptr : wcnt.c_str(), disabled);
+#else
+  COLORREF bg = disabled ? t.surface_muted : (active ? t.primary : t.white);
+  COLORREF bd = disabled ? t.border : (active ? t.primary : t.border);
+  COLORREF tx = disabled ? t.muted : (active ? t.primary_text : t.text);
+  const int h = rc.bottom - rc.top;
+  const int rad = (h > 4) ? ((h < 22) ? h : 22) : 4;
+  HBRUSH br = CreateSolidBrush(bg);
+  HPEN pen = CreatePen(PS_SOLID, 1, bd);
+  HGDIOBJ obr = SelectObject(hdc, br);
+  HGDIOBJ op = SelectObject(hdc, pen);
+  RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, rad, rad);
+  SelectObject(hdc, op);
+  SelectObject(hdc, obr);
+  DeleteObject(pen);
+  DeleteObject(br);
+
+  std::string txt = label ? label : "";
+  if (count_text && count_text[0] != '\0') {
+    txt += " (";
+    txt += count_text;
+    txt += ")";
+  }
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  HFONT pick = (active && t.font_bold) ? t.font_bold : t.font_ui;
+  HFONT of = pick ? reinterpret_cast<HFONT>(SelectObject(hdc, pick)) : nullptr;
+  COLORREF otx = SetTextColor(hdc, tx);
+  RECT inner = {rc.left + 8, rc.top + 1, rc.right - 8, rc.bottom - 1};
+  if (inner.right > inner.left) {
+    DrawTextA(hdc, txt.c_str(), -1, &inner,
+              DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  }
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (of) SelectObject(hdc, of);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

@@ -1780,6 +1780,60 @@ inline const char *search_result_tone(uint32_t count) {
   return (count > 0U) ? "ok" : "warn";
 }
 
+enum class CollectionFilterMode {
+  ALL = 0,
+  VECTOR = 1,
+  TABLE = 2,
+};
+
+struct CollectionFilterCounts {
+  size_t all = 0U;
+  size_t vector = 0U;
+  size_t table = 0U;
+};
+
+inline int collection_filter_index(CollectionFilterMode mode) {
+  if (mode == CollectionFilterMode::VECTOR) return 1;
+  if (mode == CollectionFilterMode::TABLE) return 2;
+  return 0;
+}
+
+inline CollectionFilterMode parse_collection_filter_index(int index) {
+  if (index == 1) return CollectionFilterMode::VECTOR;
+  if (index == 2) return CollectionFilterMode::TABLE;
+  return CollectionFilterMode::ALL;
+}
+
+inline const char *collection_filter_chip_label(int index) {
+  if (index == 1) return "Vector";
+  if (index == 2) return "Table";
+  return "All";
+}
+
+inline bool collection_matches_filter(bool is_table, CollectionFilterMode mode) {
+  if (mode == CollectionFilterMode::VECTOR) return !is_table;
+  if (mode == CollectionFilterMode::TABLE) return is_table;
+  return true;
+}
+
+inline void tally_collection_filter_counts(bool is_table, CollectionFilterCounts *out_counts) {
+  if (!out_counts) return;
+  out_counts->all++;
+  if (is_table) {
+    out_counts->table++;
+  } else {
+    out_counts->vector++;
+  }
+}
+
+inline std::string format_collection_filter_status(
+    size_t visible,
+    size_t total,
+    CollectionFilterMode mode) {
+  return std::string("Showing ") + std::to_string(visible) + " / " + std::to_string(total) +
+         " collections (" + collection_filter_chip_label(collection_filter_index(mode)) + ").";
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
