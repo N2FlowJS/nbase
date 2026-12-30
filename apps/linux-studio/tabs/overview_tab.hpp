@@ -146,7 +146,7 @@ inline void on_check_update(GtkWidget *btn, gpointer data) {
   const char *tag_raw = s->ov_tag_entry ? gtk_entry_get_text(GTK_ENTRY(s->ov_tag_entry)) : "latest";
   std::string tag = (tag_raw && tag_raw[0]) ? std::string(tag_raw) : std::string("latest");
   gtk_label_set_text(GTK_LABEL(s->ov_upd_lbl), "Checking GitHub releases...");
-  s->set_update_stepper("checking");
+  s->set_update_stepper("checking", true);
   if (btn) gtk_widget_set_sensitive(btn, FALSE);
   gtk_widget_set_sensitive(s->ov_install_btn, FALSE);
 
@@ -179,14 +179,14 @@ inline void on_check_update(GtkWidget *btn, gpointer data) {
                         r->info.current, r->info.latest, r->info.asset_name);
         }
         gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), text);
-        r->s->set_update_stepper(r->info.update_available ? "update_available" : "up_to_date");
+        r->s->set_update_stepper(r->info.update_available ? "update_available" : "up_to_date", false);
         r->s->set_status(text, "ok");
       } else {
         r->s->has_update_info = false;
         gtk_widget_set_sensitive(r->s->ov_install_btn, FALSE);
         const char *msg = r->err[0] ? r->err : "Failed to check updates.";
         gtk_label_set_text(GTK_LABEL(r->s->ov_upd_lbl), msg);
-        r->s->set_update_stepper("error");
+        r->s->set_update_stepper("error", false);
         r->s->set_status(msg, "err");
       }
       delete r;
@@ -323,8 +323,10 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(upd_row), s.ov_upd_lbl, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(card2), upd_row, FALSE, FALSE, 0);
   s.ov_upd_stepper_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-  s.set_update_stepper(s.upd_stage.c_str());
+  s.ov_upd_spinner_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  s.set_update_stepper(s.upd_stage.c_str(), s.upd_busy);
   gtk_box_pack_start(GTK_BOX(card2), s.ov_upd_stepper_slot, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card2), s.ov_upd_spinner_slot, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
 
   s.ov_skeleton_slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);

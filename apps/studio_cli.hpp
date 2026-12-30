@@ -1931,6 +1931,36 @@ inline StudioUpdateStepper format_update_stepper(const char *stage) {
   return out;
 }
 
+struct StudioSpinnerState {
+  bool active = false;
+  int size_px = 16;
+  const char *label = "";
+};
+
+inline StudioSpinnerState format_activity_spinner(
+    bool overview_loaded,
+    bool upd_busy,
+    const char *upd_stage) {
+  StudioSpinnerState out;
+  if (upd_busy) {
+    out.active = true;
+    out.size_px = 14;
+    if (upd_stage && std::strcmp(upd_stage, "update_available") == 0) {
+      out.label = "Downloading & verifying SHA-256...";
+    } else {
+      out.label = "Checking GitHub Releases...";
+    }
+    return out;
+  }
+  if (!overview_loaded) {
+    out.active = true;
+    out.size_px = 16;
+    out.label = "Loading engine telemetry...";
+    return out;
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

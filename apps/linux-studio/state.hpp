@@ -62,10 +62,12 @@ struct State {
   GtkWidget *ov_tag_entry = nullptr;
   GtkWidget *ov_upd_lbl = nullptr;
   GtkWidget *ov_upd_stepper_slot = nullptr;
+  GtkWidget *ov_upd_spinner_slot = nullptr;
   GtkWidget *ov_install_btn = nullptr;
   GtkWidget *ov_skeleton_slot = nullptr;
   GtkWidget *ov_alert_slot = nullptr;
   std::string upd_stage = "not_checked";
+  bool upd_busy = false;
   bool overview_loaded = false;
 
   /* Collections */
@@ -133,11 +135,16 @@ struct State {
     }
   }
 
-  void set_update_stepper(const char *stage) {
+  void set_update_stepper(const char *stage, bool busy = false) {
     upd_stage = (stage && stage[0] != '\0') ? stage : "not_checked";
+    upd_busy = busy;
     if (ov_upd_stepper_slot) {
       const auto st = nbase_studio_cli::format_update_stepper(upd_stage.c_str());
       ui::set_stepper(ov_upd_stepper_slot, st.labels, st.states, 3U);
+    }
+    if (ov_upd_spinner_slot) {
+      const auto sp = nbase_studio_cli::format_activity_spinner(true, upd_busy, upd_stage.c_str());
+      ui::set_spinner(ov_upd_spinner_slot, sp.label, sp.active, sp.size_px);
     }
   }
 };

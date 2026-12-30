@@ -68,7 +68,8 @@ enum ControlId {
   ID_BTN_VEC_DELETE = 164,
   ID_BTN_VEC_COPY = 165,
   ID_VEC_LIST = 166,
-  ID_TIMER_STATS = 201
+  ID_TIMER_STATS = 201,
+  ID_TIMER_SPINNER = 202
 };
 
 struct SearchResultItem {
@@ -129,6 +130,7 @@ struct State {
   bool upd_busy = false;
   std::string upd_stage = "not_checked";
   bool overview_loaded = false;
+  int spinner_phase = 0;
 
   /* Collections */
   HWND col_list = nullptr;
@@ -179,7 +181,7 @@ struct State {
   void set_update_stage(const char *stage) {
     upd_stage = (stage && stage[0] != '\0') ? stage : "not_checked";
     if (hwnd_main && active_tab == 0) {
-      RECT rc = {22, 448, 938, 476};
+      RECT rc = {22, 384, 938, 476};
       InvalidateRect(hwnd_main, &rc, FALSE);
     }
   }

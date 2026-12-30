@@ -346,6 +346,8 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
       if (wParam != 0) {
         g_state.upd_busy = false;
         if (g_state.ov_check_btn) EnableWindow(g_state.ov_check_btn, TRUE);
+        RECT crc = {22, 384, 938, 476};
+        InvalidateRect(hwnd, &crc, FALSE);
       }
       return 0;
     }
@@ -359,6 +361,22 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
           g_state.set_status(bmsg);
         } else if (g_state.active_tab == 0) {
           tabs::overview::refresh(g_state);
+        }
+      } else if (wParam == ID_TIMER_SPINNER) {
+        if (!g_state.overview_loaded || g_state.upd_busy) {
+          g_state.spinner_phase = (g_state.spinner_phase + 24) % 360;
+          if (g_state.active_tab == 0) {
+            if (g_state.upd_busy) {
+              RECT hsp = {434, 392, 726, 418};
+              InvalidateRect(hwnd, &hsp, FALSE);
+            }
+            if (!g_state.overview_loaded) {
+              RECT lsp = {22, 486, 938, 514};
+              InvalidateRect(hwnd, &lsp, FALSE);
+            }
+          }
+        } else {
+          KillTimer(hwnd, ID_TIMER_SPINNER);
         }
       }
       return 0;
@@ -446,6 +464,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     }
     case WM_DESTROY:
       KillTimer(hwnd, ID_TIMER_STATS);
+      KillTimer(hwnd, ID_TIMER_SPINNER);
       PostQuitMessage(0);
       return 0;
   }
@@ -781,6 +800,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   switch_tab(0);
   SetTimer(g_state.hwnd_main, ID_TIMER_STATS, 3000, nullptr);
+  SetTimer(g_state.hwnd_main, ID_TIMER_SPINNER, 80, nullptr);
   (void)nCmdShow;
   ShowWindow(g_state.hwnd_main, SW_SHOWNORMAL);
   SetForegroundWindow(g_state.hwnd_main);

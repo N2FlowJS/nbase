@@ -191,8 +191,7 @@ inline int run(int argc, char **argv) {
   ui::add_class(sfiles, "nb-mono");
   GtkWidget *srow = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign(srow, GTK_ALIGN_CENTER);
-  GtkWidget *spinner = gtk_spinner_new();
-  gtk_spinner_start(GTK_SPINNER(spinner));
+  GtkWidget *spinner = ui::make_spinner(nullptr, 16, true);
   GtkWidget *smsg = gtk_label_new("1/4 Loading snapshot files...");
   gtk_box_pack_start(GTK_BOX(srow), spinner, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(srow), smsg, FALSE, FALSE, 0);

@@ -976,6 +976,29 @@ static void test_update_stepper() {
   CHECK(s_err.states[0] == 1 && s_err.states[1] == 0 && s_err.states[2] == 0);
 }
 
+static void test_activity_spinner() {
+  using nbase_studio_cli::format_activity_spinner;
+
+  const auto init = format_activity_spinner(false, false, "not_checked");
+  CHECK(init.active);
+  CHECK(init.size_px == 16);
+  CHECK(std::strcmp(init.label, "Loading engine telemetry...") == 0);
+
+  const auto chk = format_activity_spinner(true, true, "checking");
+  CHECK(chk.active);
+  CHECK(chk.size_px == 14);
+  CHECK(std::strcmp(chk.label, "Checking GitHub Releases...") == 0);
+
+  const auto dl = format_activity_spinner(true, true, "update_available");
+  CHECK(dl.active);
+  CHECK(dl.size_px == 14);
+  CHECK(std::strcmp(dl.label, "Downloading & verifying SHA-256...") == 0);
+
+  const auto idle = format_activity_spinner(true, false, "up_to_date");
+  CHECK(!idle.active);
+  CHECK(std::strcmp(idle.label, "") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1005,6 +1028,7 @@ int main() {
   test_curl_accordion_copy();
   test_studio_breadcrumbs();
   test_update_stepper();
+  test_activity_spinner();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

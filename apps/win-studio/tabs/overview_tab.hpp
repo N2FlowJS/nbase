@@ -118,12 +118,20 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
     RECT step_rc = {margin + 18, 450, total_w - margin - 18, 470};
     ui::draw_stepper(hdc, step_rc, stp.labels, stp.states, 3U, s.theme);
   }
+  if (s.upd_busy && total_w >= 800) {
+    const auto sp = nbase_studio_cli::format_activity_spinner(true, true, s.upd_stage.c_str());
+    RECT sp_hdr = {434, 394, 724, 416};
+    ui::draw_spinner(hdc, sp_hdr, s.spinner_phase, sp.label, s.theme, sp.size_px);
+  }
   RECT arc = {margin, 486, total_w - margin, 544};
   if (ok && s.overview_loaded) {
     const auto alert = nbase_studio_cli::format_overview_alert(st, g_cached_table_wal_bytes);
     ui::draw_alert(hdc, arc, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str(), s.theme);
   } else if (cw > 40) {
-    RECT sk3_rc = {margin + 12, 494, total_w - margin - 12, 540};
+    const auto sp = nbase_studio_cli::format_activity_spinner(false, s.upd_busy, s.upd_stage.c_str());
+    RECT sp_rc = {margin + 12, 488, total_w - margin - 12, 510};
+    ui::draw_spinner(hdc, sp_rc, s.spinner_phase, sp.label, s.theme, sp.size_px);
+    RECT sk3_rc = {margin + 12, 516, total_w - margin - 12, 544};
     ui::draw_skeleton_lines(hdc, sk3_rc, 2U, s.theme, 12, 8);
   }
   if (saved_font) SelectObject(hdc, saved_font);
@@ -224,6 +232,7 @@ inline bool handle_command(State &s, HWND hwnd, int id) {
       std::string req_tag = tag[0] ? std::string(tag) : std::string("latest");
       s.upd_busy = true;
       s.set_update_stage("checking");
+      if (s.hwnd_main) SetTimer(s.hwnd_main, ID_TIMER_SPINNER, 80, nullptr);
       if (s.ov_check_btn) EnableWindow(s.ov_check_btn, FALSE);
       std::string start_msg = "Checking GitHub releases (" + req_tag + ")...";
       SetWindowTextA(s.ov_upd_lbl, start_msg.c_str());

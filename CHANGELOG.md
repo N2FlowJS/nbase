@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` Activity Spinners in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `StudioSpinnerState` and `format_activity_spinner()` in `apps/studio_cli.hpp` (tested via `test_activity_spinner()` in `nbase_studio_cli_suite`) unifying initial-load and GitHub Release check/SHA-256 verification status labels across Linux and Win32 Studios.
+  - Added `linux_studio::ui::make_spinner()` / `set_spinner()` (`nui::gtk3::make_spinner()` with `GtkSpinner`/`GtkLabel` fallback), upgrading the startup splash spinner and showing a live busy spinner inside Overview Card 3 during update checks.
+  - Added `win_studio::ui::draw_spinner()` (`nui::win32::draw_spinner()` with GDI `Arc` fallback) driven by `ID_TIMER_SPINNER` (80 ms, automatically stopped when idle) in Overview Card 3 header during update checks and above initial loading skeletons.
+
 - **Shared `nui` Update Stepper in `nbase-studio` Overview (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioUpdateStepper` and `format_update_stepper()` in `apps/studio_cli.hpp` (tested via `test_update_stepper()` in `nbase_studio_cli_suite`) mapping update states (`not_checked`, `checking`, `update_available`, `up_to_date`, `error`) to 3 steps (`Check`, `Verify SHA-256`, `Install`).
   - Added `linux_studio::ui::make_stepper()` / `set_stepper()` (`nui::gtk3::make_stepper()` with `GtkLabel` fallback) inside the Overview Updates card, refreshed on startup and check/install state changes.
