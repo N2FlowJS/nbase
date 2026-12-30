@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Standalone Win32 Build Without `NBASE_HAS_NUI` (`apps/win-studio/components/ui.hpp`)**:
+  - Included `<shellapi.h>` directly after `<windows.h>` in `apps/win-studio/components/ui.hpp` so `open_url()` and `open_dir()` compile cleanly under `WIN32_LEAN_AND_MEAN` when `nui` headers are absent (`NBASE_HAS_NUI` unset).
+
 - **Backup Record/Element Validation, Atomic NDJSON Write & Safe Manifest Escaping (`tools/nbase_backup.c`, `tests/test_backup_c.c`)**:
   - Updated `verify_ndjson_file()` in `tools/nbase_backup.c` to enforce strict `uint64` record ID validation (`is_uint64`), finite numeric vector element checks up to `NBASE_MAX_DIM`, bounded line growth (`<= SIZE_MAX / 2`), and regular-file validation when a `.manifest.json` sidecar path exists.
   - Updated `cmd_backup()` to stage NDJSON exports via `.tmp`, verify integrity, and atomically rename via `nbase_rename_replace()`, while sharing `fprint_json_escaped()` across manifest JSON generation and `--json` output.
