@@ -35,6 +35,7 @@ file(WRITE "${REQ_FILE}"
   "{\"jsonrpc\":\"2.0\",\"id\":16,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_create_collection\",\"arguments\":{\"name\":\"c1\",\"dim\":3,\"metric\":\"invalid\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":17,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_collection_stats\",\"arguments\":{\"name\":\"../bad\"}}}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":18,\"method\":\"tools/call\",\"params\":{\"name\":\"nbase_delete_collection\",\"arguments\":{\"name\":\"default\"}}}\n"
+  "{\"jsonrpc\":\"2.0\",\"params\":{\"name\":\"nbase_nonexistent\",\"arguments\":{\"method\":\"ping\",\"id\":999}},\"id\":\"req\\\"19\",\"method\":\"tools/call\"}\n"
   "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"unknown/method\"}\n"
 )
 
@@ -105,6 +106,9 @@ if(NOT MCP_OUT MATCHES "\"id\":17,.*Invalid collection name")
 endif()
 if(NOT MCP_OUT MATCHES "\"id\":18,.*cannot delete 'default'")
   message(FATAL_ERROR "Missing default delete_collection guard in output:\n${MCP_OUT}")
+endif()
+if(NOT MCP_OUT MATCHES "\"id\":\"req\\\\\"19\",.*Unknown tool")
+  message(FATAL_ERROR "Top-level JSON-RPC method/id parsing regression in output:\n${MCP_OUT}")
 endif()
 
 execute_process(COMMAND "${PROG}" --url "http://" RESULT_VARIABLE BAD_URL_RC ERROR_VARIABLE BAD_URL_ERR)

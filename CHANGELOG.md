@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Reliable `nbase-mcp` HTTP Transport & Top-Level JSON-RPC Parsing (`apps/nbase_mcp.c`, `tests/test_nbase_mcp.cmake`)**:
+  - Replaced single-shot `send()` calls in `http_call()` with a `send_all()` loop (handling partial writes and POSIX `EINTR`), added header-length overflow checks, added `SO_SNDTIMEO` (plus Windows `SO_RCVTIMEO`/`SO_SNDTIMEO` in ms), handled `EINTR` on `recv()`, and failed explicitly instead of returning truncated JSON when responses exceed the 4 MiB cap or `realloc` fails.
+  - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
+
 ### Added
 - **Shared `nui` Studio Breadcrumbs & Overview Loading Skeletons (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioBreadcrumbCopy` and `format_studio_breadcrumbs()` in `apps/studio_cli.hpp` (tested via `test_studio_breadcrumbs()` in `nbase_studio_cli_suite`).

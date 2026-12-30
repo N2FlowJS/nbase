@@ -1,6 +1,7 @@
 #include "nbase.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -168,125 +169,6 @@ static bool json_u64(const char *json, const char *key, uint64_t *out) {
   return true;
 }
 
-static bool extract_id_raw(const char *line, char *out, size_t cap) {
-  const char *p = strstr(line, "\"id\"");
-  if (!p) return false;
-  p = strchr(p + 4, ':');
-  if (!p) return false;
-  p++;
-  while (*p == ' ' || *p == '\t') p++;
-  size_t j = 0;
-  if (*p == '"') {
-    out[j++] = *p++;
-    while (*p != '\0' && *p != '"' && j + 2 < cap) out[j++] = *p++;
-    if (*p == '"') out[j++] = *p++;
-  } else {
-    while (*p != '\0' && *p != ',' && *p != '}' && *p != ' ' && *p != '\r' && *p != '\n' && j + 1 < cap) {
-      out[j++] = *p++;
-    }
-  }
-  out[j] = '\0';
-  return j > 0;
-}
-
-static char *http_call(const char *method, const char *path, const char *body, int *out_status) {
-  *out_status = 0;
-  char port_s[16];
-  snprintf(port_s, sizeof(port_s), "%u", (unsigned int)g_port);
-  struct addrinfo hints, *res = NULL;
-  memset(&hints, 0, sizeof(hints));
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  if (getaddrinfo(g_host, port_s, &hints, &res) != 0) return NULL;
-
-  nb_sock_t fd = NB_INVALID_SOCK;
-  for (struct addrinfo *it = res; it; it = it->ai_next) {
-    fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
-    if (fd == NB_INVALID_SOCK) continue;
-#ifndef _WIN32
-    struct timeval tv = {10, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-#endif
-    if (connect(fd, it->ai_addr, (nb_socklen_t)it->ai_addrlen) == 0) break;
-    nb_close(fd);
-    fd = NB_INVALID_SOCK;
-  }
-  freeaddrinfo(res);
-  if (fd == NB_INVALID_SOCK) return NULL;
-
-  size_t blen = body ? strlen(body) : 0;
-  char hdr[1024];
-  int hlen = snprintf(
-      hdr,
-      sizeof(hdr),
-      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %llu\r\n%s%s%s\r\n",
-      method,
-      path,
-      g_host,
-      (unsigned int)g_port,
-      (unsigned long long)blen,
-      g_api_key[0] ? "Authorization: Bearer " : "",
-      g_api_key[0] ? g_api_key : "",
-      g_api_key[0] ? "\r\n" : "");
-  (void)send(fd, hdr, (nb_iolen_t)(hlen > 0 ? hlen : 0), 0);
-  if (blen > 0) (void)send(fd, body, (nb_iolen_t)blen, 0);
-
-  size_t cap = 8192, len = 0;
-  char *raw = (char *)malloc(cap);
-  if (!raw) { nb_close(fd); return NULL; }
-  while (1) {
-    if (len + 4096 + 1 > cap) {
-      size_t nc = cap * 2;
-      if (nc > 4U * 1024U * 1024U) break;
-      char *tmp = (char *)realloc(raw, nc);
-      if (!tmp) break;
-      raw = tmp;
-      cap = nc;
-    }
-    size_t avail = (cap - len - 1U > 65536U) ? 65536U : (cap - len - 1U);
-    int n = (int)recv(fd, raw + len, (nb_iolen_t)avail, 0);
-    if (n <= 0) break;
-    len += (size_t)n;
-  }
-  raw[len] = '\0';
-  nb_close(fd);
-
-  char *sep = strstr(raw, "\r\n\r\n");
-  if (!sep) { free(raw); return NULL; }
-  const char *sp = strchr(raw, ' ');
-  *out_status = sp ? atoi(sp + 1) : 0;
-  size_t bl = len - (size_t)(sep + 4 - raw);
-  char *out = (char *)malloc(bl + 1);
-  if (out) { memcpy(out, sep + 4, bl); out[bl] = '\0'; }
-  free(raw);
-  return out;
-}
-
-static void write_result(const char *id_raw, const char *text, bool is_err) {
-  size_t tlen = text ? strlen(text) : 0;
-  char *esc = (char *)malloc(tlen * 2 + 16);
-  if (!esc) return;
-  json_esc(text ? text : "", esc, tlen * 2 + 16);
-  printf(
-      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}],\"isError\":%s}}\n",
-      id_raw,
-      esc,
-      is_err ? "true" : "false");
-  fflush(stdout);
-  free(esc);
-}
-
-static void dispatch_http(const char *id_raw, const char *method, const char *path, const char *body) {
-  int status = 0;
-  char *resp = http_call(method, path, body, &status);
-  if (!resp) {
-    write_result(id_raw, "Failed to reach nbased HTTP API", true);
-    return;
-  }
-  write_result(id_raw, resp, status >= 400);
-  free(resp);
-}
-
 static const char *skip_ws(const char *p) {
   while (p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) p++;
   return p;
@@ -368,6 +250,162 @@ static const char *find_json_top_value(const char *obj, const char *key) {
     if (!p) return NULL;
   }
   return NULL;
+}
+
+static bool extract_id_raw(const char *line, char *out, size_t cap) {
+  if (!out || cap == 0U) return false;
+  const char *p = find_json_top_value(line, "id");
+  if (!p) return false;
+  const char *end = skip_json_value(p);
+  if (!end || end == p) return false;
+  size_t len = (size_t)(end - p);
+  if (len == 0U || len >= cap) return false;
+  memcpy(out, p, len);
+  out[len] = '\0';
+  return true;
+}
+
+static bool send_all(nb_sock_t fd, const char *buf, size_t len) {
+  size_t sent = 0U;
+  while (sent < len) {
+    size_t chunk = len - sent;
+    if (chunk > 65536U) chunk = 65536U;
+    long n = (long)send(fd, buf + sent, (nb_iolen_t)chunk, 0);
+    if (n < 0) {
+#ifndef _WIN32
+      if (errno == EINTR) continue;
+#endif
+      return false;
+    }
+    if (n == 0) return false;
+    sent += (size_t)n;
+  }
+  return true;
+}
+
+static char *http_call(const char *method, const char *path, const char *body, int *out_status) {
+  *out_status = 0;
+  char port_s[16];
+  snprintf(port_s, sizeof(port_s), "%u", (unsigned int)g_port);
+  struct addrinfo hints, *res = NULL;
+  memset(&hints, 0, sizeof(hints));
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  if (getaddrinfo(g_host, port_s, &hints, &res) != 0) return NULL;
+
+  nb_sock_t fd = NB_INVALID_SOCK;
+  for (struct addrinfo *it = res; it; it = it->ai_next) {
+    fd = socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    if (fd == NB_INVALID_SOCK) continue;
+#ifdef _WIN32
+    DWORD timeout_ms = 10000U;
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeout_ms, sizeof(timeout_ms));
+#else
+    struct timeval tv = {10, 0};
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+#endif
+    if (connect(fd, it->ai_addr, (nb_socklen_t)it->ai_addrlen) == 0) break;
+    nb_close(fd);
+    fd = NB_INVALID_SOCK;
+  }
+  freeaddrinfo(res);
+  if (fd == NB_INVALID_SOCK) return NULL;
+
+  size_t blen = body ? strlen(body) : 0;
+  char hdr[1024];
+  int hlen = snprintf(
+      hdr,
+      sizeof(hdr),
+      "%s %s HTTP/1.1\r\nHost: %s:%u\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %llu\r\n%s%s%s\r\n",
+      method,
+      path,
+      g_host,
+      (unsigned int)g_port,
+      (unsigned long long)blen,
+      g_api_key[0] ? "Authorization: Bearer " : "",
+      g_api_key[0] ? g_api_key : "",
+      g_api_key[0] ? "\r\n" : "");
+  if (hlen <= 0 || (size_t)hlen >= sizeof(hdr) ||
+      !send_all(fd, hdr, (size_t)hlen) ||
+      (blen > 0 && !send_all(fd, body, blen))) {
+    nb_close(fd);
+    return NULL;
+  }
+
+  size_t cap = 8192, len = 0;
+  char *raw = (char *)malloc(cap);
+  if (!raw) { nb_close(fd); return NULL; }
+  bool read_ok = true;
+  while (1) {
+    if (len + 4096 + 1 > cap) {
+      size_t nc = cap * 2;
+      if (nc > 4U * 1024U * 1024U) {
+        read_ok = false;
+        break;
+      }
+      char *tmp = (char *)realloc(raw, nc);
+      if (!tmp) {
+        read_ok = false;
+        break;
+      }
+      raw = tmp;
+      cap = nc;
+    }
+    size_t avail = (cap - len - 1U > 65536U) ? 65536U : (cap - len - 1U);
+    long n = (long)recv(fd, raw + len, (nb_iolen_t)avail, 0);
+    if (n < 0) {
+#ifndef _WIN32
+      if (errno == EINTR) continue;
+#endif
+      read_ok = false;
+      break;
+    }
+    if (n == 0) break;
+    len += (size_t)n;
+  }
+  nb_close(fd);
+  if (!read_ok) {
+    free(raw);
+    return NULL;
+  }
+  raw[len] = '\0';
+
+  char *sep = strstr(raw, "\r\n\r\n");
+  if (!sep) { free(raw); return NULL; }
+  const char *sp = strchr(raw, ' ');
+  *out_status = sp ? atoi(sp + 1) : 0;
+  size_t bl = len - (size_t)(sep + 4 - raw);
+  char *out = (char *)malloc(bl + 1);
+  if (out) { memcpy(out, sep + 4, bl); out[bl] = '\0'; }
+  free(raw);
+  return out;
+}
+
+static void write_result(const char *id_raw, const char *text, bool is_err) {
+  size_t tlen = text ? strlen(text) : 0;
+  char *esc = (char *)malloc(tlen * 2 + 16);
+  if (!esc) return;
+  json_esc(text ? text : "", esc, tlen * 2 + 16);
+  printf(
+      "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"%s\"}],\"isError\":%s}}\n",
+      id_raw,
+      esc,
+      is_err ? "true" : "false");
+  fflush(stdout);
+  free(esc);
+}
+
+static void dispatch_http(const char *id_raw, const char *method, const char *path, const char *body) {
+  int status = 0;
+  char *resp = http_call(method, path, body, &status);
+  if (!resp) {
+    write_result(id_raw, "Failed to reach nbased HTTP API", true);
+    return;
+  }
+  write_result(id_raw, resp, status >= 400);
+  free(resp);
 }
 
 static bool json_top_str(const char *obj, const char *key, char *out, size_t cap) {
@@ -1107,7 +1145,7 @@ int main(int argc, char **argv) {
   char line[65536];
   while (fgets(line, sizeof(line), stdin) != NULL) {
     char method[128] = {0};
-    if (!json_str(line, "method", method, sizeof(method))) continue;
+    if (!json_top_str(line, "method", method, sizeof(method))) continue;
     char id_raw[64];
     if (!extract_id_raw(line, id_raw, sizeof(id_raw))) continue;
     if (strcmp(method, "initialize") == 0) {
