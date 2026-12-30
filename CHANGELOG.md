@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Table Collection HTTP Parity (`POST /api/collections/:name/rows/delete` & `POST /api/collections/:name/admin/save`) (`src/http_server.c`, `tools/generate_docs.c`, `docs/generated-http-api.md`, `tests/test_server.c`)**:
+  - Extracted shared `handle_table_delete_by_pk()` helper in `src/http_server.c` and added `POST /api/collections/:name/rows/delete` (`{"pk": "..."}` JSON body for keys containing slashes or special characters) plus `POST /api/collections/:name/admin/save` parity (matching vector collections).
+  - Updated `tools/generate_docs.c` and regenerated `docs/generated-http-api.md`, verified via `generate_docs --check` and expanded assertions in `tests/test_server.c`.
+
 - **Shared `nui` Collapsible Accordion `cURL Quickstart` Section in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**: Added `CurlAccordionCopy` and `format_curl_accordion_copy()` in `apps/studio_cli.hpp` (tested in `nbase_studio_cli_suite`); added `linux_studio::ui::make_accordion()` (`nui::gtk3::make_accordion()` with `gtk_expander_new()` fallback) wrapping the Configuration `cURL Quickstart` block with expand/collapse toast feedback; added `win_studio::ui::draw_accordion_header()` & `win_studio::ui::draw_code_block()` (`nui::win32::draw_accordion_header()` / `draw_code_block()` with GDI fallback, `700px` default height) and click hit-testing in `WM_LBUTTONDOWN` to toggle the live `cURL Quickstart` preview on Win32 Configuration.
 
 ## [1.35.54] - 2026-12-30

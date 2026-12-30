@@ -55,10 +55,12 @@
 | `/api/collections/:name` | `GET, DELETE` | Get collection info (without waking unloaded collections) or delete a non-default collection |
 | `/api/collections/:name/rows/upsert` | `POST` | Upsert a `dim: 0` table row (`pk`, columns, `ttl_sec`, `if_absent` / `if_match`, `atomic_inc`) |
 | `/api/collections/:name/rows/query` | `POST` | Query `dim: 0` table rows with structured metadata filter, sorting, and pagination |
+| `/api/collections/:name/rows/delete` | `POST` | Delete a `dim: 0` table row by JSON primary key (`{"pk": "..."}`) |
 | `/api/collections/:name/rows` | `GET, POST` | List/sort paginated `dim: 0` table rows or upsert a row |
 | `/api/collections/:name/rows/:pk` | `GET, DELETE` | Get or delete a `dim: 0` table row by primary key |
 | `/api/collections/:name/stats` | `GET` | Get `dim: 0` table row, slot, tombstone, and memory statistics |
 | `/api/collections/:name/health` | `GET` | Check `dim: 0` table collection readiness |
+| `/api/collections/:name/admin/save` | `POST` | Checkpoint `table.nbwt` WAL into `table.nbt` snapshot |
 | `/api/collections/:name/admin/checkpoint` | `POST` | Snapshot `table.nbt` and truncate `table.nbwt` WAL |
 | `/api/collections/:name/admin/compact` | `POST` | Rewrite `table.nbt` reclaiming deleted/expired tombstones |
 | `/api/collections/:name/admin/sweep` | `POST` | Sweep expired TTL rows and persist WAL tombstones |

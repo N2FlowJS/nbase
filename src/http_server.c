@@ -1067,12 +1067,7 @@ static void handle_table_get_row(const http_conn_t *c, nbase_rel_table_t *tbl, c
   nbase_sbuf_free(&sb);
 }
 
-static void handle_table_delete_row(const http_conn_t *c, nbase_rel_table_t *tbl, const char *raw_pk) {
-  char pk[256];
-  if (!url_decode_segment(raw_pk, pk, sizeof(pk))) {
-    send_error_json(c, 400, "invalid row pk");
-    return;
-  }
+static void handle_table_delete_by_pk(const http_conn_t *c, nbase_rel_table_t *tbl, const char *pk) {
   nbase_status_t st = nbase_rel_table_delete(tbl, pk, nbase_rel_now_ms());
   if (st != NBASE_OK) {
     send_error_json(c, http_code_for_status(st), st == NBASE_ERR_NOT_FOUND ? "row not found" : nbase_strerror(st));
@@ -1085,6 +1080,35 @@ static void handle_table_delete_row(const http_conn_t *c, nbase_rel_table_t *tbl
   nbase_sbuf_append_n(&sb, "}", 1U);
   send_sbuf_json(c, 200, &sb);
   nbase_sbuf_free(&sb);
+}
+
+static void handle_table_delete_row(const http_conn_t *c, nbase_rel_table_t *tbl, const char *raw_pk) {
+  char pk[256];
+  if (!url_decode_segment(raw_pk, pk, sizeof(pk))) {
+    send_error_json(c, 400, "invalid row pk");
+    return;
+  }
+  handle_table_delete_by_pk(c, tbl, pk);
+}
+
+static void handle_table_delete_row_json(const http_conn_t *c, nbase_rel_table_t *tbl, const char *body, size_t body_len) {
+  nbase_json_t *root = NULL;
+  if (!body || body_len == 0U || nbase_json_parse(body, body_len, &root) != NBASE_OK ||
+      !root || root->type != NBASE_JSON_OBJECT) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid json body");
+    return;
+  }
+  const nbase_json_t *jpk = nbase_json_obj_get(root, "pk");
+  if (!jpk || jpk->type != NBASE_JSON_STRING || jpk->str[0] == '\0' || strlen(jpk->str) >= 256U) {
+    nbase_json_free(root);
+    send_error_json(c, 400, "invalid or missing pk (1-255 bytes)");
+    return;
+  }
+  char pk[256];
+  snprintf(pk, sizeof(pk), "%s", jpk->str);
+  nbase_json_free(root);
+  handle_table_delete_by_pk(c, tbl, pk);
 }
 
 static void send_table_rows_response(
@@ -1267,6 +1291,14 @@ static void handle_table_dispatch(
     }
     return;
   }
+  if (strcmp(sub, "rows/delete") == 0) {
+    if (strcmp(method, "POST") == 0) {
+      handle_table_delete_row_json(c, tbl, body, body_len);
+    } else {
+      send_error_json(c, 405, "method not allowed");
+    }
+    return;
+  }
   if (strcmp(sub, "rows") == 0) {
     if (strcmp(method, "GET") == 0) {
       handle_table_list_rows(c, tbl, query_str);
@@ -1317,7 +1349,7 @@ static void handle_table_dispatch(
     }
     return;
   }
-  if (strcmp(sub, "admin/checkpoint") == 0) {
+  if (strcmp(sub, "admin/checkpoint") == 0 || strcmp(sub, "admin/save") == 0) {
     if (strcmp(method, "POST") != 0) {
       send_error_json(c, 405, "method not allowed");
       return;

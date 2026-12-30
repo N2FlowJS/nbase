@@ -4613,6 +4613,33 @@ static void test_http_server_table_collections(void) {
   ASSERT_EQ_I64(r.status, 404);
   free(r.body);
 
+  /* Test POST /rows/delete (for PKs with slashes or JSON clients) and POST /admin/save parity on dim=0 tables. */
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"ns/item/1\",\"fields\":{\"hits\":9}}", &r));
+  ASSERT_EQ_I64(r.status, 201);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/admin/save", NULL, "{}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows/delete", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 405);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/delete", NULL, "{\"pk\":\"\"}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/delete", NULL, "{\"pk\":\"ns/item/1\"}", &r));
+  ASSERT_EQ_I64(r.status, 200);
+  ASSERT_TRUE(r.body && strstr(r.body, "\"deleted\":true") != NULL);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/delete", NULL, "{\"pk\":\"ns/item/1\"}", &r));
+  ASSERT_EQ_I64(r.status, 404);
+  free(r.body);
+
   /* Obstruct table.nbt.tmp across threads to verify admin/checkpoint & admin/compact return 500 cleanly. */
   char kv_tmp[328];
   snprintf(kv_tmp, sizeof(kv_tmp), "%s/collections/kv_state/table.nbt.tmp", tmpdir);
