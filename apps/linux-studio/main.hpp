@@ -4,6 +4,7 @@
 #ifndef _WIN32
 
 #include <sys/stat.h>
+#include <gdk/gdkkeysyms.h>
 
 #include <atomic>
 #include <cstdio>
@@ -117,6 +118,21 @@ inline void on_toggle_theme(GtkWidget *, gpointer) {
     g_state.set_status("Switched to Light theme.");
   }
   save_dark_mode_pref(g_state.dark_mode);
+}
+
+inline void refresh_active_tab() {
+  if (g_state.active_tab == 0) {
+    tabs::overview::refresh(g_state);
+    g_state.set_status("Refreshed Engine Overview.");
+  } else if (g_state.active_tab == 1) {
+    tabs::collections::refresh(g_state);
+    g_state.set_status("Refreshed Collections.");
+  } else if (g_state.active_tab == 2) {
+    tabs::vectors::refresh_list(g_state);
+    g_state.set_status("Refreshed Vectors.");
+  } else {
+    g_state.set_status("Active tab is up to date.");
+  }
 }
 
 inline gboolean on_stats_timer(gpointer) {
@@ -310,6 +326,37 @@ inline int run(int argc, char **argv) {
     }
   }
   g_signal_connect(g_state.window, "destroy", G_CALLBACK(gtk_main_quit), nullptr);
+  g_signal_connect(
+      g_state.window,
+      "key-press-event",
+      G_CALLBACK(+[](GtkWidget *, GdkEventKey *ev, gpointer) -> gboolean {
+        if (!ev) return FALSE;
+        const bool ctrl = (ev->state & GDK_CONTROL_MASK) != 0;
+        const bool is_f5 = (ev->keyval == GDK_KEY_F5);
+        if (!ctrl && !is_f5) return FALSE;
+        const unsigned int code = static_cast<unsigned int>(gdk_keyval_to_unicode(ev->keyval));
+        const auto act = nbase_studio_cli::resolve_studio_shortcut(ctrl, code, is_f5);
+        if (act == nbase_studio_cli::StudioShortcutAction::NONE) return FALSE;
+        const int tab = nbase_studio_cli::shortcut_target_tab(act);
+        if (tab >= 0) {
+          switch_tab(tab);
+          if (act == nbase_studio_cli::StudioShortcutAction::FOCUS_SEARCH && g_state.srch_query_entry) {
+            gtk_widget_grab_focus(g_state.srch_query_entry);
+            gtk_editable_select_region(GTK_EDITABLE(g_state.srch_query_entry), 0, -1);
+          }
+          return TRUE;
+        }
+        if (act == nbase_studio_cli::StudioShortcutAction::REFRESH) {
+          refresh_active_tab();
+          return TRUE;
+        }
+        if (act == nbase_studio_cli::StudioShortcutAction::TOGGLE_THEME) {
+          on_toggle_theme(nullptr, nullptr);
+          return TRUE;
+        }
+        return FALSE;
+      }),
+      nullptr);
 
   GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_container_add(GTK_CONTAINER(g_state.window), root);
@@ -367,15 +414,33 @@ inline int run(int argc, char **argv) {
   gtk_widget_set_margin_bottom(main_box, 14);
   gtk_box_pack_start(GTK_BOX(root), main_box, TRUE, TRUE, 0);
 
+  GtkWidget *bc_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
   g_state.breadcrumb_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_halign(g_state.breadcrumb_slot, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(bc_row), g_state.breadcrumb_slot, FALSE, FALSE, 0);
+
+  GtkWidget *kbd_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  const auto *kbd_hints = nbase_studio_cli::studio_shortcut_hints();
+  const size_t n_kbd = nbase_studio_cli::studio_shortcut_hint_count();
+  for (size_t i = 0U; i < n_kbd; ++i) {
+    GtkWidget *item = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_box_pack_start(GTK_BOX(item),
+                       ui::make_kbd_group(kbd_hints[i].keys, kbd_hints[i].key_count, "+"),
+                       FALSE, FALSE, 0);
+    GtkWidget *hlbl = gtk_label_new(kbd_hints[i].label);
+    ui::add_class(hlbl, "nb-muted");
+    gtk_box_pack_start(GTK_BOX(item), hlbl, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(kbd_bar), item, FALSE, FALSE, 0);
+  }
+  gtk_box_pack_end(GTK_BOX(bc_row), kbd_bar, FALSE, FALSE, 0);
+
   g_state.lbl_page_title = gtk_label_new("");
   gtk_widget_set_halign(g_state.lbl_page_title, GTK_ALIGN_START);
   ui::add_class(g_state.lbl_page_title, "nb-page-title");
   g_state.lbl_page_sub = gtk_label_new("");
   gtk_widget_set_halign(g_state.lbl_page_sub, GTK_ALIGN_START);
   ui::add_class(g_state.lbl_page_sub, "nb-page-sub");
-  gtk_box_pack_start(GTK_BOX(main_box), g_state.breadcrumb_slot, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(main_box), bc_row, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_title, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_sub, FALSE, FALSE, 0);
 

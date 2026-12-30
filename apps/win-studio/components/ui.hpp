@@ -1331,6 +1331,117 @@ inline void draw_spinner(
 #endif
 }
 
+inline std::wstring utf8_to_wide_kbd(const char *src) {
+  std::wstring w;
+  if (!src || src[0] == '\0') return w;
+  const int n = MultiByteToWideChar(CP_UTF8, 0, src, -1, nullptr, 0);
+  if (n > 1) {
+    w.assign(static_cast<size_t>(n - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, src, -1, &w[0], n);
+  }
+  return w;
+}
+
+inline int measure_kbd_group_width(
+    HDC hdc,
+    const char *const *keys,
+    size_t count,
+    const Theme &t,
+    const char *sep = "+") {
+  if (!hdc || !keys || count == 0U) return 0;
+  const std::wstring wsep = utf8_to_wide_kbd((sep && sep[0] != '\0') ? sep : "+");
+  HFONT key_font = t.font_mono ? t.font_mono : t.font_ui;
+  HGDIOBJ old_font = key_font ? SelectObject(hdc, key_font) : nullptr;
+  int w = 0;
+  for (size_t i = 0U; i < count; ++i) {
+    if (i > 0U) {
+      if (t.font_ui) SelectObject(hdc, t.font_ui);
+      RECT msep = {0, 0, 0, 0};
+      DrawTextW(hdc, wsep.c_str(), -1, &msep, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      w += (msep.right - msep.left) + 6;
+    }
+    const std::wstring wk = utf8_to_wide_kbd(keys[i] ? keys[i] : "");
+    if (key_font) SelectObject(hdc, key_font);
+    RECT mk = {0, 0, 0, 0};
+    DrawTextW(hdc, wk.c_str(), -1, &mk, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    int kw = (mk.right - mk.left) + 12;
+    if (kw < 20) kw = 20;
+    w += kw + ((i + 1U < count) ? 3 : 0);
+  }
+  if (old_font) SelectObject(hdc, old_font);
+  return w;
+}
+
+inline void draw_kbd(
+    HDC hdc,
+    const RECT &rc,
+    const char *const *keys,
+    size_t count,
+    const Theme &t,
+    const char *sep = "+") {
+  if (!hdc || !keys || count == 0U || rc.right <= rc.left || rc.bottom <= rc.top) return;
+  std::vector<std::wstring> wkeys;
+  wkeys.reserve(count);
+  std::vector<const wchar_t *> wptrs;
+  wptrs.reserve(count);
+  for (size_t i = 0U; i < count; ++i) {
+    wkeys.push_back(utf8_to_wide_kbd(keys[i] ? keys[i] : ""));
+  }
+  for (size_t i = 0U; i < count; ++i) {
+    wptrs.push_back(wkeys[i].c_str());
+  }
+  const std::wstring wsep = utf8_to_wide_kbd((sep && sep[0] != '\0') ? sep : "+");
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  nui::win32::draw_kbd(hdc, rc, wptrs.data(), wptrs.size(), nt, wsep.c_str());
+#else
+  HFONT key_font = t.font_mono ? t.font_mono : t.font_ui;
+  HGDIOBJ old_font = key_font ? SelectObject(hdc, key_font) : nullptr;
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  const COLORREF otx = SetTextColor(hdc, t.text);
+  const int h = rc.bottom - rc.top;
+  const int box_h = (h < 22) ? h : 22;
+  const int top = rc.top + (h - box_h) / 2;
+  int x = rc.left;
+  for (size_t i = 0U; i < count && x < rc.right; ++i) {
+    if (i > 0U) {
+      if (t.font_ui) SelectObject(hdc, t.font_ui);
+      SetTextColor(hdc, t.muted);
+      RECT msep = {0, 0, 0, 0};
+      DrawTextW(hdc, wsep.c_str(), -1, &msep, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      const int sw = (msep.right - msep.left) + 6;
+      if (x + sw >= rc.right) break;
+      RECT src = {x, top, x + sw, top + box_h};
+      DrawTextW(hdc, wsep.c_str(), -1, &src, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      x += sw;
+    }
+    if (key_font) SelectObject(hdc, key_font);
+    RECT mk = {0, 0, 0, 0};
+    DrawTextW(hdc, wptrs[i], -1, &mk, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    int kw = (mk.right - mk.left) + 12;
+    if (kw < 20) kw = 20;
+    if (x + kw > rc.right) kw = rc.right - x;
+    if (kw < 10) break;
+    HBRUSH br = CreateSolidBrush(t.bg);
+    HPEN pen = CreatePen(PS_SOLID, 1, t.border);
+    HGDIOBJ obr = SelectObject(hdc, br);
+    HGDIOBJ open = SelectObject(hdc, pen);
+    RoundRect(hdc, x, top, x + kw, top + box_h, 5, 5);
+    SelectObject(hdc, obr);
+    SelectObject(hdc, open);
+    DeleteObject(br);
+    DeleteObject(pen);
+    SetTextColor(hdc, t.text);
+    RECT trc = {x + 2, top, x + kw - 2, top + box_h};
+    DrawTextW(hdc, wptrs[i], -1, &trc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    x += kw + 3;
+  }
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (old_font) SelectObject(hdc, old_font);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

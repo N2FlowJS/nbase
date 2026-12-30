@@ -1961,6 +1961,72 @@ inline StudioSpinnerState format_activity_spinner(
   return out;
 }
 
+enum class StudioShortcutAction {
+  NONE = 0,
+  TAB_OVERVIEW,
+  TAB_COLLECTIONS,
+  TAB_VECTORS,
+  TAB_SEARCH,
+  TAB_CONFIG,
+  REFRESH,
+  TOGGLE_THEME,
+  FOCUS_SEARCH
+};
+
+struct StudioShortcutHint {
+  const char *keys[2];
+  size_t key_count;
+  const char *label;
+};
+
+inline size_t studio_shortcut_hint_count() {
+  return 4U;
+}
+
+inline const StudioShortcutHint *studio_shortcut_hints() {
+  static const StudioShortcutHint kHints[4] = {
+      {{"Ctrl", "1-5"}, 2U, "Tabs"},
+      {{"Ctrl", "R"}, 2U, "Refresh"},
+      {{"Ctrl", "F"}, 2U, "Search"},
+      {{"Ctrl", "D"}, 2U, "Theme"},
+  };
+  return kHints;
+}
+
+inline StudioShortcutAction resolve_studio_shortcut(
+    bool ctrl,
+    unsigned int key_code,
+    bool is_f5 = false) {
+  if (is_f5) return StudioShortcutAction::REFRESH;
+  if (!ctrl) return StudioShortcutAction::NONE;
+  if (key_code >= 'a' && key_code <= 'z') {
+    key_code -= static_cast<unsigned int>('a' - 'A');
+  }
+  switch (key_code) {
+    case '1': return StudioShortcutAction::TAB_OVERVIEW;
+    case '2': return StudioShortcutAction::TAB_COLLECTIONS;
+    case '3': return StudioShortcutAction::TAB_VECTORS;
+    case '4': return StudioShortcutAction::TAB_SEARCH;
+    case '5': return StudioShortcutAction::TAB_CONFIG;
+    case 'R': return StudioShortcutAction::REFRESH;
+    case 'D': return StudioShortcutAction::TOGGLE_THEME;
+    case 'F': return StudioShortcutAction::FOCUS_SEARCH;
+    default: return StudioShortcutAction::NONE;
+  }
+}
+
+inline int shortcut_target_tab(StudioShortcutAction action) {
+  switch (action) {
+    case StudioShortcutAction::TAB_OVERVIEW: return 0;
+    case StudioShortcutAction::TAB_COLLECTIONS: return 1;
+    case StudioShortcutAction::TAB_VECTORS: return 2;
+    case StudioShortcutAction::TAB_SEARCH: return 3;
+    case StudioShortcutAction::TAB_CONFIG: return 4;
+    case StudioShortcutAction::FOCUS_SEARCH: return 3;
+    default: return -1;
+  }
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

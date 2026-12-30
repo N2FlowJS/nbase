@@ -999,6 +999,38 @@ static void test_activity_spinner() {
   CHECK(std::strcmp(idle.label, "") == 0);
 }
 
+static void test_studio_shortcuts() {
+  using nbase_studio_cli::StudioShortcutAction;
+  using nbase_studio_cli::resolve_studio_shortcut;
+  using nbase_studio_cli::shortcut_target_tab;
+
+  const auto *hints = nbase_studio_cli::studio_shortcut_hints();
+  CHECK(nbase_studio_cli::studio_shortcut_hint_count() == 4U);
+  CHECK(hints != nullptr);
+  CHECK(std::strcmp(hints[0].keys[0], "Ctrl") == 0 && std::strcmp(hints[0].keys[1], "1-5") == 0);
+  CHECK(std::strcmp(hints[1].label, "Refresh") == 0);
+  CHECK(std::strcmp(hints[2].label, "Search") == 0);
+  CHECK(std::strcmp(hints[3].label, "Theme") == 0);
+
+  CHECK(resolve_studio_shortcut(false, 'r', false) == StudioShortcutAction::NONE);
+  CHECK(resolve_studio_shortcut(false, 0U, true) == StudioShortcutAction::REFRESH);
+  CHECK(resolve_studio_shortcut(true, 'r', false) == StudioShortcutAction::REFRESH);
+  CHECK(resolve_studio_shortcut(true, 'R', false) == StudioShortcutAction::REFRESH);
+  CHECK(resolve_studio_shortcut(true, 'd', false) == StudioShortcutAction::TOGGLE_THEME);
+  CHECK(resolve_studio_shortcut(true, 'F', false) == StudioShortcutAction::FOCUS_SEARCH);
+  CHECK(resolve_studio_shortcut(true, '1', false) == StudioShortcutAction::TAB_OVERVIEW);
+  CHECK(resolve_studio_shortcut(true, '5', false) == StudioShortcutAction::TAB_CONFIG);
+  CHECK(resolve_studio_shortcut(true, 'z', false) == StudioShortcutAction::NONE);
+
+  CHECK(shortcut_target_tab(StudioShortcutAction::TAB_OVERVIEW) == 0);
+  CHECK(shortcut_target_tab(StudioShortcutAction::TAB_COLLECTIONS) == 1);
+  CHECK(shortcut_target_tab(StudioShortcutAction::TAB_VECTORS) == 2);
+  CHECK(shortcut_target_tab(StudioShortcutAction::TAB_SEARCH) == 3);
+  CHECK(shortcut_target_tab(StudioShortcutAction::TAB_CONFIG) == 4);
+  CHECK(shortcut_target_tab(StudioShortcutAction::FOCUS_SEARCH) == 3);
+  CHECK(shortcut_target_tab(StudioShortcutAction::REFRESH) == -1);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1029,6 +1061,7 @@ int main() {
   test_studio_breadcrumbs();
   test_update_stepper();
   test_activity_spinner();
+  test_studio_shortcuts();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` Keyboard Shortcut (`Kbd`) Hints & Accelerators in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `StudioShortcutAction`, `StudioShortcutHint`, `studio_shortcut_hints()`, `resolve_studio_shortcut()`, and `shortcut_target_tab()` in `apps/studio_cli.hpp` (tested via `test_studio_shortcuts()` in `nbase_studio_cli_suite`) supporting `Ctrl+1..5` (switch tabs), `Ctrl+R` / `F5` (refresh active tab), `Ctrl+F` (jump to Search tab and focus query input), and `Ctrl+D` (toggle Light/Dark theme).
+  - Added `linux_studio::ui::make_kbd_group()` (`nui::gtk3::make_kbd_group()` with GTK label fallback), `refresh_active_tab()`, right-aligned shortcut hints on the breadcrumb row, and `"key-press-event"` handling in `apps/linux-studio/main.hpp`.
+  - Added `win_studio::ui::measure_kbd_group_width()` and `win_studio::ui::draw_kbd()` (`nui::win32::draw_kbd()` with pure-GDI `RoundRect` fallback), non-overlapping right-aligned shortcut hints beside tab subtitles, `refresh_active_tab()`, shared `apply_theme_toggle()`, and global `WM_KEYDOWN` shortcut dispatch in `apps/win-studio/main.hpp`.
+
 - **Shared `nui` Activity Spinners in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioSpinnerState` and `format_activity_spinner()` in `apps/studio_cli.hpp` (tested via `test_activity_spinner()` in `nbase_studio_cli_suite`) unifying initial-load and GitHub Release check/SHA-256 verification status labels across Linux and Win32 Studios.
   - Added `linux_studio::ui::make_spinner()` / `set_spinner()` (`nui::gtk3::make_spinner()` with `GtkSpinner`/`GtkLabel` fallback), upgrading the startup splash spinner and showing a live busy spinner inside Overview Card 3 during update checks.

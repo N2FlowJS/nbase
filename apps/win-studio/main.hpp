@@ -53,6 +53,30 @@ inline void switch_tab(int tab) {
   InvalidateRect(g_state.hwnd_main, nullptr, TRUE);
 }
 
+inline void refresh_active_tab() {
+  if (g_state.active_tab == 0) {
+    tabs::overview::refresh(g_state);
+    g_state.set_status("Refreshed Engine Overview.");
+  } else if (g_state.active_tab == 1) {
+    tabs::collections::refresh(g_state);
+    g_state.set_status("Refreshed Collections.");
+  } else if (g_state.active_tab == 2) {
+    tabs::vectors::refresh_list(g_state);
+    g_state.set_status("Refreshed Vectors.");
+  } else {
+    g_state.set_status("Active tab is up to date.");
+  }
+}
+
+inline void apply_theme_toggle(HWND hwnd) {
+  g_state.theme.set_dark(!g_state.theme.dark);
+  SetWindowTextA(g_state.btn_theme, g_state.theme.dark ? "Light" : "Dark");
+  SetClassLongPtrA(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(g_state.theme.br_bg));
+  InvalidateRect(hwnd, nullptr, TRUE);
+  RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+  g_state.set_status(g_state.theme.dark ? "Switched to Dark theme." : "Switched to Light theme.");
+}
+
 inline void paint_main(HWND hwnd) {
   PAINTSTRUCT ps;
   HDC hdc = BeginPaint(hwnd, &ps);
@@ -114,6 +138,33 @@ inline void paint_main(HWND hwnd) {
     RECT hdot_rc = {cli.right - 190, 128, cli.right - 22, 152};
     ui::draw_status_dot(
         hdc, hdot_rc, g_state.header_health.label.c_str(), g_state.header_health.tone, g_state.theme);
+  }
+  {
+    SelectObject(hdc, g_state.theme.font_ui);
+    RECT sub_meas = {0, 0, 0, 0};
+    DrawTextA(hdc, meta.subtitle, -1, &sub_meas, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    const int kbd_min_left = 22 + (sub_meas.right - sub_meas.left) + 18;
+    int right_x = cli.right - 22;
+    const auto *hints = nbase_studio_cli::studio_shortcut_hints();
+    const size_t nhints = nbase_studio_cli::studio_shortcut_hint_count();
+    for (size_t idx = nhints; idx > 0U; --idx) {
+      const auto &h = hints[idx - 1U];
+      SelectObject(hdc, g_state.theme.font_ui);
+      RECT lmeas = {0, 0, 0, 0};
+      DrawTextA(hdc, h.label, -1, &lmeas, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+      const int lbl_w = lmeas.right - lmeas.left;
+      const int kbd_w = ui::measure_kbd_group_width(hdc, h.keys, h.key_count, g_state.theme, "+");
+      const int total_w = kbd_w + 5 + lbl_w;
+      if (right_x - total_w < kbd_min_left) break;
+      RECT krc = {right_x - total_w, 150, right_x - total_w + kbd_w, 172};
+      ui::draw_kbd(hdc, krc, h.keys, h.key_count, g_state.theme, "+");
+      SelectObject(hdc, g_state.theme.font_ui);
+      SetBkMode(hdc, TRANSPARENT);
+      SetTextColor(hdc, g_state.theme.muted);
+      RECT lrc = {right_x - lbl_w, 150, right_x, 172};
+      DrawTextA(hdc, h.label, -1, &lrc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+      right_x -= (total_w + 12);
+    }
   }
 
   const int cw = cli.right - 44;
@@ -447,12 +498,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
         return 0;
       }
       if (id == ID_BTN_THEME) {
-        g_state.theme.set_dark(!g_state.theme.dark);
-        SetWindowTextA(g_state.btn_theme, g_state.theme.dark ? "Light" : "Dark");
-        SetClassLongPtrA(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(g_state.theme.br_bg));
-        InvalidateRect(hwnd, nullptr, TRUE);
-        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
-        g_state.set_status(g_state.theme.dark ? "Switched to Dark theme." : "Switched to Light theme.");
+        apply_theme_toggle(hwnd);
         return 0;
       }
       if (tabs::overview::handle_command(g_state, hwnd, id)) return 0;
@@ -836,25 +882,49 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
 
   MSG msg;
   while (GetMessageA(&msg, nullptr, 0, 0) > 0) {
-    if (msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) != 0) {
-      HWND focus = GetFocus();
-      if (focus) {
-        char cls[32] = {0};
-        GetClassNameA(focus, cls, static_cast<int>(sizeof(cls)));
-        if (std::strcmp(cls, "Edit") == 0) {
-          if (msg.wParam == 'V') {
-            SendMessageW(focus, WM_PASTE, 0, 0);
-            continue;
-          } else if (msg.wParam == 'C') {
-            SendMessageW(focus, WM_COPY, 0, 0);
-            continue;
-          } else if (msg.wParam == 'X') {
-            SendMessageW(focus, WM_CUT, 0, 0);
-            continue;
-          } else if (msg.wParam == 'A') {
-            SendMessageW(focus, EM_SETSEL, 0, -1);
-            continue;
+    if (msg.message == WM_KEYDOWN) {
+      const bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+      const bool is_f5 = (msg.wParam == VK_F5);
+      if (ctrl) {
+        HWND focus = GetFocus();
+        if (focus) {
+          char cls[32] = {0};
+          GetClassNameA(focus, cls, static_cast<int>(sizeof(cls)));
+          if (std::strcmp(cls, "Edit") == 0) {
+            if (msg.wParam == 'V') {
+              SendMessageW(focus, WM_PASTE, 0, 0);
+              continue;
+            } else if (msg.wParam == 'C') {
+              SendMessageW(focus, WM_COPY, 0, 0);
+              continue;
+            } else if (msg.wParam == 'X') {
+              SendMessageW(focus, WM_CUT, 0, 0);
+              continue;
+            } else if (msg.wParam == 'A') {
+              SendMessageW(focus, EM_SETSEL, 0, -1);
+              continue;
+            }
           }
+        }
+      }
+      if (ctrl || is_f5) {
+        const unsigned int key_code =
+            (msg.wParam >= '0' && msg.wParam <= 'Z') ? static_cast<unsigned int>(msg.wParam) : 0U;
+        const auto act = nbase_studio_cli::resolve_studio_shortcut(ctrl, key_code, is_f5);
+        if (act != nbase_studio_cli::StudioShortcutAction::NONE) {
+          const int tab = nbase_studio_cli::shortcut_target_tab(act);
+          if (tab >= 0) {
+            switch_tab(tab);
+            if (act == nbase_studio_cli::StudioShortcutAction::FOCUS_SEARCH && g_state.srch_query) {
+              SetFocus(g_state.srch_query);
+              SendMessageW(g_state.srch_query, EM_SETSEL, 0, -1);
+            }
+          } else if (act == nbase_studio_cli::StudioShortcutAction::REFRESH) {
+            refresh_active_tab();
+          } else if (act == nbase_studio_cli::StudioShortcutAction::TOGGLE_THEME) {
+            apply_theme_toggle(g_state.hwnd_main);
+          }
+          continue;
         }
       }
     }
