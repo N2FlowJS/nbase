@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  Boxes,
   Code2,
   Database,
   Layers,
@@ -8,6 +9,7 @@ import {
   Settings,
 } from "lucide-react";
 import { ApiExplorerPage } from "./components/ApiExplorerPage";
+import { BatchSearchPage } from "./components/BatchSearchPage";
 import { CollectionsPage } from "./components/CollectionsPage";
 import { Footer } from "./components/Footer";
 import { Header } from "./components/Header";
@@ -44,14 +46,17 @@ import {
   saveEmbeddingModels,
 } from "./lib/embeddings";
 import {
+  BatchSearchMode,
   Page,
   pageFromHash,
+  parseBatchSearchQueries,
   parseMaxDistance,
   parseOptionalIntegerInRange,
   parseOptionalNumberInRange,
   parseOptionalPositiveNumber,
   parseRerankWeights,
   parseSearchFilters,
+  previewBatchQuery,
   validateSearchK,
 } from "./lib/helpers";
 import { useToast } from "./hooks/useToast";
@@ -114,6 +119,28 @@ export default function App() {
   const [searchRerankWeights, setSearchRerankWeights] = useState("");
   const [searchResults, setSearchResults] = useState<VectorRecord[]>([]);
   const [searchMs, setSearchMs] = useState<number | null>(null);
+
+  // Batch search state
+  const [batchMode, setBatchMode] = useState<BatchSearchMode>("vector");
+  const [batchQueries, setBatchQueries] = useState("[\n  [0.1, 0.2, 0.3],\n  [0.9, 0.1, 0.2]\n]");
+  const [batchFilter, setBatchFilter] = useState("");
+  const [batchK, setBatchK] = useState("10");
+  const [batchMaxResults, setBatchMaxResults] = useState("100");
+  const [batchMaxDist, setBatchMaxDist] = useState("");
+  const [batchThreads, setBatchThreads] = useState("");
+  const [batchAlpha, setBatchAlpha] = useState("0.5");
+  const [batchRrfK, setBatchRrfK] = useState("");
+  const [batchMetric, setBatchMetric] = useState<SearchMetric>("");
+  const [batchEngineMode, setBatchEngineMode] = useState<SearchEngineMode>("auto");
+  const [batchEfSearch, setBatchEfSearch] = useState("");
+  const [batchSkipCache, setBatchSkipCache] = useState(false);
+  const [batchIncludeMetadata, setBatchIncludeMetadata] = useState(true);
+  const [batchIncludeText, setBatchIncludeText] = useState(true);
+  const [batchIncludeVectors, setBatchIncludeVectors] = useState(false);
+  const [batchResults, setBatchResults] = useState<VectorRecord[][]>([]);
+  const [batchLabels, setBatchLabels] = useState<string[]>([]);
+  const [batchMs, setBatchMs] = useState<number | null>(null);
+
   const [embeddingModels, setEmbeddingModels] = useState<EmbeddingModelConfig[]>(loadEmbeddingModels);
   const [activeEmbeddingId, setActiveEmbeddingId] = useState<string>(loadActiveEmbeddingId);
   const [embedInput, setEmbedInput] = useState("");
@@ -496,6 +523,82 @@ export default function App() {
     }
   };
 
+  const handleBatchSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const t0 = performance.now();
+    try {
+      const queries = parseBatchSearchQueries(batchMode, batchQueries);
+      const filters = parseSearchFilters(batchFilter);
+      const threads = parseOptionalIntegerInRange(batchThreads, "threads", 0, 64);
+      const payload: Record<string, unknown> = {
+        queries,
+        includeMetadata: batchIncludeMetadata,
+        includeText: batchIncludeText,
+        includeVectors: batchIncludeVectors,
+      };
+      if (filters !== undefined) payload.filters = filters;
+      if (threads !== undefined) payload.threads = threads;
+
+      let path = "";
+      if (batchMode === "text") {
+        const k = parseOptionalIntegerInRange(batchK, "k", 1, 10000);
+        if (k === undefined) throw new Error("k is required (1..10000).");
+        payload.k = k;
+        path = "/api/search/text/batch";
+      } else if (batchMode === "hybrid") {
+        const k = parseOptionalIntegerInRange(batchK, "k", 1, 10000);
+        if (k === undefined) throw new Error("k is required (1..10000).");
+        payload.k = k;
+        const alpha = parseOptionalNumberInRange(batchAlpha, "alpha", 0, 1);
+        if (alpha !== undefined) payload.alpha = alpha;
+        const rrfK = parseOptionalPositiveNumber(batchRrfK, "rrfK");
+        if (rrfK !== undefined) payload.rrfK = rrfK;
+        if (batchMetric) payload.metric = batchMetric;
+        payload.mode = batchEngineMode;
+        const efSearch = parseOptionalIntegerInRange(batchEfSearch, "efSearch", 1, 100000);
+        if (efSearch !== undefined) payload.efSearch = efSearch;
+        if (batchSkipCache) payload.skipCache = true;
+        path = "/api/search/hybrid/batch";
+      } else {
+        if (batchMode === "radius") {
+          const maxResults =
+            parseOptionalIntegerInRange(batchMaxResults, "maxResults", 1, 10000) ?? 100;
+          payload.maxResults = maxResults;
+        } else {
+          const k = parseOptionalIntegerInRange(batchK, "k", 1, 1000);
+          if (k === undefined) throw new Error("k is required (1..1000).");
+          payload.k = k;
+        }
+        const maxDistance = parseMaxDistance(batchMaxDist);
+        if (batchMode === "radius" && maxDistance === undefined) {
+          throw new Error("maxDistance is required for radius batch search.");
+        }
+        if (maxDistance !== undefined) payload.maxDistance = maxDistance;
+        if (batchMetric) payload.metric = batchMetric;
+        payload.mode = batchEngineMode;
+        const efSearch = parseOptionalIntegerInRange(batchEfSearch, "efSearch", 1, 100000);
+        if (efSearch !== undefined) payload.efSearch = efSearch;
+        if (batchSkipCache) payload.skipCache = true;
+        path = batchMode === "radius" ? "/api/search/radius/batch" : "/api/search/batch";
+      }
+
+      const res = await api<{ results?: VectorRecord[][] }>(path, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      const groups = Array.isArray(res.results)
+        ? res.results.map((group) => (Array.isArray(group) ? group : []))
+        : [];
+      setBatchResults(groups);
+      setBatchLabels(queries.map(previewBatchQuery));
+      setBatchMs(performance.now() - t0);
+      const totalHits = groups.reduce((sum, group) => sum + group.length, 0);
+      showToast(`Batch search completed: ${groups.length} queries, ${totalHits} total hits`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Batch search failed", "err");
+    }
+  };
+
   const handleAdmin = async (action: "save" | "checkpoint" | "compact" | "rebuild") => {
     try {
       await api(`/api/admin/${action}`, { method: "POST" });
@@ -593,6 +696,7 @@ export default function App() {
     { id: "collections", label: `Collections (${collections.length || 1})`, icon: <Layers className="h-3.5 w-3.5" /> },
     { id: "vectors", label: `Vectors (${stats?.active_vectors ?? 0})`, icon: <Database className="h-3.5 w-3.5" /> },
     { id: "search", label: "Search", icon: <Search className="h-3.5 w-3.5" /> },
+    { id: "batch-search", label: "Batch Search", icon: <Boxes className="h-3.5 w-3.5" /> },
     { id: "api", label: "API Explorer", icon: <Code2 className="h-3.5 w-3.5" /> },
     { id: "settings", label: "Configuration", icon: <Settings className="h-3.5 w-3.5" /> },
   ];
@@ -623,6 +727,10 @@ export default function App() {
       title: "Vector, Full-Text & Hybrid Search",
       subtitle: "Run dense HNSW queries, BM25 text search, RRF hybrid ranking, or similarity lookup by ID.",
     },
+    "batch-search": {
+      title: "Parallel Batch Search",
+      subtitle: "Run multi-query vector, radius, BM25 text, or hybrid RRF batches with grouped results.",
+    },
     api: {
       title: "Interactive REST API Explorer",
       subtitle: "Send authenticated live requests directly to the connected nbased instance.",
@@ -651,6 +759,9 @@ export default function App() {
           setSelectedIds([]);
           setSearchResults([]);
           setSearchMs(null);
+          setBatchResults([]);
+          setBatchLabels([]);
+          setBatchMs(null);
         }}
         onToggleDark={() => setDark((d) => !d)}
         onRefresh={() => {
@@ -705,6 +816,9 @@ export default function App() {
               setSelectedIds([]);
               setSearchResults([]);
               setSearchMs(null);
+              setBatchResults([]);
+              setBatchLabels([]);
+              setBatchMs(null);
               navigate("vectors");
             }}
             onDelete={handleDeleteCollection}
@@ -805,6 +919,51 @@ export default function App() {
             embeddingLoading={embeddingLoading}
             onEmbedQuery={handleEmbedQuery}
             onOpenEmbeddingConfig={() => navigate("settings")}
+          />
+        )}
+
+        {page === "batch-search" && (
+          <BatchSearchPage
+            stats={stats}
+            mode={batchMode}
+            queriesText={batchQueries}
+            filterText={batchFilter}
+            k={batchK}
+            maxResults={batchMaxResults}
+            maxDist={batchMaxDist}
+            threads={batchThreads}
+            alpha={batchAlpha}
+            rrfK={batchRrfK}
+            metric={batchMetric}
+            engineMode={batchEngineMode}
+            efSearch={batchEfSearch}
+            skipCache={batchSkipCache}
+            includeMetadata={batchIncludeMetadata}
+            includeText={batchIncludeText}
+            includeVectors={batchIncludeVectors}
+            results={batchResults}
+            labels={batchLabels}
+            ms={batchMs}
+            copiedKey={copiedKey}
+            onModeChange={setBatchMode}
+            onQueriesChange={setBatchQueries}
+            onFilterChange={setBatchFilter}
+            onKChange={setBatchK}
+            onMaxResultsChange={setBatchMaxResults}
+            onMaxDistChange={setBatchMaxDist}
+            onThreadsChange={setBatchThreads}
+            onAlphaChange={setBatchAlpha}
+            onRrfKChange={setBatchRrfK}
+            onMetricChange={setBatchMetric}
+            onEngineModeChange={setBatchEngineMode}
+            onEfSearchChange={setBatchEfSearch}
+            onSkipCacheChange={setBatchSkipCache}
+            onIncludeMetadataChange={setBatchIncludeMetadata}
+            onIncludeTextChange={setBatchIncludeText}
+            onIncludeVectorsChange={setBatchIncludeVectors}
+            onSubmit={handleBatchSearch}
+            onCopy={copyText}
+            onInspect={setInspectVec}
           />
         )}
 
