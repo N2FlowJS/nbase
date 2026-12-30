@@ -127,6 +127,7 @@ struct State {
   HWND ov_upd_lbl = nullptr;
   HWND ov_check_btn = nullptr;
   bool upd_busy = false;
+  bool overview_loaded = false;
 
   /* Collections */
   HWND col_list = nullptr;

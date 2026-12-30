@@ -97,11 +97,20 @@ inline void paint_main(HWND hwnd) {
   SetTextColor(hdc, g_state.theme.navy_text);
   const auto meta = nbase_studio_cli::studio_tab_meta(g_state.active_tab);
   TextOutA(hdc, 22, 126, meta.title, static_cast<int>(std::strlen(meta.title)));
+  RECT title_measure = {22, 126, 22, 150};
+  DrawTextA(hdc, meta.title, -1, &title_measure, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
   SelectObject(hdc, g_state.theme.font_ui);
   SetTextColor(hdc, g_state.theme.muted);
   TextOutA(hdc, 22, 150, meta.subtitle, static_cast<int>(std::strlen(meta.subtitle)));
 
   if (cli.right > 460) {
+    const int bc_left = title_measure.right + 20;
+    const int bc_right = cli.right - 206;
+    if (bc_right > bc_left + 120) {
+      const auto bc = nbase_studio_cli::format_studio_breadcrumbs(g_state.active_tab);
+      RECT bc_rc = {bc_left, 128, bc_right, 150};
+      ui::draw_breadcrumbs(hdc, bc_rc, bc.root_label, bc.section_label, bc.page_label, g_state.theme);
+    }
     RECT hdot_rc = {cli.right - 190, 128, cli.right - 22, 152};
     ui::draw_status_dot(
         hdc, hdot_rc, g_state.header_health.label.c_str(), g_state.header_health.tone, g_state.theme);

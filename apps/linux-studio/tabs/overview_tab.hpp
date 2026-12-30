@@ -84,6 +84,10 @@ inline void refresh(State &s) {
   const uint64_t twal = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
   const auto hd = nbase_studio_cli::summarize_header_health_status(true, &st, twal);
   s.set_header_health(hd.label.c_str(), hd.tone);
+  s.overview_loaded = true;
+  if (s.ov_skeleton_slot) {
+    gtk_widget_hide(s.ov_skeleton_slot);
+  }
   if (s.ov_alert_slot) {
     const auto alert = nbase_studio_cli::format_overview_alert(st, twal);
     ui::set_alert(s.ov_alert_slot, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str());
@@ -315,6 +319,14 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(upd_row), s.ov_upd_lbl, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(card2), upd_row, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card2, FALSE, FALSE, 0);
+
+  s.ov_skeleton_slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *sk_card = ui::make_skeleton_card(2U, 10);
+  gtk_widget_show_all(sk_card);
+  gtk_box_pack_start(GTK_BOX(s.ov_skeleton_slot), sk_card, FALSE, FALSE, 0);
+  gtk_widget_set_no_show_all(s.ov_skeleton_slot, TRUE);
+  if (!s.overview_loaded) gtk_widget_show(s.ov_skeleton_slot);
+  gtk_box_pack_start(GTK_BOX(page), s.ov_skeleton_slot, FALSE, FALSE, 0);
 
   s.ov_alert_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_box_pack_start(GTK_BOX(page), s.ov_alert_slot, FALSE, FALSE, 0);

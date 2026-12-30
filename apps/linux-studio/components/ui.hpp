@@ -885,6 +885,66 @@ inline GtkWidget *make_accordion(
 #endif
 }
 
+inline GtkWidget *make_skeleton_line(int height_px = 14, int width_px = -1) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_skeleton_line(height_px, width_px);
+#else
+  GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_size_request(line, width_px > 0 ? width_px : -1, height_px > 4 ? height_px : 4);
+  gtk_widget_set_hexpand(line, width_px > 0 ? FALSE : TRUE);
+  return line;
+#endif
+}
+
+inline GtkWidget *make_skeleton_card(size_t lines = 3U, int line_height_px = 14) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_skeleton_card(lines, line_height_px);
+#else
+  GtkWidget *card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  size_t count = lines > 0U ? lines : 1U;
+  if (count > 8U) count = 8U;
+  for (size_t i = 0U; i < count; ++i) {
+    gtk_box_pack_start(GTK_BOX(card), make_skeleton_line(line_height_px, -1), FALSE, FALSE, 0);
+  }
+  return card;
+#endif
+}
+
+inline GtkWidget *make_breadcrumbs(
+    const char *root,
+    const char *section,
+    const char *page) {
+#ifdef NBASE_HAS_NUI
+  const nui::gtk3::BreadcrumbItem items[3] = {
+      {root ? root : "", false},
+      {section ? section : "", false},
+      {page ? page : "", true},
+  };
+  return nui::gtk3::make_breadcrumbs(items, 3U);
+#else
+  std::string text = std::string(root ? root : "") + " / " +
+                     (section ? section : "") + " / " +
+                     (page ? page : "");
+  GtkWidget *lbl = gtk_label_new(text.c_str());
+  gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+  add_class(lbl, "nb-muted");
+  return lbl;
+#endif
+}
+
+inline void set_breadcrumbs(
+    GtkWidget *slot,
+    const char *root,
+    const char *section,
+    const char *page) {
+  if (!slot) return;
+  clear_container(slot);
+  GtkWidget *bc = make_breadcrumbs(root, section, page);
+  gtk_widget_set_halign(bc, GTK_ALIGN_START);
+  gtk_box_pack_start(GTK_BOX(slot), bc, FALSE, FALSE, 0);
+  gtk_widget_show_all(slot);
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

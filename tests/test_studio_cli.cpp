@@ -931,6 +931,26 @@ static void test_curl_accordion_copy() {
   CHECK(std::strcmp(a2.summary, "Bearer | Closed") == 0);
 }
 
+static void test_studio_breadcrumbs() {
+  using nbase_studio_cli::format_studio_breadcrumbs;
+
+  const auto b0 = format_studio_breadcrumbs(0);
+  CHECK(std::strcmp(b0.root_label, "nbase Studio") == 0);
+  CHECK(std::strcmp(b0.section_label, "Overview") == 0);
+  CHECK(std::strcmp(b0.page_label, "Engine Overview & Administration") == 0);
+
+  const auto b2 = format_studio_breadcrumbs(2);
+  CHECK(std::strcmp(b2.section_label, "Vectors") == 0);
+  CHECK(std::strcmp(b2.page_label, "Vector Records Browser") == 0);
+
+  const auto b4 = format_studio_breadcrumbs(4);
+  CHECK(std::strcmp(b4.section_label, "Configuration") == 0);
+  CHECK(std::strcmp(b4.page_label, "Configuration & Token") == 0);
+
+  const auto b_oob = format_studio_breadcrumbs(99);
+  CHECK(std::strcmp(b_oob.section_label, "Overview") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -958,6 +978,7 @@ int main() {
   test_collection_filter_helpers();
   test_header_health_status();
   test_curl_accordion_copy();
+  test_studio_breadcrumbs();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

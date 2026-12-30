@@ -45,6 +45,7 @@ struct State {
   GtkWidget *tab_btns[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
   GtkWidget *lbl_page_title = nullptr;
   GtkWidget *lbl_page_sub = nullptr;
+  GtkWidget *breadcrumb_slot = nullptr;
   GtkWidget *status_toast_slot = nullptr;
   GtkWidget *hdr_health_slot = nullptr;
 
@@ -61,7 +62,9 @@ struct State {
   GtkWidget *ov_tag_entry = nullptr;
   GtkWidget *ov_upd_lbl = nullptr;
   GtkWidget *ov_install_btn = nullptr;
+  GtkWidget *ov_skeleton_slot = nullptr;
   GtkWidget *ov_alert_slot = nullptr;
+  bool overview_loaded = false;
 
   /* Collections */
   GtkWidget *col_list = nullptr;
@@ -118,6 +121,13 @@ struct State {
   void set_header_health(const char *label, const char *tone = "neutral") const {
     if (hdr_health_slot) {
       ui::set_status_dot(hdr_health_slot, label, tone);
+    }
+  }
+
+  void set_breadcrumbs(int tab) const {
+    if (breadcrumb_slot) {
+      const auto bc = nbase_studio_cli::format_studio_breadcrumbs(tab);
+      ui::set_breadcrumbs(breadcrumb_slot, bc.root_label, bc.section_label, bc.page_label);
     }
   }
 };

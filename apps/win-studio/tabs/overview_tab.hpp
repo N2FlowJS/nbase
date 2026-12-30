@@ -106,14 +106,20 @@ inline void paint_dashboard(State &s, HDC hdc, int total_w) {
                   static_cast<unsigned long long>(st.total_slots));
     ui::draw_progress(hdc, margin + 18, 338, bar_w, 28, clbl, hit_pct, s.theme);
     ui::draw_progress(hdc, margin + 36 + bar_w, 338, bar_w, 28, slbl, slot_pct, s.theme);
+  } else if (cw > 60) {
+    RECT sk2_rc = {margin + 18, 296, total_w - margin - 18, 362};
+    ui::draw_skeleton_lines(hdc, sk2_rc, 2U, s.theme, 14, 10);
   }
 
   /* Card 3: GitHub Release Updates */
   ui::draw_card(hdc, margin, 384, cw, 92, s.theme);
-  if (ok) {
+  RECT arc = {margin, 486, total_w - margin, 544};
+  if (ok && s.overview_loaded) {
     const auto alert = nbase_studio_cli::format_overview_alert(st, g_cached_table_wal_bytes);
-    RECT arc = {margin, 486, total_w - margin, 544};
     ui::draw_alert(hdc, arc, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str(), s.theme);
+  } else if (cw > 40) {
+    RECT sk3_rc = {margin + 12, 494, total_w - margin - 12, 540};
+    ui::draw_skeleton_lines(hdc, sk3_rc, 2U, s.theme, 12, 8);
   }
   if (saved_font) SelectObject(hdc, saved_font);
 }
@@ -128,6 +134,7 @@ inline void refresh(State &s) {
       g_cached_table_wal_bytes = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
       s.header_health = nbase_studio_cli::summarize_header_health_status(
           true, &g_cached_stats, g_cached_table_wal_bytes);
+      s.overview_loaded = true;
     } else {
       g_cached_table_wal_bytes = 0ULL;
       s.header_health = nbase_studio_cli::summarize_header_health_status(false, nullptr, 0ULL);

@@ -1156,6 +1156,69 @@ inline void draw_code_block(
 #endif
 }
 
+inline void draw_skeleton_lines(
+    HDC hdc,
+    const RECT &rc,
+    size_t line_count,
+    const Theme &t,
+    int line_height = 12,
+    int gap = 8) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  nui::win32::draw_skeleton_lines(hdc, rc, line_count, nt, line_height, gap);
+#else
+  if (rc.right <= rc.left || rc.bottom <= rc.top || line_count == 0U) return;
+  const int lh = line_height > 4 ? line_height : 4;
+  const int g = gap >= 0 ? gap : 0;
+  const int total_w = rc.right - rc.left;
+  const size_t count = line_count > 12U ? 12U : line_count;
+  HBRUSH br = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  int y = rc.top;
+  for (size_t i = 0U; i < count; ++i) {
+    if (y + lh > rc.bottom) break;
+    int lw = (count > 1U && i + 1U == count) ? (total_w * 65) / 100 : total_w;
+    if (lw < 1) lw = 1;
+    RECT lrc = {rc.left, y, rc.left + lw, y + lh};
+    FillRect(hdc, &lrc, br);
+    FrameRect(hdc, &lrc, br_bd);
+    y += lh + g;
+  }
+  DeleteObject(br_bd);
+  DeleteObject(br);
+#endif
+}
+
+inline void draw_breadcrumbs(
+    HDC hdc,
+    const RECT &rc,
+    const char *root,
+    const char *section,
+    const char *page,
+    const Theme &t) {
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  const std::wstring w0 = utf8_to_wide_local(root);
+  const std::wstring w1 = utf8_to_wide_local(section);
+  const std::wstring w2 = utf8_to_wide_local(page);
+  const wchar_t *items[3] = {w0.c_str(), w1.c_str(), w2.c_str()};
+  nui::win32::draw_breadcrumbs(hdc, rc, items, 3U, nt);
+#else
+  std::string line = std::string(root ? root : "") + " / " +
+                     (section ? section : "") + " / " +
+                     (page ? page : "");
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  HFONT of = t.font_ui ? reinterpret_cast<HFONT>(SelectObject(hdc, t.font_ui)) : nullptr;
+  COLORREF otx = SetTextColor(hdc, t.muted);
+  RECT trc = rc;
+  DrawTextA(hdc, line.c_str(), -1, &trc,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (of) SelectObject(hdc, of);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

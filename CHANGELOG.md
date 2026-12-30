@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Shared `nui` Studio Breadcrumbs & Overview Loading Skeletons (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `StudioBreadcrumbCopy` and `format_studio_breadcrumbs()` in `apps/studio_cli.hpp` (tested via `test_studio_breadcrumbs()` in `nbase_studio_cli_suite`).
+  - Added `linux_studio::ui::make_skeleton_line()`, `make_skeleton_card()`, `make_breadcrumbs()`, and `set_breadcrumbs()` (`nui::gtk3::*` with GTK fallback), rendering live tab breadcrumbs above the page title and a loading skeleton card in Overview until initial `nbase_stats()` refresh completes.
+  - Added `win_studio::ui::draw_skeleton_lines()` and `draw_breadcrumbs()` (`nui::win32::*` with GDI fallback), drawing live tab breadcrumbs between the page title and engine health dot plus Overview loading skeletons before initial stats load.
 - **Table Collection HTTP Parity (`POST /api/collections/:name/rows/delete` & `POST /api/collections/:name/admin/save`) (`src/http_server.c`, `tools/generate_docs.c`, `docs/generated-http-api.md`, `tests/test_server.c`)**:
   - Extracted shared `handle_table_delete_by_pk()` helper in `src/http_server.c` and added `POST /api/collections/:name/rows/delete` (`{"pk": "..."}` JSON body for keys containing slashes or special characters) plus `POST /api/collections/:name/admin/save` parity (matching vector collections).
   - Updated `tools/generate_docs.c` and regenerated `docs/generated-http-api.md`, verified via `generate_docs --check` and expanded assertions in `tests/test_server.c`.

@@ -77,6 +77,7 @@ inline void switch_tab(int tab) {
   const auto meta = nbase_studio_cli::studio_tab_meta(tab);
   g_state.active_tab = tab;
   gtk_stack_set_visible_child_name(GTK_STACK(g_state.stack), meta.name);
+  g_state.set_breadcrumbs(tab);
   gtk_label_set_text(GTK_LABEL(g_state.lbl_page_title), meta.title);
   gtk_label_set_text(GTK_LABEL(g_state.lbl_page_sub), meta.subtitle);
   ui::set_active_tab(g_state.tab_btns, nbase_studio_cli::studio_tab_count(), tab);
@@ -367,12 +368,15 @@ inline int run(int argc, char **argv) {
   gtk_widget_set_margin_bottom(main_box, 14);
   gtk_box_pack_start(GTK_BOX(root), main_box, TRUE, TRUE, 0);
 
+  g_state.breadcrumb_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_halign(g_state.breadcrumb_slot, GTK_ALIGN_START);
   g_state.lbl_page_title = gtk_label_new("");
   gtk_widget_set_halign(g_state.lbl_page_title, GTK_ALIGN_START);
   ui::add_class(g_state.lbl_page_title, "nb-page-title");
   g_state.lbl_page_sub = gtk_label_new("");
   gtk_widget_set_halign(g_state.lbl_page_sub, GTK_ALIGN_START);
   ui::add_class(g_state.lbl_page_sub, "nb-page-sub");
+  gtk_box_pack_start(GTK_BOX(main_box), g_state.breadcrumb_slot, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_title, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(main_box), g_state.lbl_page_sub, FALSE, FALSE, 0);
 

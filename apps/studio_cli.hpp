@@ -1885,6 +1885,21 @@ inline CurlAccordionCopy format_curl_accordion_copy(bool expanded, bool has_toke
   return out;
 }
 
+struct StudioBreadcrumbCopy {
+  const char *root_label = "nbase Studio";
+  const char *section_label = "Overview";
+  const char *page_label = "Engine Overview & Administration";
+};
+
+inline StudioBreadcrumbCopy format_studio_breadcrumbs(int active_tab) {
+  StudioBreadcrumbCopy out;
+  out.root_label = "nbase Studio";
+  const auto meta = studio_tab_meta(active_tab);
+  out.section_label = meta.label;
+  out.page_label = meta.title;
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
