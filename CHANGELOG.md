@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.35.53] - 2026-12-30
+
 ### Fixed
 - **Safe `file://` URI Data-Directory Opening & Win64 Format Portability in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/components/ui.hpp`, `apps/linux-studio/tabs/config_tab.hpp`, `apps/win-studio/components/ui.hpp`, `apps/win-studio/tabs/config_tab.hpp`, `tests/test_studio_cli.cpp`)**: Added shared `is_existing_dir_path()` and RFC 8089 `path_to_file_uri()` (percent-encoding spaces/`#`/`?` and normalizing Windows drive paths while rejecting control characters and relative URIs) in `apps/studio_cli.hpp`; added `ui::open_dir()` converting verified local directories to `file://` URIs before invoking `nui::gtk3::open_url_safe()` on Linux GTK3 and using verified `"explore"` launches in Win32 `Config`, replaced `%zu` with `%llu` in `win-studio/tabs/config_tab.hpp`, and added `test_dir_and_file_uri_helpers()` in `nbase_studio_cli_suite`.
 - **GitHub Pages `Docs` Workflow Artifact Race Hardening (`.github/workflows/docs.yml`)**: Split `upload-pages-artifact@v3` into a dedicated `build-pages` job before `deploy`, switched `concurrency.cancel-in-progress` to `true`, and scoped the artifact name to `github-pages-${{ github.run_id }}-${{ github.run_attempt }}` to eliminate intermittent `0` / duplicate `github-pages` artifact failures during reruns or back-to-back pushes.
