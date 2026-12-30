@@ -677,7 +677,7 @@ static nbase_status_t rel_load_snapshot(nbase_rel_table_t *tbl) {
   }
   if (hdr.payload_bytes == 0ULL) {
     close(fd);
-    return NBASE_OK;
+    return (hdr.active_rows == 0ULL) ? NBASE_OK : NBASE_ERR_CORRUPT;
   }
   uint8_t *buf = (uint8_t *)malloc((size_t)hdr.payload_bytes);
   if (!buf) {
@@ -921,6 +921,10 @@ nbase_status_t nbase_rel_table_upsert(
   }
   if (eff.inc_count > 0U && !eff.inc_fields) return NBASE_ERR_INVALID_ARG;
   if (now_ms <= 0LL) now_ms = nbase_rel_now_ms();
+  if (now_ms < 0LL) now_ms = 0LL;
+  if (eff.ttl_sec > 0LL && eff.ttl_sec > (INT64_MAX - now_ms) / 1000LL) {
+    return NBASE_ERR_INVALID_ARG;
+  }
 
   pthread_rwlock_wrlock(&tbl->rwlock);
   uint64_t h = rel_hash_pk(pk);

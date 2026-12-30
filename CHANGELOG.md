@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Table Snapshot Consistency, `ttl_sec` Overflow & Query Param Validation (`src/rel_table.c`, `src/http_server.c`, `tests/test_rel_table.c`, `tests/test_server.c`)**:
+  - Updated `rel_load_snapshot()` in `src/rel_table.c` to reject corrupted snapshot headers with `active_rows > 0 && payload_bytes == 0` (`NBASE_ERR_CORRUPT`) instead of opening an empty table, and guarded `nbase_rel_table_upsert()` against 64-bit signed integer overflow when computing `now_ms + ttl_sec * 1000` (`NBASE_ERR_INVALID_ARG`).
+  - Sanitized non-finite `NBASE_META_DOUBLE` values in `meta_json_cb()` (`src/http_server.c`) and validated URL decoding + `NBASE_REL_KEY_MAX` length bounds for `sort_by`/`sort_key` query parameters in `GET /api/collections/:name/rows` (`400 Bad Request`).
+  - Expanded `test_rel_table.c` and `test_server.c` regression coverage (`nbase_suite`).
+
 - **Reliable `nbase-mcp` HTTP Transport & Top-Level JSON-RPC Parsing (`apps/nbase_mcp.c`, `tests/test_nbase_mcp.cmake`)**:
   - Replaced single-shot `send()` calls in `http_call()` with a `send_all()` loop (handling partial writes and POSIX `EINTR`), added header-length overflow checks, added `SO_SNDTIMEO` (plus Windows `SO_RCVTIMEO`/`SO_SNDTIMEO` in ms), handled `EINTR` on `recv()`, and failed explicitly instead of returning truncated JSON when responses exceed the 4 MiB cap or `realloc` fails.
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.

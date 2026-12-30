@@ -682,6 +682,64 @@ static void test_rel_table_init_wal_failure_cleanup(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_ttl_overflow_and_corrupt_empty_snapshot(void) {
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(NULL, &tbl), NBASE_OK);
+
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 1LL;
+
+  nbase_rel_upsert_opts_t opts;
+  memset(&opts, 0, sizeof(opts));
+  opts.ttl_sec = INT64_MAX;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "ovf1", f, 1U, &opts, 1000000LL, NULL), NBASE_ERR_INVALID_ARG);
+  opts.ttl_sec = INT64_MAX / 1000LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "ovf2", f, 1U, &opts, 5000000LL, NULL), NBASE_ERR_INVALID_ARG);
+
+  nbase_rel_table_stats_t st;
+  nbase_rel_table_stats(tbl, 1000000LL, &st);
+  ASSERT_EQ_U64(st.active_rows, 0ULL);
+  nbase_rel_table_close(tbl);
+
+  /* Corrupt snapshot with active_rows > 0 and payload_bytes == 0 must fail with NBASE_ERR_CORRUPT. */
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char snap_path[300];
+  snprintf(snap_path, sizeof(snap_path), "%s/table.nbt", dir);
+
+#pragma pack(push, 1)
+  typedef struct {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t reserved;
+    uint64_t active_rows;
+    uint64_t payload_bytes;
+    uint32_t payload_crc32;
+    uint32_t header_crc32;
+  } bad_snap_hdr_t;
+#pragma pack(pop)
+  bad_snap_hdr_t bad_hdr;
+  memset(&bad_hdr, 0, sizeof(bad_hdr));
+  memcpy(bad_hdr.magic, "NBASETB1", 8U);
+  bad_hdr.version = 1U;
+  bad_hdr.active_rows = 3ULL;
+  bad_hdr.payload_bytes = 0ULL;
+  bad_hdr.header_crc32 = nbase_crc32(&bad_hdr, sizeof(bad_hdr) - sizeof(uint32_t));
+
+  FILE *fp = fopen(snap_path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_EQ_U64(fwrite(&bad_hdr, 1U, sizeof(bad_hdr), fp), (uint64_t)sizeof(bad_hdr));
+  fclose(fp);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(tbl == NULL);
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
@@ -692,4 +750,5 @@ void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_sweep_preserves_rows_on_wal_failure);
   RUN_TEST(test_rel_table_upsert_delete_wal_failure);
   RUN_TEST(test_rel_table_init_wal_failure_cleanup);
+  RUN_TEST(test_rel_table_ttl_overflow_and_corrupt_empty_snapshot);
 }

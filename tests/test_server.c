@@ -4631,6 +4631,26 @@ static void test_http_server_table_collections(void) {
   ASSERT_EQ_I64(r.status, 400);
   free(r.body);
 
+  ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/upsert", NULL,
+                       "{\"pk\":\"ovf_ttl\",\"ttl_sec\":9223372036854775807,\"fields\":{\"hits\":1}}", &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  ASSERT_TRUE(http_req(port, "GET", "/api/collections/kv_state/rows?sort_by=%ZZ", NULL, NULL, &r));
+  ASSERT_EQ_I64(r.status, 400);
+  free(r.body);
+
+  {
+    char long_url[400];
+    char long_key[270];
+    memset(long_key, 'k', 260U);
+    long_key[260] = '\0';
+    snprintf(long_url, sizeof(long_url), "/api/collections/kv_state/rows?sort_by=%s", long_key);
+    ASSERT_TRUE(http_req(port, "GET", long_url, NULL, NULL, &r));
+    ASSERT_EQ_I64(r.status, 400);
+    free(r.body);
+  }
+
   ASSERT_TRUE(http_req(port, "POST", "/api/collections/kv_state/rows/delete", NULL, "{\"pk\":\"ns/item/1\"}", &r));
   ASSERT_EQ_I64(r.status, 200);
   ASSERT_TRUE(r.body && strstr(r.body, "\"deleted\":true") != NULL);

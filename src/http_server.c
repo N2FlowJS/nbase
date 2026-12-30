@@ -817,7 +817,7 @@ static bool meta_json_cb(const char *key, const nbase_meta_value_t *val, void *r
       nbase_sbuf_appendf(ctx->sb, "%lld", (long long)val->as.i64);
       break;
     case NBASE_META_DOUBLE:
-      nbase_sbuf_appendf(ctx->sb, "%.17g", val->as.f64);
+      nbase_sbuf_appendf(ctx->sb, "%.17g", isfinite(val->as.f64) ? val->as.f64 : 0.0);
       break;
     case NBASE_META_BOOL:
       nbase_sbuf_append(ctx->sb, val->as.b ? "true" : "false");
@@ -1141,6 +1141,7 @@ static void send_table_rows_response(
 static void handle_table_list_rows(const http_conn_t *c, nbase_rel_table_t *tbl, const char *query_str) {
   uint32_t limit = 50U;
   uint32_t offset = 0U;
+  char sort_raw[NBASE_REL_KEY_MAX * 3U + 2U];
   char sort_key_buf[NBASE_REL_KEY_MAX];
   const char *sort_key = NULL;
   char pbuf[64];
@@ -1161,9 +1162,14 @@ static void handle_table_list_rows(const http_conn_t *c, nbase_rel_table_t *tbl,
     }
     offset = (uint32_t)ov;
   }
-  if (query_param_get(query_str, "sort_by", sort_key_buf, sizeof(sort_key_buf)) ||
-      query_param_get(query_str, "sort_key", sort_key_buf, sizeof(sort_key_buf))) {
-    if (sort_key_buf[0] != '\0') {
+  if (query_param_get(query_str, "sort_by", sort_raw, sizeof(sort_raw)) ||
+      query_param_get(query_str, "sort_key", sort_raw, sizeof(sort_raw))) {
+    if (sort_raw[0] != '\0') {
+      if (strlen(sort_raw) >= sizeof(sort_raw) - 1U ||
+          !url_decode_segment(sort_raw, sort_key_buf, sizeof(sort_key_buf))) {
+        send_error_json(c, 400, "invalid sort_by");
+        return;
+      }
       sort_key = sort_key_buf;
     }
   }
