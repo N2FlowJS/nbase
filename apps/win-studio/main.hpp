@@ -182,6 +182,20 @@ inline void paint_main(HWND hwnd) {
     if (cw > 24) {
       ui::draw_toolbar(hdc, 28, 488, cw - 12, 54, g_state.theme);
     }
+    if (cw > 20 && cli.bottom > 620) {
+      RECT acc_rc = {22, 554, 22 + cw, 582};
+      char tok[256] = {0};
+      if (g_state.cfg_token_edit) {
+        GetWindowTextA(g_state.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
+      }
+      const auto ac = nbase_studio_cli::format_curl_accordion_copy(g_state.cfg_curl_expanded, tok[0] != '\0');
+      ui::draw_accordion_header(hdc, acc_rc, ac.title, g_state.cfg_curl_expanded, g_state.theme, ac.summary);
+      if (g_state.cfg_curl_expanded && cli.bottom > 654) {
+        RECT code_rc = {22, 586, 22 + cw, cli.bottom - 38};
+        const std::string cmd = nbase_studio_cli::build_curl_quickstart(g_state.url, tok);
+        ui::draw_code_block(hdc, code_rc, nullptr, cmd.c_str(), g_state.theme);
+      }
+    }
   }
 
   RECT ftr = {0, cli.bottom - 30, cli.right, cli.bottom};
@@ -348,6 +362,18 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     g_state.col_visible_count, g_state.col_counts.all, g_state.col_filter).c_str());
             return 0;
           }
+        }
+      }
+      if (g_state.active_tab == 4) {
+        RECT cli;
+        GetClientRect(hwnd, &cli);
+        const int cw = (cli.right > 44) ? (cli.right - 44) : 100;
+        if (cw > 20 && cli.bottom > 620 &&
+            mx >= 22 && mx <= 22 + cw && my >= 554 && my <= 582) {
+          g_state.cfg_curl_expanded = !g_state.cfg_curl_expanded;
+          g_state.set_status(g_state.cfg_curl_expanded ? "Expanded cURL Quickstart." : "Collapsed cURL Quickstart.");
+          InvalidateRect(hwnd, nullptr, TRUE);
+          return 0;
         }
       }
 #ifdef NBASE_HAS_NUI
@@ -702,7 +728,7 @@ inline int run(HINSTANCE hInst, int nCmdShow) {
   wc.lpszClassName = "NBaseStudioNativeWnd";
   RegisterClassExA(&wc);
 
-  const int W = 920, H = 626;
+  const int W = 920, H = 700;
   int sx = (GetSystemMetrics(SM_CXSCREEN) - W) / 2;
   int sy = (GetSystemMetrics(SM_CYSCREEN) - H) / 2;
   char title[128];

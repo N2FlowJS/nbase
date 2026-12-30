@@ -919,6 +919,18 @@ static void test_header_health_status() {
   CHECK(std::strcmp(err_st.tone, "err") == 0);
 }
 
+static void test_curl_accordion_copy() {
+  using nbase_studio_cli::format_curl_accordion_copy;
+
+  const auto a1 = format_curl_accordion_copy(true, false);
+  CHECK(std::strcmp(a1.title, "cURL Quickstart") == 0);
+  CHECK(std::strcmp(a1.gtk_title, "cURL Quickstart (HTTP /api/health)") == 0);
+  CHECK(std::strcmp(a1.summary, "Open Access | Open") == 0);
+
+  const auto a2 = format_curl_accordion_copy(false, true);
+  CHECK(std::strcmp(a2.summary, "Bearer | Closed") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -945,6 +957,7 @@ int main() {
   test_studio_search_input_helpers();
   test_collection_filter_helpers();
   test_header_health_status();
+  test_curl_accordion_copy();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

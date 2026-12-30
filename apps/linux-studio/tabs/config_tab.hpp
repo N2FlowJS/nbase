@@ -232,14 +232,26 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(tok_row), btn_gen, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(tok_row), btn_cp, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card1), tok_row, FALSE, FALSE, 0);
-  gtk_box_pack_start(
-      GTK_BOX(card1),
-      ui::make_code_block(
-          "cURL Quickstart",
-          nbase_studio_cli::build_curl_quickstart(s.url, s.api_token).c_str(),
-          nullptr,
-          &s.cfg_curl_tv),
-      FALSE, FALSE, 0);
+  GtkWidget *curl_block = ui::make_code_block(
+      "cURL Quickstart",
+      nbase_studio_cli::build_curl_quickstart(s.url, s.api_token).c_str(),
+      nullptr,
+      &s.cfg_curl_tv);
+  GtkWidget *curl_acc = ui::make_accordion(
+      nbase_studio_cli::format_curl_accordion_copy(true, !s.api_token.empty()).gtk_title,
+      curl_block,
+      true);
+  g_signal_connect(
+      curl_acc,
+      "notify::expanded",
+      G_CALLBACK(+[](GObject *obj, GParamSpec *, gpointer data) {
+        auto *st = static_cast<State *>(data);
+        if (!st || !obj) return;
+        const bool exp = gtk_expander_get_expanded(GTK_EXPANDER(obj)) != FALSE;
+        st->set_status(exp ? "Expanded cURL Quickstart." : "Collapsed cURL Quickstart.", "neutral");
+      }),
+      &s);
+  gtk_box_pack_start(GTK_BOX(card1), curl_acc, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(page), card1, FALSE, FALSE, 0);
 
   /* Card 2: Embedding Models */

@@ -161,6 +161,7 @@ struct State {
   HWND cfg_show_btn = nullptr;
   HWND cfg_url_edit = nullptr;
   HWND cfg_data_edit = nullptr;
+  bool cfg_curl_expanded = true;
 
   void set_status(const char *msg, const char *tone = "neutral") const {
     if (msg) status_text = msg;

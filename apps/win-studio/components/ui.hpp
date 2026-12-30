@@ -1086,6 +1086,76 @@ inline void draw_status_dot(
 #endif
 }
 
+inline void draw_accordion_header(
+    HDC hdc,
+    const RECT &rc,
+    const char *title,
+    bool expanded,
+    const Theme &t,
+    const char *summary = nullptr) {
+  if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  const std::wstring wtitle = utf8_to_wide_local(title);
+  const std::wstring wsum = utf8_to_wide_local(summary);
+  nui::win32::draw_accordion_header(
+      hdc, rc, wtitle.c_str(), expanded, nt, wsum.empty() ? nullptr : wsum.c_str());
+#else
+  (void)summary;
+  HBRUSH br = CreateSolidBrush(t.surface_muted);
+  HPEN pen = CreatePen(PS_SOLID, 1, t.border);
+  HGDIOBJ obr = SelectObject(hdc, br);
+  HGDIOBJ op = SelectObject(hdc, pen);
+  RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 6, 6);
+  SelectObject(hdc, op);
+  SelectObject(hdc, obr);
+  DeleteObject(pen);
+  DeleteObject(br);
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  HFONT of = t.font_bold ? reinterpret_cast<HFONT>(SelectObject(hdc, t.font_bold)) : nullptr;
+  COLORREF otx = SetTextColor(hdc, t.text);
+  std::string txt = std::string(expanded ? "v  " : ">  ") + (title ? title : "");
+  RECT trc = {rc.left + 10, rc.top, rc.right - 10, rc.bottom};
+  DrawTextA(hdc, txt.c_str(), -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (of) SelectObject(hdc, of);
+#endif
+}
+
+inline void draw_code_block(
+    HDC hdc,
+    const RECT &rc,
+    const char *title,
+    const char *code,
+    const Theme &t) {
+  if (rc.right <= rc.left || rc.bottom <= rc.top) return;
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  const std::wstring wtitle = utf8_to_wide_local(title);
+  const std::wstring wcode = utf8_to_wide_local(code);
+  nui::win32::draw_code_block(hdc, rc, wtitle.empty() ? nullptr : wtitle.c_str(), wcode.c_str(), nt);
+#else
+  (void)title;
+  HBRUSH br = CreateSolidBrush(t.surface_muted);
+  HBRUSH br_bd = CreateSolidBrush(t.border);
+  FillRect(hdc, &rc, br);
+  FrameRect(hdc, &rc, br_bd);
+  DeleteObject(br_bd);
+  DeleteObject(br);
+  if (code && code[0] != '\0') {
+    const int obk = SetBkMode(hdc, TRANSPARENT);
+    HFONT of = t.font_mono ? reinterpret_cast<HFONT>(SelectObject(hdc, t.font_mono)) : nullptr;
+    COLORREF otx = SetTextColor(hdc, t.text);
+    RECT crc = {rc.left + 10, rc.top + 6, rc.right - 10, rc.bottom - 6};
+    DrawTextA(hdc, code, -1, &crc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    SetBkMode(hdc, obk);
+    SetTextColor(hdc, otx);
+    if (of) SelectObject(hdc, of);
+  }
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

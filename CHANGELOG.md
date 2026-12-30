@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Shared `nui` Collapsible Accordion `cURL Quickstart` Section in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**: Added `CurlAccordionCopy` and `format_curl_accordion_copy()` in `apps/studio_cli.hpp` (tested in `nbase_studio_cli_suite`); added `linux_studio::ui::make_accordion()` (`nui::gtk3::make_accordion()` with `gtk_expander_new()` fallback) wrapping the Configuration `cURL Quickstart` block with expand/collapse toast feedback; added `win_studio::ui::draw_accordion_header()` & `win_studio::ui::draw_code_block()` (`nui::win32::draw_accordion_header()` / `draw_code_block()` with GDI fallback, `700px` default height) and click hit-testing in `WM_LBUTTONDOWN` to toggle the live `cURL Quickstart` preview on Win32 Configuration.
+
 ## [1.35.54] - 2026-12-30
 
 ### Fixed

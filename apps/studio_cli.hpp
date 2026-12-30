@@ -1867,6 +1867,24 @@ inline std::string format_search_mmr_toggle_status(bool enabled) {
              : std::string("MMR diversity rerank OFF (standard relevance ranking).");
 }
 
+struct CurlAccordionCopy {
+  const char *title = "cURL Quickstart";
+  const char *gtk_title = "cURL Quickstart (HTTP /api/health)";
+  const char *summary = "Open";
+};
+
+inline CurlAccordionCopy format_curl_accordion_copy(bool expanded, bool has_token) {
+  CurlAccordionCopy out;
+  out.title = "cURL Quickstart";
+  out.gtk_title = "cURL Quickstart (HTTP /api/health)";
+  if (has_token) {
+    out.summary = expanded ? "Bearer | Open" : "Bearer | Closed";
+  } else {
+    out.summary = expanded ? "Open Access | Open" : "Open Access | Closed";
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
