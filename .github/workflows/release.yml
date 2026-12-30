@@ -65,6 +65,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Checkout shared nui headers
+        uses: actions/checkout@v4
+        with:
+          repository: N2FlowJS/nui
+          path: nui
+
       - name: Install NSIS and vcpkg pthreads
         shell: pwsh
         run: |
@@ -80,7 +86,8 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-windows-static `
             -DCMAKE_BUILD_TYPE=Release `
             -DNBASE_BUILD_TESTS=OFF `
-            -DNBASE_BUILD_BENCH=OFF
+            -DNBASE_BUILD_BENCH=OFF `
+            "-DNBASE_NUI_INCLUDE_DIR=$PWD\nui\include"
 
       - name: Build Windows x64 (MSVC)
         shell: pwsh
@@ -115,10 +122,16 @@ jobs:
         shell: pwsh
         run: |
           $ver = "$env:GITHUB_REF_NAME" -replace '^v',''
-          if ($ver -eq "main" -or -not $ver) { $ver = "1.35.53" }
+          if ($ver -eq "main" -or -not $ver) { $ver = "1.35.54" }
           Compress-Archive -Path win64-stage\* -DestinationPath "dist-win64\nbase-$ver-Windows-x86_64.zip" -Force
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
           & $makensis "/DVERSION=$ver" "/DSTAGEDIR=$(pwd)\win64-stage" "/DOUTFILE=$(pwd)\dist-win64\nbase-$ver-Windows-x86_64-setup.exe" packaging\windows\nbase.nsi
+          foreach ($pe in @("win64-stage\bin\nbased.exe", "win64-stage\bin\nbase-cli.exe", "win64-stage\bin\nbase-mcp.exe", "win64-stage\bin\nbase-studio.exe", "dist-win64\nbase-$ver-Windows-x86_64-setup.exe")) {
+            $vi = (Get-Item $pe).VersionInfo
+            if ($vi.CompanyName -ne "N2FlowJS" -or -not $vi.ProductVersion -or -not $vi.LegalCopyright) {
+              throw "PE VERSIONINFO missing/invalid on $pe (Company=$($vi.CompanyName), ProductVersion=$($vi.ProductVersion))"
+            }
+          }
           Get-ChildItem dist-win64
 
       - uses: actions/upload-artifact@v4
@@ -172,8 +185,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name == 'main' && 'v1.35.53' || github.ref_name }}
-          name: ${{ github.ref_name == 'main' && 'nbase v1.35.53 (Trial)' || format('nbase {0}', github.ref_name) }}
+          tag_name: ${{ github.ref_name == 'main' && 'v1.35.54' || github.ref_name }}
+          name: ${{ github.ref_name == 'main' && 'nbase v1.35.54 (Trial)' || format('nbase {0}', github.ref_name) }}
           prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || contains(github.ref_name, '-') }}
           generate_release_notes: true
           files: |

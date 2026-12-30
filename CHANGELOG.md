@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.35.54] - 2026-12-30
+
 ### Fixed
 - **Non-Hanging VS Code Extension Updater & Extension Status Card (`editors/vscode/extension.js`, `.github/workflows/release.yml`, `tests/test_vscode_extension.js`)**: Moved the post-install `"Reload Window"` prompt outside `vscode.window.withProgress()` so the `Updating nbase-copilot` notification closes immediately after installation; added `AbortController` timeouts, `cancellable: true` progress, HTTP `res.ok` / `https://` checks, temporary `.vsix` cleanup, and single-flight locking; ensured user-clicked `"Install Update"` errors from startup checks surface cleanly instead of being suppressed; added an **Extension Update** status card inside the `nbase` sidebar panel; synchronized `.vsix` packaging version from `project.conf` in `release.yml`; and added `nbase_vscode_ext` CTest coverage.
 

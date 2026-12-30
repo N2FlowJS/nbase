@@ -14,7 +14,7 @@ All functions in [`include/nbase.h`](../include/nbase.h) return `nbase_status_t`
 
 ## Version, Diagnostics & Distance
 
-- `const char *nbase_version(void);` -> `"1.35.53"`
+- `const char *nbase_version(void);` -> `"1.35.54"`
 - `void nbase_set_startup_stage_cb(void (*cb)(const char *stage, void *ctx), void *ctx);` — registers a callback invoked with startup/WAL-replay stage messages during DB open.
 - `const char *nbase_strerror(nbase_status_t status);`
 - `const char *nbase_simd_backend(void);` -> `"avx2+fma"`, `"neon"`, or `"scalar"`

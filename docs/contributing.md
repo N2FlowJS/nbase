@@ -1,6 +1,6 @@
 # Developer & Contributor Architecture Guide
 
-See the top-level [CONTRIBUTING.md](../CONTRIBUTING.md) for quick commands and PR workflow. This guide details internal module conventions in `nbase v1.35.53`.
+See the top-level [CONTRIBUTING.md](../CONTRIBUTING.md) for quick commands and PR workflow. This guide details internal module conventions in `nbase v1.35.54`.
 
 ## Source Architecture
 

@@ -110,7 +110,7 @@ fi
 ```bash
 # Health check & SIMD backend
 curl -s http://<DEVICE_IP>:1307/health
-# -> {"status":"ok","version":"1.35.53","simd":"neon"}
+# -> {"status":"ok","version":"1.35.54","simd":"neon"}
 
 # Memory & HNSW stats
 curl -s http://<DEVICE_IP>:1307/stats
