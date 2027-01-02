@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` `CopyButton` Integration in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `format_copy_button_label()` in `apps/studio_cli.hpp` (tested via `test_format_copy_button_label()` in `nbase_studio_cli_suite`) unifying idle/copied button labels across Linux and Win32 Studios.
+  - Added `linux_studio::ui::make_copy_button()` and `ui::set_copy_button_text()` (`nui::gtk3::make_copy_button()` with GTK clipboard/timer fallback and destroy-time timer cleanup), wired into `show_info_dialog()` and Config tab buttons (`Copy cURL`, `Copy`, `Copy URL`) with live token/cURL text sync inside `refresh_curl_preview()`.
+  - Added `win_studio::ui::draw_copy_button()` (`nui::win32::draw_copy_button()` with pure-GDI `RoundRect` fallback) for `ID_BTN_CFG_COPY_CURL`, `ID_BTN_CFG_COPY_TOK`, and `ID_BTN_CFG_COPY_URL` driven by a `1500ms` confirmation timer (`ID_TIMER_COPY_FEEDBACK`).
+
 - **Shared `nui` Keyboard Shortcut (`Kbd`) Hints & Accelerators in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioShortcutAction`, `StudioShortcutHint`, `studio_shortcut_hints()`, `resolve_studio_shortcut()`, and `shortcut_target_tab()` in `apps/studio_cli.hpp` (tested via `test_studio_shortcuts()` in `nbase_studio_cli_suite`) supporting `Ctrl+1..5` (switch tabs), `Ctrl+R` / `F5` (refresh active tab), `Ctrl+F` (jump to Search tab and focus query input), and `Ctrl+D` (toggle Light/Dark theme).
   - Added `linux_studio::ui::make_kbd_group()` (`nui::gtk3::make_kbd_group()` with GTK label fallback), `refresh_active_tab()`, right-aligned shortcut hints on the breadcrumb row, and `"key-press-event"` handling in `apps/linux-studio/main.hpp`.

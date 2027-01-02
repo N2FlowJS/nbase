@@ -638,6 +638,71 @@ inline void copy_to_clipboard(const std::string &text) {
   }
 }
 
+inline void set_copy_button_text(GtkWidget *btn, const char *text_to_copy) {
+  if (!btn) return;
+  g_object_set_data_full(
+      G_OBJECT(btn),
+      "nui-copy-text",
+      g_strdup(text_to_copy ? text_to_copy : ""),
+      g_free);
+}
+
+inline GtkWidget *make_copy_button(
+    const char *text_to_copy,
+    const char *label = "Copy",
+    const char *copied_label = "Copied!") {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_copy_button(text_to_copy, label, copied_label);
+#else
+  const char *lbl = (label && label[0] != '\0') ? label : "Copy";
+  const char *clbl = (copied_label && copied_label[0] != '\0') ? copied_label : "Copied!";
+  GtkWidget *btn = gtk_button_new_with_label(lbl);
+  gtk_style_context_add_class(gtk_widget_get_style_context(btn), "nui-btn");
+  gtk_style_context_add_class(gtk_widget_get_style_context(btn), "nui-copy-btn");
+  set_copy_button_text(btn, text_to_copy);
+  g_object_set_data_full(G_OBJECT(btn), "nui-copy-label", g_strdup(lbl), g_free);
+  g_object_set_data_full(G_OBJECT(btn), "nui-copy-copied-label", g_strdup(clbl), g_free);
+  g_signal_connect(
+      btn,
+      "clicked",
+      G_CALLBACK(+[](GtkButton *b, gpointer) {
+        if (!b) return;
+        const char *txt = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "nui-copy-text"));
+        const char *cl = static_cast<const char *>(g_object_get_data(G_OBJECT(b), "nui-copy-copied-label"));
+        if (txt) copy_to_clipboard(txt);
+        gtk_button_set_label(b, (cl && cl[0] != '\0') ? cl : "Copied!");
+        gtk_style_context_add_class(gtk_widget_get_style_context(GTK_WIDGET(b)), "nui-copy-btn-copied");
+        guint old_tid = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(b), "nui-copy-timer"));
+        if (old_tid != 0U) g_source_remove(old_tid);
+        guint tid = g_timeout_add(
+            1500U,
+            +[](gpointer data) -> gboolean {
+              GtkWidget *w = GTK_WIDGET(data);
+              const char *il = static_cast<const char *>(g_object_get_data(G_OBJECT(w), "nui-copy-label"));
+              gtk_button_set_label(GTK_BUTTON(w), (il && il[0] != '\0') ? il : "Copy");
+              gtk_style_context_remove_class(gtk_widget_get_style_context(w), "nui-copy-btn-copied");
+              g_object_set_data(G_OBJECT(w), "nui-copy-timer", GUINT_TO_POINTER(0U));
+              return G_SOURCE_REMOVE;
+            },
+            b);
+        g_object_set_data(G_OBJECT(b), "nui-copy-timer", GUINT_TO_POINTER(tid));
+      }),
+      nullptr);
+  g_signal_connect(
+      btn,
+      "destroy",
+      G_CALLBACK(+[](GtkWidget *w, gpointer) {
+        guint tid = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(w), "nui-copy-timer"));
+        if (tid != 0U) {
+          g_source_remove(tid);
+          g_object_set_data(G_OBJECT(w), "nui-copy-timer", GUINT_TO_POINTER(0U));
+        }
+      }),
+      nullptr);
+  return btn;
+#endif
+}
+
 inline void on_dialog_copy_code(GtkButton *btn, gpointer) {
   const char *txt = btn ? static_cast<const char *>(g_object_get_data(G_OBJECT(btn), "nbase-copy-text")) : nullptr;
   if (txt) {
@@ -699,9 +764,7 @@ inline void show_info_dialog(GtkWidget *parent, const char *title, const std::st
   GtkWidget *scroll = gtk_scrolled_window_new(nullptr, nullptr);
   gtk_widget_set_hexpand(scroll, TRUE);
   gtk_widget_set_vexpand(scroll, TRUE);
-  GtkWidget *copy_btn = make_button("Copy");
-  g_object_set_data_full(G_OBJECT(copy_btn), "nbase-copy-text", g_strdup(body.c_str()), g_free);
-  g_signal_connect(copy_btn, "clicked", G_CALLBACK(on_dialog_copy_code), nullptr);
+  GtkWidget *copy_btn = make_copy_button(body.c_str(), "Copy", "Copied!");
   gtk_container_add(GTK_CONTAINER(scroll), make_code_block(title, body.c_str(), copy_btn));
   gtk_box_pack_start(GTK_BOX(content), scroll, TRUE, TRUE, 6);
   gtk_widget_show_all(dlg);

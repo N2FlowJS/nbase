@@ -99,6 +99,14 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       char tok[256] = {0};
       GetWindowTextA(s.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
       ui::copy_to_clipboard(hwnd, nbase_studio_cli::build_curl_quickstart(s.url, tok).c_str());
+      const int prev_id = s.cfg_copied_btn_id;
+      s.cfg_copied_btn_id = ID_BTN_CFG_COPY_CURL;
+      SetTimer(hwnd, ID_TIMER_COPY_FEEDBACK, 1500, nullptr);
+      if (prev_id > 0 && prev_id != s.cfg_copied_btn_id) {
+        HWND prev_btn = GetDlgItem(hwnd, prev_id);
+        if (prev_btn) InvalidateRect(prev_btn, nullptr, FALSE);
+      }
+      if (HWND btn = GetDlgItem(hwnd, ID_BTN_CFG_COPY_CURL)) InvalidateRect(btn, nullptr, FALSE);
       s.set_status("Copied cURL command to clipboard.", "ok");
       return true;
     }
@@ -120,13 +128,30 @@ inline bool handle_command(State &s, HWND hwnd, int id, int notify_code) {
       char tok[256] = {0};
       GetWindowTextA(s.cfg_token_edit, tok, static_cast<int>(sizeof(tok)));
       ui::copy_to_clipboard(hwnd, tok);
+      const int prev_id = s.cfg_copied_btn_id;
+      s.cfg_copied_btn_id = ID_BTN_CFG_COPY_TOK;
+      SetTimer(hwnd, ID_TIMER_COPY_FEEDBACK, 1500, nullptr);
+      if (prev_id > 0 && prev_id != s.cfg_copied_btn_id) {
+        HWND prev_btn = GetDlgItem(hwnd, prev_id);
+        if (prev_btn) InvalidateRect(prev_btn, nullptr, FALSE);
+      }
+      if (HWND btn = GetDlgItem(hwnd, ID_BTN_CFG_COPY_TOK)) InvalidateRect(btn, nullptr, FALSE);
       s.set_status("Copied API token to clipboard.", "ok");
       return true;
     }
-    case ID_BTN_CFG_COPY_URL:
+    case ID_BTN_CFG_COPY_URL: {
       ui::copy_to_clipboard(hwnd, s.url);
+      const int prev_id = s.cfg_copied_btn_id;
+      s.cfg_copied_btn_id = ID_BTN_CFG_COPY_URL;
+      SetTimer(hwnd, ID_TIMER_COPY_FEEDBACK, 1500, nullptr);
+      if (prev_id > 0 && prev_id != s.cfg_copied_btn_id) {
+        HWND prev_btn = GetDlgItem(hwnd, prev_id);
+        if (prev_btn) InvalidateRect(prev_btn, nullptr, FALSE);
+      }
+      if (HWND btn = GetDlgItem(hwnd, ID_BTN_CFG_COPY_URL)) InvalidateRect(btn, nullptr, FALSE);
       s.set_status("Copied local endpoint URL to clipboard.", "ok");
       return true;
+    }
     case ID_BTN_CFG_OPEN_DATA:
       if (ui::open_dir(hwnd, s.data_dir.c_str())) {
         s.set_status("Opened data directory in Explorer.");

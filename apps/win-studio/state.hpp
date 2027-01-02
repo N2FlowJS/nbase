@@ -69,7 +69,8 @@ enum ControlId {
   ID_BTN_VEC_COPY = 165,
   ID_VEC_LIST = 166,
   ID_TIMER_STATS = 201,
-  ID_TIMER_SPINNER = 202
+  ID_TIMER_SPINNER = 202,
+  ID_TIMER_COPY_FEEDBACK = 203
 };
 
 struct SearchResultItem {
@@ -95,6 +96,7 @@ struct State {
   nbase_update_info_t pending_update = {};
   bool has_update_info = false;
   bool show_token = false;
+  int cfg_copied_btn_id = 0;
   int active_tab = 0;
 
   ui::Theme theme;

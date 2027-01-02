@@ -42,10 +42,17 @@ inline void refresh_emb_combos(State &s) {
 }
 
 inline void refresh_curl_preview(State &s) {
-  if (!s.cfg_curl_tv) return;
   const char *tok = s.cfg_token_entry ? gtk_entry_get_text(GTK_ENTRY(s.cfg_token_entry)) : "";
   const std::string cmd = nbase_studio_cli::build_curl_quickstart(s.url, tok ? tok : "");
-  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.cfg_curl_tv)), cmd.c_str(), -1);
+  if (s.cfg_curl_tv) {
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(s.cfg_curl_tv)), cmd.c_str(), -1);
+  }
+  if (s.cfg_copy_curl_btn) {
+    ui::set_copy_button_text(s.cfg_copy_curl_btn, cmd.c_str());
+  }
+  if (s.cfg_copy_tok_btn) {
+    ui::set_copy_button_text(s.cfg_copy_tok_btn, tok ? tok : "");
+  }
 }
 
 inline void on_token_changed(GtkEditable *, gpointer data) {
@@ -70,16 +77,12 @@ inline void on_generate(GtkWidget *, gpointer data) {
 
 inline void on_copy_token(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  const char *tok = gtk_entry_get_text(GTK_ENTRY(s->cfg_token_entry));
-  ui::copy_to_clipboard(tok ? tok : "");
-  s->set_status("Copied API token to clipboard.", "ok");
+  if (s) s->set_status("Copied API token to clipboard.", "ok");
 }
 
 inline void on_copy_curl(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  const char *tok = gtk_entry_get_text(GTK_ENTRY(s->cfg_token_entry));
-  ui::copy_to_clipboard(nbase_studio_cli::build_curl_quickstart(s->url, tok ? tok : ""));
-  s->set_status("Copied cURL command to clipboard.", "ok");
+  if (s) s->set_status("Copied cURL command to clipboard.", "ok");
 }
 
 inline void on_save_env(GtkWidget *, gpointer data) {
@@ -88,8 +91,7 @@ inline void on_save_env(GtkWidget *, gpointer data) {
 
 inline void on_copy_url(GtkWidget *, gpointer data) {
   auto *s = static_cast<State *>(data);
-  ui::copy_to_clipboard(s->url);
-  s->set_status("Copied local endpoint URL to clipboard.", "ok");
+  if (s) s->set_status("Copied local endpoint URL to clipboard.", "ok");
 }
 
 inline void on_open_data(GtkWidget *, gpointer data) {
@@ -210,7 +212,9 @@ inline GtkWidget *build(State &s) {
 
   /* Card 1: Token & Secret */
   GtkWidget *t_actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-  GtkWidget *btn_curl = ui::make_button("Copy cURL");
+  const std::string init_curl = nbase_studio_cli::build_curl_quickstart(s.url, s.api_token);
+  GtkWidget *btn_curl = ui::make_copy_button(init_curl.c_str(), "Copy cURL", "Copied!");
+  s.cfg_copy_curl_btn = btn_curl;
   GtkWidget *btn_save = ui::make_button("Save .env", true);
   g_signal_connect(btn_curl, "clicked", G_CALLBACK(on_copy_curl), &s);
   g_signal_connect(btn_save, "clicked", G_CALLBACK(on_save_env), &s);
@@ -222,7 +226,8 @@ inline GtkWidget *build(State &s) {
   s.cfg_token_entry = ui::make_input("NBASE_API_KEY (Bearer Token)", nullptr, true, true, true);
   s.cfg_show_btn = ui::make_button("Show");
   GtkWidget *btn_gen = ui::make_button("Generate");
-  GtkWidget *btn_cp = ui::make_button("Copy");
+  GtkWidget *btn_cp = ui::make_copy_button(s.api_token.c_str(), "Copy", "Copied!");
+  s.cfg_copy_tok_btn = btn_cp;
   g_signal_connect(s.cfg_token_entry, "changed", G_CALLBACK(on_token_changed), &s);
   g_signal_connect(s.cfg_show_btn, "clicked", G_CALLBACK(on_toggle_show), &s);
   g_signal_connect(btn_gen, "clicked", G_CALLBACK(on_generate), &s);
@@ -296,7 +301,7 @@ inline GtkWidget *build(State &s) {
   GtkWidget *card2 = ui::make_card("SERVER & STORAGE");
   GtkWidget *u_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   s.cfg_url_entry = ui::make_input(nullptr, s.url.c_str(), false, false, true);
-  GtkWidget *btn_cpu = ui::make_button("Copy URL");
+  GtkWidget *btn_cpu = ui::make_copy_button(s.url.c_str(), "Copy URL", "Copied!");
   g_signal_connect(btn_cpu, "clicked", G_CALLBACK(on_copy_url), &s);
   gtk_box_pack_start(GTK_BOX(u_row), s.cfg_url_entry, TRUE, TRUE, 0);
   gtk_box_pack_start(GTK_BOX(u_row), btn_cpu, FALSE, FALSE, 0);

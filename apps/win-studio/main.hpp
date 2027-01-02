@@ -356,6 +356,22 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
             g_state.theme, (dis->itemState & ODS_DISABLED) != 0);
         return TRUE;
       }
+      if (dis->CtlID == ID_BTN_CFG_COPY_CURL ||
+          dis->CtlID == ID_BTN_CFG_COPY_TOK ||
+          dis->CtlID == ID_BTN_CFG_COPY_URL) {
+        const bool copied = (static_cast<int>(dis->CtlID) == g_state.cfg_copied_btn_id);
+        const char *idle = (dis->CtlID == ID_BTN_CFG_COPY_CURL) ? "Copy cURL"
+                         : ((dis->CtlID == ID_BTN_CFG_COPY_URL) ? "Copy URL" : "Copy");
+        const char *lbl = nbase_studio_cli::format_copy_button_label(idle, copied);
+        ui::draw_copy_button(
+            dis->hDC,
+            dis->rcItem,
+            lbl,
+            copied,
+            g_state.theme,
+            (dis->itemState & ODS_DISABLED) != 0);
+        return TRUE;
+      }
       const bool is_tab = (dis->CtlID >= ID_TAB_0 && dis->CtlID <= ID_TAB_4);
       if (is_tab) {
         ui::draw_tab_button(dis, static_cast<int>(dis->CtlID - ID_TAB_0) == g_state.active_tab, g_state.theme);
@@ -428,6 +444,14 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
           }
         } else {
           KillTimer(hwnd, ID_TIMER_SPINNER);
+        }
+      } else if (wParam == ID_TIMER_COPY_FEEDBACK) {
+        const int prev_id = g_state.cfg_copied_btn_id;
+        g_state.cfg_copied_btn_id = 0;
+        KillTimer(hwnd, ID_TIMER_COPY_FEEDBACK);
+        if (prev_id > 0) {
+          HWND prev_btn = GetDlgItem(hwnd, prev_id);
+          if (prev_btn) InvalidateRect(prev_btn, nullptr, FALSE);
         }
       }
       return 0;
@@ -511,6 +535,7 @@ inline LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
     case WM_DESTROY:
       KillTimer(hwnd, ID_TIMER_STATS);
       KillTimer(hwnd, ID_TIMER_SPINNER);
+      KillTimer(hwnd, ID_TIMER_COPY_FEEDBACK);
       PostQuitMessage(0);
       return 0;
   }

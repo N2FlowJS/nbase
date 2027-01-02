@@ -1031,6 +1031,17 @@ static void test_studio_shortcuts() {
   CHECK(shortcut_target_tab(StudioShortcutAction::REFRESH) == -1);
 }
 
+static void test_format_copy_button_label() {
+  using nbase_studio_cli::format_copy_button_label;
+
+  CHECK(std::strcmp(format_copy_button_label("Copy cURL", false), "Copy cURL") == 0);
+  CHECK(std::strcmp(format_copy_button_label("Copy cURL", true), "Copied!") == 0);
+  CHECK(std::strcmp(format_copy_button_label("Copy", false), "Copy") == 0);
+  CHECK(std::strcmp(format_copy_button_label(nullptr, false), "Copy") == 0);
+  CHECK(std::strcmp(format_copy_button_label("", false), "Copy") == 0);
+  CHECK(std::strcmp(format_copy_button_label(nullptr, true), "Copied!") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1062,6 +1073,7 @@ int main() {
   test_update_stepper();
   test_activity_spinner();
   test_studio_shortcuts();
+  test_format_copy_button_label();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

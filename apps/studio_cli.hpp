@@ -2027,6 +2027,11 @@ inline int shortcut_target_tab(StudioShortcutAction action) {
   }
 }
 
+inline const char *format_copy_button_label(const char *idle_label, bool copied) {
+  if (copied) return "Copied!";
+  return (idle_label && idle_label[0] != '\0') ? idle_label : "Copy";
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

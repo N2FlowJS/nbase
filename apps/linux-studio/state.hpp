@@ -115,6 +115,8 @@ struct State {
   GtkWidget *cfg_url_entry = nullptr;
   GtkWidget *cfg_data_entry = nullptr;
   GtkWidget *cfg_curl_tv = nullptr;
+  GtkWidget *cfg_copy_curl_btn = nullptr;
+  GtkWidget *cfg_copy_tok_btn = nullptr;
 
   void set_status(const char *msg, const char *tone = "neutral") const {
     if (status_toast_slot && msg) {
