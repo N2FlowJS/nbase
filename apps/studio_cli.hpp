@@ -1837,6 +1837,15 @@ inline const char *collection_filter_chip_label(int index) {
   return "All";
 }
 
+inline const char *const *collection_filter_segmented_labels(size_t *out_count = nullptr) {
+  static const char *const kLabels[3] = {
+      collection_filter_chip_label(0),
+      collection_filter_chip_label(1),
+      collection_filter_chip_label(2)};
+  if (out_count) *out_count = 3U;
+  return kLabels;
+}
+
 inline bool collection_matches_filter(bool is_table, CollectionFilterMode mode) {
   if (mode == CollectionFilterMode::VECTOR) return !is_table;
   if (mode == CollectionFilterMode::TABLE) return is_table;

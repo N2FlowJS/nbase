@@ -1108,6 +1108,16 @@ static void test_format_token_callout() {
   CHECK(unset_co.body.find("nbase.env") != std::string::npos);
 }
 
+static void test_collection_filter_segmented_labels() {
+  size_t count = 0U;
+  const char *const *labels = nbase_studio_cli::collection_filter_segmented_labels(&count);
+  CHECK(labels != nullptr && count == 3U);
+  CHECK(std::strcmp(labels[0], "All") == 0);
+  CHECK(std::strcmp(labels[1], "Vector") == 0);
+  CHECK(std::strcmp(labels[2], "Table") == 0);
+  CHECK(nbase_studio_cli::collection_filter_segmented_labels(nullptr) == labels);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1144,6 +1154,7 @@ int main() {
   test_format_collection_avatar();
   test_build_studio_timeline();
   test_format_token_callout();
+  test_collection_filter_segmented_labels();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

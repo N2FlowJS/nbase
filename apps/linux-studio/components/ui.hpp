@@ -1298,6 +1298,52 @@ inline GtkWidget *make_callout(
 #endif
 }
 
+inline GtkWidget *make_segmented(
+    const char *const *labels,
+    size_t count,
+    int active_index = 0,
+    std::vector<GtkWidget *> *out_buttons = nullptr,
+    bool small = false) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_segmented(labels, count, active_index, out_buttons, small);
+#else
+  (void)small;
+  GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+  if (out_buttons) out_buttons->clear();
+  if (!labels || count == 0U) return bar;
+  for (size_t i = 0U; i < count; ++i) {
+    GtkWidget *btn = gtk_button_new_with_label(labels[i] ? labels[i] : "");
+    add_class(btn, "nb-chip");
+    if (static_cast<int>(i) == active_index) {
+      add_class(btn, "nb-chip-active");
+    }
+    gtk_box_pack_start(GTK_BOX(bar), btn, FALSE, FALSE, 0);
+    if (out_buttons) out_buttons->push_back(btn);
+  }
+  return bar;
+#endif
+}
+
+inline void set_segmented_active(
+    GtkWidget *const *buttons,
+    size_t count,
+    int active_index) {
+#ifdef NBASE_HAS_NUI
+  nui::gtk3::set_segmented_active(buttons, count, active_index);
+#else
+  if (!buttons) return;
+  for (size_t i = 0U; i < count; ++i) {
+    if (!buttons[i]) continue;
+    GtkStyleContext *ctx = gtk_widget_get_style_context(buttons[i]);
+    if (static_cast<int>(i) == active_index) {
+      gtk_style_context_add_class(ctx, "nb-chip-active");
+    } else {
+      gtk_style_context_remove_class(ctx, "nb-chip-active");
+    }
+  }
+#endif
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

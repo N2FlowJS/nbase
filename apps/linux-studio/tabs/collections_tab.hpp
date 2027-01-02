@@ -69,7 +69,7 @@ inline void sync_filter_chips(State &s, size_t visible) {
         s.col_chips[i], nbase_studio_cli::collection_filter_chip_label(static_cast<int>(i)), cnts[i]);
   }
   if (!s.col_chips.empty()) {
-    ui::set_active_chip(s.col_chips.data(), s.col_chips.size(), active_ci);
+    ui::set_segmented_active(s.col_chips.data(), s.col_chips.size(), static_cast<int>(active_ci));
   }
   if (s.col_match_lbl) {
     std::string mlbl = std::to_string(visible) + " / " + std::to_string(s.col_counts.all) + " collections";
@@ -378,11 +378,9 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(actions), btn_ref, FALSE, FALSE, 0);
 
   GtkWidget *card = ui::make_card("COLLECTIONS", actions);
-  const char *const chip_labels[3] = {
-      nbase_studio_cli::collection_filter_chip_label(0),
-      nbase_studio_cli::collection_filter_chip_label(1),
-      nbase_studio_cli::collection_filter_chip_label(2)};
-  GtkWidget *chip_group = ui::make_chip_group(chip_labels, 3U, 0U, &s.col_chips);
+  size_t seg_cnt = 0U;
+  const char *const *seg_labels = nbase_studio_cli::collection_filter_segmented_labels(&seg_cnt);
+  GtkWidget *chip_group = ui::make_segmented(seg_labels, seg_cnt, 0, &s.col_chips, true);
   for (size_t ci = 0U; ci < s.col_chips.size(); ci++) {
     g_signal_connect(s.col_chips[ci], "clicked", G_CALLBACK(on_chip_clicked), &s);
   }

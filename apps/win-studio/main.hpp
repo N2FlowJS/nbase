@@ -201,12 +201,18 @@ inline void paint_main(HWND hwnd) {
       const size_t cnts[3] = {
           g_state.col_counts.all, g_state.col_counts.vector, g_state.col_counts.table};
       const int active_ci = nbase_studio_cli::collection_filter_index(g_state.col_filter);
-      for (int ci = 0; ci < 3; ci++) {
-        const std::string cstr = std::to_string(static_cast<unsigned long long>(cnts[ci]));
-        ui::draw_chip(
-            hdc, chip_rc[ci], nbase_studio_cli::collection_filter_chip_label(ci),
-            ci == active_ci, g_state.theme, cstr.c_str());
+      size_t seg_cnt = 0U;
+      const char *const *base_labels = nbase_studio_cli::collection_filter_segmented_labels(&seg_cnt);
+      std::string seg_strs[3];
+      const char *seg_ptrs[3] = {nullptr, nullptr, nullptr};
+      const size_t draw_cnt = (seg_cnt > 3U) ? 3U : seg_cnt;
+      for (size_t ci = 0U; ci < draw_cnt; ci++) {
+        seg_strs[ci] = std::string(base_labels[ci] ? base_labels[ci] : "") + " (" +
+                       std::to_string(static_cast<unsigned long long>(cnts[ci])) + ")";
+        seg_ptrs[ci] = seg_strs[ci].c_str();
       }
+      RECT seg_rc = {chip_rc[0].left, chip_rc[0].top, chip_rc[2].right, chip_rc[2].bottom};
+      ui::draw_segmented(hdc, seg_rc, seg_ptrs, draw_cnt, active_ci, g_state.theme, true, false);
       const int summary_right = (cli.right > 80) ? (cli.right - 40) : 864;
       if (summary_right > chip_rc[2].right + 12) {
         const auto ftag = nbase_studio_cli::format_collection_filter_tag(

@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` `SegmentedControl` Collection Filter Switcher in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `collection_filter_segmented_labels()` in `apps/studio_cli.hpp` (reusing `collection_filter_chip_label()`, tested via `test_collection_filter_segmented_labels()` in `nbase_studio_cli_suite`).
+  - Added `linux_studio::ui::make_segmented()` / `ui::set_segmented_active()` (`nui::gtk3::*` with GTK3 fallback) and switched the Collections filter bar (`All / Vector / Table`) in `apps/linux-studio/tabs/collections_tab.hpp` while preserving existing signals and `col_filter_tag_slot`.
+  - Added `win_studio::ui::draw_segmented()` (`nui::win32::draw_segmented()` with pure-GDI fallback using `utf8_to_wide_kbd()`) and rendered the Collections filter bar in `apps/win-studio/main.hpp` while preserving `chip_rc` hit-test geometry.
+
 - **Shared `nui` `Callout` Token Security Note in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioCalloutCopy` and `format_token_callout()` in `apps/studio_cli.hpp` (tested via `test_format_token_callout()` in `nbase_studio_cli_suite`) returning `"ok"` guidance when an API token is configured and `"warn"` guidance when unset.
   - Added `linux_studio::ui::make_callout()` (`nui::gtk3::make_callout()` with GTK3 fallback) inside the `TOKEN & SECRET` card on the Configuration tab.
