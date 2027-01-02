@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Table Snapshot/WAL Pre-Allocation Bounds & `Transfer-Encoding: chunked` Token Matching (`src/rel_table.c`, `src/http_server.c`, `tests/test_rel_table.c`, `tests/test_server.c`)**:
+  - Updated `rel_load_snapshot()` in `src/rel_table.c` to verify `fstat()` file size against `sizeof(rel_snap_hdr_t) + hdr.payload_bytes` before allocating the payload buffer and to reject trailing bytes after decoding `hdr.active_rows` (`NBASE_ERR_CORRUPT`).
+  - Updated `rel_open_and_replay_wal()` in `src/rel_table.c` to verify `fh.payload_len` fits in the remaining file size before allocating the frame buffer, preventing up to 32 MiB pre-allocation on truncated/corrupt tail frames.
+  - Updated `handle_client()` in `src/http_server.c` to match `Transfer-Encoding` with `hdr_has_token_ci(val, "chunked")` instead of exact `strcasecmp(val, "chunked")`, rejecting trailing-whitespace and multi-token headers (e.g., `gzip, chunked`) with `400 Bad Request`.
+  - Added `test_rel_table_rejects_oversized_snapshot_and_wal_frame()` in `tests/test_rel_table.c` and `test_http_server_rejects_transfer_encoding_chunked_variants()` in `tests/test_server.c`.
+
 - **Overflow-Safe `.nbi` Header & Neighbor Bounds Checks in `nbase_hnsw_load()` (`src/hnsw.c`, `tests/test_hnsw.c`)**:
   - Replaced addition-based checks (`active_nodes + deleted_nodes > node_count`, `sizeof(nbi_header_t) + payload_bytes != file_size`, and `pos + len * sizeof(uint32_t) > payload_len`) with subtraction/division-based bounds checks so crafted `.nbi` snapshots cannot wrap unsigned integers.
   - Added `test_hnsw_load_rejects_overflow_headers()` in `tests/test_hnsw.c` (`nbase_suite`).

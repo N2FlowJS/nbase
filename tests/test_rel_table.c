@@ -740,6 +740,107 @@ static void test_rel_table_ttl_overflow_and_corrupt_empty_snapshot(void) {
   test_rm_rf(dir);
 }
 
+static void test_rel_table_rejects_oversized_snapshot_and_wal_frame(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char snap_path[300];
+  char wal_path[300];
+  snprintf(snap_path, sizeof(snap_path), "%s/table.nbt", dir);
+  snprintf(wal_path, sizeof(wal_path), "%s/table.nbwt", dir);
+
+#pragma pack(push, 1)
+  typedef struct {
+    uint8_t magic[8];
+    uint32_t version;
+    uint32_t reserved;
+    uint64_t active_rows;
+    uint64_t payload_bytes;
+    uint32_t payload_crc32;
+    uint32_t header_crc32;
+  } test_snap_hdr_t;
+  typedef struct {
+    uint32_t magic;
+    uint32_t op;
+    uint32_t payload_len;
+    uint32_t crc32;
+  } test_wal_frame_hdr_t;
+#pragma pack(pop)
+
+  /* 1. Crafted snapshot header declaring 512 MiB payload on a 40-byte file must fail fast. */
+  test_snap_hdr_t bad_hdr;
+  memset(&bad_hdr, 0, sizeof(bad_hdr));
+  memcpy(bad_hdr.magic, "NBASETB1", 8U);
+  bad_hdr.version = 1U;
+  bad_hdr.active_rows = 1ULL;
+  bad_hdr.payload_bytes = 512ULL * 1024ULL * 1024ULL;
+  bad_hdr.header_crc32 = nbase_crc32(&bad_hdr, sizeof(bad_hdr) - sizeof(uint32_t));
+
+  FILE *fp = fopen(snap_path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_EQ_U64(fwrite(&bad_hdr, 1U, sizeof(bad_hdr), fp), (uint64_t)sizeof(bad_hdr));
+  fclose(fp);
+
+  nbase_rel_table_t *tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(tbl == NULL);
+
+  /* 2. Empty valid snapshot with trailing garbage byte must be rejected. */
+  memset(&bad_hdr, 0, sizeof(bad_hdr));
+  memcpy(bad_hdr.magic, "NBASETB1", 8U);
+  bad_hdr.version = 1U;
+  bad_hdr.active_rows = 0ULL;
+  bad_hdr.payload_bytes = 0ULL;
+  bad_hdr.header_crc32 = nbase_crc32(&bad_hdr, sizeof(bad_hdr) - sizeof(uint32_t));
+
+  fp = fopen(snap_path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_EQ_U64(fwrite(&bad_hdr, 1U, sizeof(bad_hdr), fp), (uint64_t)sizeof(bad_hdr));
+  const uint8_t extra = 0xAAU;
+  ASSERT_EQ_U64(fwrite(&extra, 1U, 1U, fp), 1ULL);
+  fclose(fp);
+
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(tbl == NULL);
+  ASSERT_EQ_I64(remove(snap_path), 0);
+
+  /* 3. Valid table + truncated WAL tail frame declaring 32 MiB must recover safely. */
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  nbase_meta_field_t f[1];
+  memset(f, 0, sizeof(f));
+  f[0].key = "v";
+  f[0].value.type = NBASE_META_INT64;
+  f[0].value.as.i64 = 42LL;
+  ASSERT_STATUS(nbase_rel_table_upsert(tbl, "ok", f, 1U, NULL, 1000000LL, NULL), NBASE_OK);
+  nbase_rel_table_close(tbl);
+
+  struct stat wal_before;
+  ASSERT_EQ_I64(stat(wal_path, &wal_before), 0);
+
+  test_wal_frame_hdr_t bogus_fh;
+  memset(&bogus_fh, 0, sizeof(bogus_fh));
+  bogus_fh.magic = 0x4E425246U; /* "NBRF" */
+  bogus_fh.op = 1U;
+  bogus_fh.payload_len = 32U * 1024U * 1024U;
+  fp = fopen(wal_path, "ab");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_EQ_U64(fwrite(&bogus_fh, 1U, sizeof(bogus_fh), fp), (uint64_t)sizeof(bogus_fh));
+  fclose(fp);
+
+  tbl = NULL;
+  ASSERT_STATUS(nbase_rel_table_open(dir, &tbl), NBASE_OK);
+  struct stat wal_after;
+  ASSERT_EQ_I64(stat(wal_path, &wal_after), 0);
+  ASSERT_EQ_I64((int64_t)wal_after.st_size, (int64_t)wal_before.st_size);
+
+  nbase_rel_row_t row;
+  ASSERT_STATUS(nbase_rel_table_get(tbl, "ok", 1000000LL, &row), NBASE_OK);
+  ASSERT_EQ_I64(row.fields[0].value.as.i64, 42LL);
+  nbase_rel_row_free(&row);
+  nbase_rel_table_close(tbl);
+
+  test_rm_rf(dir);
+}
+
 void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_crud_cas_atomic_inc);
   RUN_TEST(test_rel_table_ttl_and_sweep);
@@ -751,4 +852,5 @@ void test_rel_table_run(void) {
   RUN_TEST(test_rel_table_upsert_delete_wal_failure);
   RUN_TEST(test_rel_table_init_wal_failure_cleanup);
   RUN_TEST(test_rel_table_ttl_overflow_and_corrupt_empty_snapshot);
+  RUN_TEST(test_rel_table_rejects_oversized_snapshot_and_wal_frame);
 }

@@ -8518,7 +8518,7 @@ static void handle_client(nbase_http_server_t *srv, int fd) {
           }
           has_authorization = true;
           snprintf(auth_val, sizeof(auth_val), "%s", val);
-        } else if (strcasecmp(cur, "Transfer-Encoding") == 0 && strcasecmp(val, "chunked") == 0) {
+        } else if (strcasecmp(cur, "Transfer-Encoding") == 0 && hdr_has_token_ci(val, "chunked")) {
           has_chunked = true;
         } else if (strcasecmp(cur, "Connection") == 0) {
           if (hdr_has_token_ci(val, "close")) {

@@ -657,6 +657,16 @@ static nbase_status_t rel_load_snapshot(nbase_rel_table_t *tbl) {
   if (fd < 0) {
     return (errno == ENOENT) ? NBASE_OK : NBASE_ERR_IO;
   }
+  struct stat st_f;
+  if (fstat(fd, &st_f) != 0) {
+    close(fd);
+    return NBASE_ERR_IO;
+  }
+  if (st_f.st_size < (off_t)sizeof(rel_snap_hdr_t)) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
+  uint64_t file_size = (uint64_t)st_f.st_size;
   rel_snap_hdr_t hdr;
   nbase_status_t st = nbase_read_exact(fd, &hdr, sizeof(hdr));
   if (st != NBASE_OK) {
@@ -671,7 +681,8 @@ static nbase_status_t rel_load_snapshot(nbase_rel_table_t *tbl) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
-  if (hdr.payload_bytes > 512ULL * 1024ULL * 1024ULL) {
+  if (hdr.payload_bytes > 512ULL * 1024ULL * 1024ULL ||
+      hdr.payload_bytes != file_size - (uint64_t)sizeof(hdr)) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
@@ -712,6 +723,10 @@ static nbase_status_t rel_load_snapshot(nbase_rel_table_t *tbl) {
       free(buf);
       return st;
     }
+  }
+  if (off != (size_t)hdr.payload_bytes) {
+    free(buf);
+    return NBASE_ERR_CORRUPT;
   }
   free(buf);
   return NBASE_OK;
@@ -761,6 +776,12 @@ static nbase_status_t rel_open_and_replay_wal(nbase_rel_table_t *tbl) {
     if (rn == 0) break;
     if (rn < 0 || (size_t)rn < sizeof(fh)) break; /* incomplete tail frame ignored safely */
     if (fh.magic != REL_FRAME_MAGIC || fh.payload_len > 32U * 1024U * 1024U) break;
+    uint64_t fsize = (st_f.st_size >= 0) ? (uint64_t)st_f.st_size : 0ULL;
+    uint64_t voff = (uint64_t)valid_end;
+    if (fsize < voff || fsize - voff < (uint64_t)sizeof(fh) ||
+        (uint64_t)fh.payload_len > (fsize - voff) - (uint64_t)sizeof(fh)) {
+      break;
+    }
     uint8_t *payload = fh.payload_len > 0U ? (uint8_t *)malloc(fh.payload_len) : NULL;
     if (fh.payload_len > 0U && !payload) {
       close(fd);

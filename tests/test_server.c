@@ -4840,6 +4840,71 @@ static void test_http_server_maintenance_collections_and_tables(void) {
   test_rm_rf(tmpdir);
 }
 
+static void test_http_server_rejects_transfer_encoding_chunked_variants(void) {
+  nbase_config_t db_cfg = nbase_config_default(4U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&db_cfg, &db), NBASE_OK);
+
+  nbase_http_config_t cfg = nbase_http_config_default();
+  cfg.bind_host = "127.0.0.1";
+  cfg.port = 0U;
+  cfg.num_workers = 1U;
+  nbase_http_server_t *srv = NULL;
+  ASSERT_STATUS(nbase_http_server_start(db, &cfg, &srv), NBASE_OK);
+  uint16_t port = nbase_http_server_port(srv);
+  ASSERT_TRUE(port > 0U);
+
+  static const char *const k_reqs[] = {
+      "POST /api/vectors HTTP/1.1\r\n"
+      "Host: 127.0.0.1\r\n"
+      "Transfer-Encoding: chunked\r\n"
+      "Connection: close\r\n\r\n",
+      "POST /api/vectors HTTP/1.1\r\n"
+      "Host: 127.0.0.1\r\n"
+      "Transfer-Encoding: chunked \r\n"
+      "Connection: close\r\n\r\n",
+      "POST /api/vectors HTTP/1.1\r\n"
+      "Host: 127.0.0.1\r\n"
+      "Transfer-Encoding: gzip, chunked\r\n"
+      "Connection: close\r\n\r\n",
+  };
+
+  for (size_t i = 0U; i < sizeof(k_reqs) / sizeof(k_reqs[0]); i++) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    ASSERT_TRUE(fd >= 0);
+    struct sockaddr_in addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ_I64(connect(fd, (const struct sockaddr *)&addr, sizeof(addr)), 0);
+
+    size_t req_len = strlen(k_reqs[i]);
+    size_t sent = 0U;
+    while (sent < req_len) {
+      ssize_t wr = send(fd, k_reqs[i] + sent, req_len - sent, 0);
+      ASSERT_TRUE(wr > 0);
+      sent += (size_t)wr;
+    }
+
+    char resp[1024];
+    size_t got = 0U;
+    while (got + 1U < sizeof(resp)) {
+      ssize_t rd = recv(fd, resp + got, sizeof(resp) - 1U - got, 0);
+      if (rd <= 0) break;
+      got += (size_t)rd;
+    }
+    resp[got] = '\0';
+    close(fd);
+
+    ASSERT_TRUE(strstr(resp, "HTTP/1.1 400") != NULL);
+    ASSERT_TRUE(strstr(resp, "chunked transfer encoding not supported") != NULL);
+  }
+
+  nbase_http_server_stop(srv);
+  nbase_close(db);
+}
+
 void test_server_run(void) {
   RUN_TEST(test_http_server_crud_search_auth_and_admin);
   RUN_TEST(test_http_server_embedded_studio);
@@ -4875,4 +4940,5 @@ void test_server_run(void) {
   RUN_TEST(test_http_server_ef_construction_and_rebuild);
   RUN_TEST(test_http_server_table_collections);
   RUN_TEST(test_http_server_maintenance_collections_and_tables);
+  RUN_TEST(test_http_server_rejects_transfer_encoding_chunked_variants);
 }
