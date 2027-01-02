@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Overflow-Safe `.nbi` Header & Neighbor Bounds Checks in `nbase_hnsw_load()` (`src/hnsw.c`, `tests/test_hnsw.c`)**:
+  - Replaced addition-based checks (`active_nodes + deleted_nodes > node_count`, `sizeof(nbi_header_t) + payload_bytes != file_size`, and `pos + len * sizeof(uint32_t) > payload_len`) with subtraction/division-based bounds checks so crafted `.nbi` snapshots cannot wrap unsigned integers.
+  - Added `test_hnsw_load_rejects_overflow_headers()` in `tests/test_hnsw.c` (`nbase_suite`).
+
 - **WAL Batch Rollback on Mid-Batch or `fsync` Failure (`src/wal.c`, `tests/test_wal.c`)**:
   - Updated `nbase_wal_append_meta_batch()` and `nbase_wal_append_text_batch()` in `src/wal.c` to match `nbase_wal_append_vec_batch_op()` by capturing `start_offset`/`start_seq` before writing, rolling back via `nbase_rollback_fd()`, and restoring `wal->next_seq` on any frame or `nbase_fsync_fd()` error so partial batch frames cannot leak into the WAL.
   - Added `test_wal_batch_append_rollback_on_failure()` in `tests/test_wal.c` (`nbase_suite`) verifying rollback on mid-batch metadata and text failures and clean replay.

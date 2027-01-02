@@ -1308,7 +1308,11 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
-  if (hdr.m < 2U || hdr.ef_construction == 0U || hdr.ef_search == 0U || hdr.node_count >= NBASE_INVALID_SLOT || hdr.active_nodes + hdr.deleted_nodes > hdr.node_count || hdr.max_level < -1 || hdr.max_level > NBASE_HNSW_MAX_LEVEL) {
+  if (hdr.m < 2U || hdr.ef_construction == 0U || hdr.ef_search == 0U ||
+      hdr.node_count >= NBASE_INVALID_SLOT ||
+      hdr.active_nodes > hdr.node_count ||
+      hdr.deleted_nodes > hdr.node_count - hdr.active_nodes ||
+      hdr.max_level < -1 || hdr.max_level > NBASE_HNSW_MAX_LEVEL) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
@@ -1316,7 +1320,8 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
-  if (file_size != sizeof(nbi_header_t) + hdr.payload_bytes || hdr.payload_bytes > (uint64_t)SIZE_MAX) {
+  if (hdr.payload_bytes > (uint64_t)SIZE_MAX ||
+      hdr.payload_bytes != file_size - (uint64_t)sizeof(nbi_header_t)) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
@@ -1413,7 +1418,8 @@ nbase_status_t nbase_hnsw_load(const char *file_path, nbase_hnsw_t **out_hnsw) {
         uint32_t len = 0U;
         memcpy(&len, buf + pos, sizeof(len));
         pos += sizeof(len);
-        if (len > hnsw->node_count || pos + (size_t)len * sizeof(uint32_t) > payload_len) {
+        if (len > hnsw->node_count ||
+            (size_t)len > (payload_len - pos) / sizeof(uint32_t)) {
           free(buf);
           nbase_hnsw_destroy(hnsw);
           return NBASE_ERR_CORRUPT;

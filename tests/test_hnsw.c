@@ -1,5 +1,8 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 
+#include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 static bool filter_mod_10(uint64_t id, void *ctx) {
@@ -513,6 +516,54 @@ static void test_hnsw_ef_construction_config_and_rebuild_ex(void) {
   free(ids);
 }
 
+static void test_hnsw_load_rejects_overflow_headers(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[320];
+  snprintf(path, sizeof(path), "%s/bad.nbi", dir);
+
+  /* 1. Crafted active_nodes + deleted_nodes wrapping uint64_t to 0. */
+  nbi_header_t hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  memcpy(hdr.magic, NBASE_NBI_MAGIC, 8);
+  hdr.version = NBASE_NBI_VERSION;
+  hdr.m = 16U;
+  hdr.ef_construction = 200U;
+  hdr.ef_search = 64U;
+  hdr.node_count = 0U;
+  hdr.active_nodes = UINT64_MAX;
+  hdr.deleted_nodes = 1ULL;
+  hdr.max_level = -1;
+  hdr.entry_point = NBASE_INVALID_SLOT;
+  hdr.payload_bytes = 0ULL;
+  hdr.header_crc32 = nbase_crc32(&hdr, offsetof(nbi_header_t, header_crc32));
+
+  FILE *fp = fopen(path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_TRUE(fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  fclose(fp);
+
+  nbase_hnsw_t *hnsw = NULL;
+  ASSERT_STATUS(nbase_hnsw_load(path, &hnsw), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(hnsw == NULL);
+
+  /* 2. Crafted payload_bytes wrapping sizeof(nbi_header_t) + payload_bytes. */
+  hdr.active_nodes = 0ULL;
+  hdr.deleted_nodes = 0ULL;
+  hdr.payload_bytes = UINT64_MAX - (uint64_t)sizeof(nbi_header_t) + 1ULL;
+  hdr.header_crc32 = nbase_crc32(&hdr, offsetof(nbi_header_t, header_crc32));
+
+  fp = fopen(path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_TRUE(fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  fclose(fp);
+
+  ASSERT_STATUS(nbase_hnsw_load(path, &hnsw), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(hnsw == NULL);
+
+  test_rm_rf(dir);
+}
+
 void test_hnsw_run(void) {
   RUN_TEST(test_hnsw_recall_500x16);
   RUN_TEST(test_hnsw_recall_2000x64);
@@ -521,4 +572,5 @@ void test_hnsw_run(void) {
   RUN_TEST(test_hnsw_tombstones_rebuild_filter_and_seed);
   RUN_TEST(test_hnsw_batched_cosine_and_metric_override_recall);
   RUN_TEST(test_hnsw_ef_construction_config_and_rebuild_ex);
+  RUN_TEST(test_hnsw_load_rejects_overflow_headers);
 }
