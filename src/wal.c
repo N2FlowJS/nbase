@@ -378,6 +378,11 @@ nbase_status_t nbase_wal_append_meta_batch(
   if (count == 0U) {
     return NBASE_OK;
   }
+  off_t start_offset = lseek(wal->fd, 0, SEEK_END);
+  if (start_offset < 0) {
+    return NBASE_ERR_IO;
+  }
+  uint64_t start_seq = wal->next_seq;
   nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < count; i++) {
     st = wal_append_meta_impl(wal, op, items[i].id, items[i].fields, items[i].field_count, false);
@@ -386,7 +391,13 @@ nbase_status_t nbase_wal_append_meta_batch(
     }
   }
   if (st == NBASE_OK && nbase_fsync_fd(wal->fd) != 0) {
-    return NBASE_ERR_IO;
+    st = NBASE_ERR_IO;
+  }
+  if (st != NBASE_OK) {
+    if (nbase_rollback_fd(wal->fd, start_offset) != NBASE_OK) {
+      return NBASE_ERR_IO;
+    }
+    wal->next_seq = start_seq;
   }
   return st;
 }
@@ -430,6 +441,11 @@ nbase_status_t nbase_wal_append_text_batch(
   if (count == 0U) {
     return NBASE_OK;
   }
+  off_t start_offset = lseek(wal->fd, 0, SEEK_END);
+  if (start_offset < 0) {
+    return NBASE_ERR_IO;
+  }
+  uint64_t start_seq = wal->next_seq;
   nbase_status_t st = NBASE_OK;
   for (uint32_t i = 0U; i < count; i++) {
     st = wal_append_text_impl(wal, ids[i], texts[i], false);
@@ -438,7 +454,13 @@ nbase_status_t nbase_wal_append_text_batch(
     }
   }
   if (st == NBASE_OK && nbase_fsync_fd(wal->fd) != 0) {
-    return NBASE_ERR_IO;
+    st = NBASE_ERR_IO;
+  }
+  if (st != NBASE_OK) {
+    if (nbase_rollback_fd(wal->fd, start_offset) != NBASE_OK) {
+      return NBASE_ERR_IO;
+    }
+    wal->next_seq = start_seq;
   }
   return st;
 }

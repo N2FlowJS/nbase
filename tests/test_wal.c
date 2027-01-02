@@ -982,6 +982,65 @@ static void test_wal_checkpoint_disk_headroom_guard(void) {
   test_rm_rf(dir);
 }
 
+static void test_wal_batch_append_rollback_on_failure(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+
+  char wal_path[300];
+  snprintf(wal_path, sizeof(wal_path), "%s/wal.nbw", dir);
+
+  nbase_wal_t *wal = NULL;
+  ASSERT_STATUS(nbase_wal_open(wal_path, &wal), NBASE_OK);
+
+  /* Seed one valid vector frame so rollback preserves existing content. */
+  float v1[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+  ASSERT_STATUS(nbase_wal_append_vec(wal, NBASE_WAL_OP_ADD, 1ULL, v1, 4U), NBASE_OK);
+  struct stat st_base;
+  ASSERT_EQ_I64(stat(wal_path, &st_base), 0);
+
+  /* Meta batch: item 0 is valid, item 1 has an empty key -> must roll back item 0. */
+  nbase_meta_field_t good_field = {"tag", {.type = NBASE_META_STRING, .as = {.str = "ok"}}};
+  nbase_meta_field_t bad_field = {"", {.type = NBASE_META_STRING, .as = {.str = "bad"}}};
+  nbase_meta_batch_item_t meta_items[2] = {
+      {.id = 1ULL, .fields = &good_field, .field_count = 1U},
+      {.id = 2ULL, .fields = &bad_field, .field_count = 1U},
+  };
+  ASSERT_STATUS(
+      nbase_wal_append_meta_batch(wal, NBASE_WAL_OP_SET_META, meta_items, 2U),
+      NBASE_ERR_INVALID_ARG);
+  struct stat st_after_meta;
+  ASSERT_EQ_I64(stat(wal_path, &st_after_meta), 0);
+  ASSERT_EQ_I64((int64_t)st_after_meta.st_size, (int64_t)st_base.st_size);
+
+  /* Text batch: item 0 is valid, item 1 is NULL -> must roll back item 0. */
+  uint64_t text_ids[2] = {1ULL, 2ULL};
+  const char *texts[2] = {"hello world", NULL};
+  ASSERT_STATUS(nbase_wal_append_text_batch(wal, text_ids, texts, 2U), NBASE_ERR_INVALID_ARG);
+  struct stat st_after_text;
+  ASSERT_EQ_I64(stat(wal_path, &st_after_text), 0);
+  ASSERT_EQ_I64((int64_t)st_after_text.st_size, (int64_t)st_base.st_size);
+
+  /* Replay onto a fresh DB must see only the original vector frame (no leaked meta/text). */
+  nbase_config_t cfg = nbase_config_default(4U);
+  nbase_db_t *db = NULL;
+  ASSERT_STATUS(nbase_create(&cfg, &db), NBASE_OK);
+  uint64_t applied = 0ULL;
+  ASSERT_STATUS(nbase_wal_replay(wal, db, &applied), NBASE_OK);
+  ASSERT_EQ_U64(applied, 1ULL);
+  ASSERT_TRUE(nbase_contains(db, 1ULL));
+
+  nbase_meta_value_t mv;
+  char mbuf[64];
+  ASSERT_STATUS(nbase_get_meta(db, 1ULL, "tag", &mv, mbuf, sizeof(mbuf)), NBASE_ERR_NOT_FOUND);
+  char tbuf[64];
+  size_t tlen = 0U;
+  ASSERT_STATUS(nbase_get_text(db, 1ULL, tbuf, sizeof(tbuf), &tlen), NBASE_ERR_NOT_FOUND);
+
+  nbase_close(db);
+  nbase_wal_close(wal);
+  test_rm_rf(dir);
+}
+
 void test_wal_run(void) {
   RUN_TEST(test_wal_enable_add_upsert_delete_meta_and_crash_recovery);
   RUN_TEST(test_wal_torn_tail_truncation_and_checkpoint);
@@ -994,4 +1053,5 @@ void test_wal_run(void) {
   RUN_TEST(test_wal_open_fast_deferred_hnsw_and_stage_cb);
   RUN_TEST(test_wal_partial_tail_truncation_and_append);
   RUN_TEST(test_wal_checkpoint_disk_headroom_guard);
+  RUN_TEST(test_wal_batch_append_rollback_on_failure);
 }
