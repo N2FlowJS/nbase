@@ -2083,6 +2083,64 @@ inline CollectionAvatarCopy format_collection_avatar(
   return out;
 }
 
+struct StudioTimelineEntry {
+  std::string title;
+  std::string desc;
+  std::string meta;
+  const char *tone = "neutral";
+};
+
+inline std::vector<StudioTimelineEntry> build_studio_timeline(
+    bool server_online,
+    const std::string &active_collection,
+    size_t total_vectors,
+    const std::string &upd_stage) {
+  std::vector<StudioTimelineEntry> items;
+  items.reserve(3U);
+
+  StudioTimelineEntry srv;
+  srv.title = "HTTP Service";
+  srv.desc = server_online ? "Embedded server online" : "Server offline";
+  srv.meta = server_online ? "Active" : "Offline";
+  srv.tone = server_online ? "ok" : "err";
+  items.push_back(srv);
+
+  const std::string col = active_collection.empty() ? "default" : active_collection;
+  StudioTimelineEntry col_it;
+  col_it.title = "Active Collection";
+  col_it.desc = col + " (" + std::to_string(total_vectors) + " vectors)";
+  col_it.meta = (total_vectors > 0U) ? "Ready" : "Empty";
+  col_it.tone = (total_vectors > 0U) ? "ok" : "neutral";
+  items.push_back(col_it);
+
+  StudioTimelineEntry upd;
+  upd.title = "Updater";
+  if (upd_stage == "checking") {
+    upd.desc = "Checking GitHub releases...";
+    upd.meta = "Busy";
+    upd.tone = "neutral";
+  } else if (upd_stage == "update_available") {
+    upd.desc = "New release available";
+    upd.meta = "SHA-256 verified";
+    upd.tone = "warn";
+  } else if (upd_stage == "up_to_date") {
+    upd.desc = "Running latest release";
+    upd.meta = "Up to date";
+    upd.tone = "ok";
+  } else if (upd_stage == "error") {
+    upd.desc = "Release check failed";
+    upd.meta = "Error";
+    upd.tone = "err";
+  } else {
+    upd.desc = "Not checked yet";
+    upd.meta = "Idle";
+    upd.tone = "neutral";
+  }
+  items.push_back(upd);
+
+  return items;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

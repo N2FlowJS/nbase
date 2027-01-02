@@ -1076,6 +1076,26 @@ static void test_format_collection_avatar() {
         std::strcmp(empty_idle.tone, "neutral") == 0);
 }
 
+static void test_build_studio_timeline() {
+  const auto items = nbase_studio_cli::build_studio_timeline(true, "docs", 42U, "up_to_date");
+  CHECK(items.size() == 3U);
+  CHECK(items[0].title == "HTTP Service" && std::strcmp(items[0].tone, "ok") == 0);
+  CHECK(items[1].title == "Active Collection" && items[1].desc == "docs (42 vectors)" &&
+        std::strcmp(items[1].tone, "ok") == 0);
+  CHECK(items[2].title == "Updater" && std::strcmp(items[2].tone, "ok") == 0);
+
+  const auto off = nbase_studio_cli::build_studio_timeline(false, "", 0U, "error");
+  CHECK(off.size() == 3U);
+  CHECK(std::strcmp(off[0].tone, "err") == 0);
+  CHECK(off[1].desc == "default (0 vectors)" && std::strcmp(off[1].tone, "neutral") == 0);
+  CHECK(std::strcmp(off[2].tone, "err") == 0);
+
+  const auto avail = nbase_studio_cli::build_studio_timeline(true, "main", 5U, "update_available");
+  CHECK(std::strcmp(avail[2].tone, "warn") == 0);
+  const auto chk = nbase_studio_cli::build_studio_timeline(true, "main", 5U, "checking");
+  CHECK(std::strcmp(chk[2].tone, "neutral") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1110,6 +1130,7 @@ int main() {
   test_format_copy_button_label();
   test_format_collection_filter_tag();
   test_format_collection_avatar();
+  test_build_studio_timeline();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

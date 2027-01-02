@@ -67,6 +67,7 @@ struct State {
   GtkWidget *ov_skeleton_slot = nullptr;
   GtkWidget *ov_alert_slot = nullptr;
   GtkWidget *ov_col_avatar_slot = nullptr;
+  GtkWidget *ov_timeline_slot = nullptr;
   std::string upd_stage = "not_checked";
   bool upd_busy = false;
   bool overview_loaded = false;

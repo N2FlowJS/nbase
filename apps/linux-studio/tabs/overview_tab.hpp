@@ -93,6 +93,14 @@ inline void refresh(State &s) {
     const auto alert = nbase_studio_cli::format_overview_alert(st, twal);
     ui::set_alert(s.ov_alert_slot, alert.title.c_str(), alert.description.c_str(), alert.tone.c_str());
   }
+  if (s.ov_timeline_slot) {
+    const auto tl = nbase_studio_cli::build_studio_timeline(
+        s.srv != nullptr,
+        s.active_collection,
+        static_cast<size_t>(st.active_vectors),
+        s.upd_stage);
+    ui::set_timeline(s.ov_timeline_slot, tl);
+  }
 }
 
 inline void on_save(GtkWidget *, gpointer data) {
@@ -343,6 +351,15 @@ inline GtkWidget *build(State &s) {
 
   s.ov_alert_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_box_pack_start(GTK_BOX(page), s.ov_alert_slot, FALSE, FALSE, 0);
+
+  GtkWidget *tl_card = ui::make_card("RECENT ACTIVITY");
+  s.ov_timeline_slot = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  ui::set_timeline(
+      s.ov_timeline_slot,
+      nbase_studio_cli::build_studio_timeline(
+          s.srv != nullptr, s.active_collection, 0U, s.upd_stage));
+  gtk_box_pack_start(GTK_BOX(tl_card), s.ov_timeline_slot, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(page), tl_card, FALSE, FALSE, 0);
 
   return page;
 }

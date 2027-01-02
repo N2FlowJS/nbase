@@ -1204,6 +1204,72 @@ inline void set_avatar(
   gtk_widget_show_all(slot);
 }
 
+inline GtkWidget *make_timeline(
+    const std::vector<nbase_studio_cli::StudioTimelineEntry> &entries) {
+#ifdef NBASE_HAS_NUI
+  std::vector<nui::gtk3::TimelineItem> items;
+  items.reserve(entries.size());
+  for (const auto &e : entries) {
+    nui::gtk3::TimelineItem it;
+    it.title = e.title.c_str();
+    it.desc = e.desc.empty() ? nullptr : e.desc.c_str();
+    it.meta = e.meta.empty() ? nullptr : e.meta.c_str();
+    it.tone = to_nui_tone(e.tone);
+    items.push_back(it);
+  }
+  return nui::gtk3::make_timeline(items.data(), items.size());
+#else
+  GtkWidget *list = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+  for (const auto &e : entries) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    const char *dot_markup = "<span foreground='#64748b'>&#9679;</span>";
+    if (e.tone && std::strcmp(e.tone, "ok") == 0) {
+      dot_markup = "<span foreground='#047857'>&#9679;</span>";
+    } else if (e.tone && std::strcmp(e.tone, "warn") == 0) {
+      dot_markup = "<span foreground='#b45309'>&#9679;</span>";
+    } else if (e.tone && std::strcmp(e.tone, "err") == 0) {
+      dot_markup = "<span foreground='#b91c1c'>&#9679;</span>";
+    }
+    GtkWidget *dot = gtk_label_new(nullptr);
+    gtk_label_set_markup(GTK_LABEL(dot), dot_markup);
+    gtk_widget_set_valign(dot, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(row), dot, FALSE, FALSE, 0);
+
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    GtkWidget *tlbl = gtk_label_new(e.title.c_str());
+    gtk_widget_set_halign(tlbl, GTK_ALIGN_START);
+    add_class(tlbl, "nb-card-title");
+    gtk_box_pack_start(GTK_BOX(body), tlbl, FALSE, FALSE, 0);
+    if (!e.meta.empty()) {
+      GtkWidget *mlbl = gtk_label_new(e.meta.c_str());
+      gtk_widget_set_halign(mlbl, GTK_ALIGN_START);
+      add_class(mlbl, "nb-kv-label");
+      gtk_box_pack_start(GTK_BOX(body), mlbl, FALSE, FALSE, 0);
+    }
+    if (!e.desc.empty()) {
+      GtkWidget *dlbl = gtk_label_new(e.desc.c_str());
+      gtk_widget_set_halign(dlbl, GTK_ALIGN_START);
+      gtk_label_set_line_wrap(GTK_LABEL(dlbl), TRUE);
+      add_class(dlbl, "nb-result-meta");
+      gtk_box_pack_start(GTK_BOX(body), dlbl, FALSE, FALSE, 0);
+    }
+    gtk_box_pack_start(GTK_BOX(row), body, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(list), row, FALSE, FALSE, 0);
+  }
+  return list;
+#endif
+}
+
+inline void set_timeline(
+    GtkWidget *slot,
+    const std::vector<nbase_studio_cli::StudioTimelineEntry> &entries) {
+  if (!slot) return;
+  clear_container(slot);
+  GtkWidget *tl = make_timeline(entries);
+  gtk_box_pack_start(GTK_BOX(slot), tl, TRUE, TRUE, 0);
+  gtk_widget_show_all(slot);
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

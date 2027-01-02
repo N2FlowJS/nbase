@@ -176,6 +176,20 @@ inline void paint_main(HWND hwnd) {
   const int cw = cli.right - 44;
   if (g_state.active_tab == 0) {
     tabs::overview::paint_dashboard(g_state, hdc, cli.right);
+    if (cw > 120 && cli.bottom > 616) {
+      const int tl_top = 554;
+      const int tl_bottom = cli.bottom - 36;
+      if (tl_bottom > tl_top + 48) {
+        ui::draw_card(hdc, 22, tl_top, cw, tl_bottom - tl_top, g_state.theme);
+        const auto tl_entries = nbase_studio_cli::build_studio_timeline(
+            g_state.srv != nullptr,
+            g_state.active_collection,
+            static_cast<size_t>(tabs::overview::g_cached_stats_ok ? tabs::overview::g_cached_stats.active_vectors : 0ULL),
+            g_state.upd_stage);
+        RECT tl_rc = {38, tl_top + 6, 22 + cw - 16, tl_bottom - 6};
+        ui::draw_timeline(hdc, tl_rc, tl_entries, g_state.theme);
+      }
+    }
   } else if (g_state.active_tab == 1 || g_state.active_tab == 2 || g_state.active_tab == 3) {
     ui::draw_card(hdc, 22, 178, cw, 294, g_state.theme);
     if (cw > 36) {
