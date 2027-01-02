@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` `Callout` Token Security Note in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `StudioCalloutCopy` and `format_token_callout()` in `apps/studio_cli.hpp` (tested via `test_format_token_callout()` in `nbase_studio_cli_suite`) returning `"ok"` guidance when an API token is configured and `"warn"` guidance when unset.
+  - Added `linux_studio::ui::make_callout()` (`nui::gtk3::make_callout()` with GTK3 fallback) inside the `TOKEN & SECRET` card on the Configuration tab.
+  - Added `win_studio::ui::draw_callout()` (`nui::win32::draw_callout()` with pure-GDI fallback using `utf8_to_wide_kbd()`) rendered in the open space below the Configuration tab `cURL Quickstart` section when viewport height allows without overlapping other controls.
+
 - **Shared `nui` `Timeline` Overview Activity in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `StudioTimelineEntry` and `build_studio_timeline()` in `apps/studio_cli.hpp` (tested via `test_build_studio_timeline()` in `nbase_studio_cli_suite`) returning 3 concise activity milestones (`HTTP Service`, `Active Collection`, `Updater`) with semantic tones.
   - Added `linux_studio::ui::make_timeline()` / `ui::set_timeline()` (`nui::gtk3::make_timeline()` with GTK3 fallback) and a live `ov_timeline_slot` card (`RECENT ACTIVITY`) in Overview refreshed on stats update.

@@ -1096,6 +1096,18 @@ static void test_build_studio_timeline() {
   CHECK(std::strcmp(chk[2].tone, "neutral") == 0);
 }
 
+static void test_format_token_callout() {
+  const auto set_co = nbase_studio_cli::format_token_callout(true);
+  CHECK(std::strcmp(set_co.tone, "ok") == 0);
+  CHECK(set_co.title == "API Token Configured");
+  CHECK(set_co.body.find("Authorization: Bearer") != std::string::npos);
+
+  const auto unset_co = nbase_studio_cli::format_token_callout(false);
+  CHECK(std::strcmp(unset_co.tone, "warn") == 0);
+  CHECK(unset_co.title == "API Token Not Set");
+  CHECK(unset_co.body.find("nbase.env") != std::string::npos);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1131,6 +1143,7 @@ int main() {
   test_format_collection_filter_tag();
   test_format_collection_avatar();
   test_build_studio_timeline();
+  test_format_token_callout();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

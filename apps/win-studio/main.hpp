@@ -267,10 +267,20 @@ inline void paint_main(HWND hwnd) {
       }
       const auto ac = nbase_studio_cli::format_curl_accordion_copy(g_state.cfg_curl_expanded, tok[0] != '\0');
       ui::draw_accordion_header(hdc, acc_rc, ac.title, g_state.cfg_curl_expanded, g_state.theme, ac.summary);
+      const auto co = nbase_studio_cli::format_token_callout(tok[0] != '\0');
       if (g_state.cfg_curl_expanded && cli.bottom > 654) {
-        RECT code_rc = {22, 586, 22 + cw, cli.bottom - 38};
+        const bool show_co = (cli.bottom >= 740);
+        const int code_bot = show_co ? (cli.bottom - 96) : (cli.bottom - 38);
+        RECT code_rc = {22, 586, 22 + cw, code_bot};
         const std::string cmd = nbase_studio_cli::build_curl_quickstart(g_state.url, tok);
         ui::draw_code_block(hdc, code_rc, nullptr, cmd.c_str(), g_state.theme);
+        if (show_co) {
+          RECT co_rc = {22, cli.bottom - 90, 22 + cw, cli.bottom - 36};
+          ui::draw_callout(hdc, co_rc, co.title.c_str(), co.body.c_str(), co.tone, g_state.theme);
+        }
+      } else if (!g_state.cfg_curl_expanded && cli.bottom >= 678) {
+        RECT co_rc = {22, 588, 22 + cw, 640};
+        ui::draw_callout(hdc, co_rc, co.title.c_str(), co.body.c_str(), co.tone, g_state.theme);
       }
     }
   }

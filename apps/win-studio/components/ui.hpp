@@ -1698,6 +1698,74 @@ inline void draw_timeline(
 #endif
 }
 
+inline void draw_callout(
+    HDC hdc,
+    const RECT &rc,
+    const char *title,
+    const char *body,
+    const char *tone,
+    const Theme &t) {
+  if (!hdc || rc.right <= rc.left || rc.bottom <= rc.top) return;
+  const std::wstring wtitle = utf8_to_wide_kbd(title ? title : "");
+  const std::wstring wbody = utf8_to_wide_kbd(body ? body : "");
+#ifdef NBASE_HAS_NUI
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  nui::win32::draw_callout(
+      hdc,
+      rc,
+      wtitle.empty() ? nullptr : wtitle.c_str(),
+      wbody.empty() ? nullptr : wbody.c_str(),
+      nt,
+      to_nui_tone(tone));
+#else
+  const bool is_ok = tone && std::strcmp(tone, "ok") == 0;
+  const bool is_warn = tone && std::strcmp(tone, "warn") == 0;
+  const bool is_err = tone && std::strcmp(tone, "err") == 0;
+  const COLORREF bg = is_ok ? t.green_bg : (is_err ? RGB(254, 242, 242) : (is_warn ? RGB(255, 251, 235) : t.surface_muted));
+  const COLORREF bd = is_ok ? t.green_bd : (is_err ? RGB(252, 165, 165) : (is_warn ? RGB(252, 211, 77) : t.border));
+  const COLORREF ac = is_ok ? t.green_tx : (is_err ? t.accent : (is_warn ? RGB(146, 64, 14) : t.primary));
+
+  HBRUSH br_fill = CreateSolidBrush(bg);
+  HBRUSH br_bd = CreateSolidBrush(bd);
+  HBRUSH br_bar = CreateSolidBrush(ac);
+  FillRect(hdc, &rc, br_fill);
+  FrameRect(hdc, &rc, br_bd);
+  RECT bar = {rc.left, rc.top, (rc.left + 3 < rc.right) ? (rc.left + 3) : rc.right, rc.bottom};
+  FillRect(hdc, &bar, br_bar);
+  DeleteObject(br_bar);
+  DeleteObject(br_bd);
+  DeleteObject(br_fill);
+
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  HFONT f_title = t.font_bold ? t.font_bold : t.font_ui;
+  HGDIOBJ old_font = f_title ? SelectObject(hdc, f_title) : nullptr;
+  const COLORREF otx = SetTextColor(hdc, ac);
+
+  const int text_left = rc.left + 12;
+  const int text_right = rc.right - 10;
+  if (text_left < text_right) {
+    int y = rc.top + 8;
+    if (!wtitle.empty() && y < rc.bottom - 4) {
+      const int title_bot = (y + 18 < rc.bottom - 4) ? (y + 18) : (rc.bottom - 4);
+      RECT trc = {text_left, y, text_right, title_bot};
+      DrawTextW(hdc, wtitle.c_str(), -1, &trc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+      y = title_bot + 3;
+    }
+    if (!wbody.empty() && y < rc.bottom - 4) {
+      if (t.font_ui) SelectObject(hdc, t.font_ui);
+      SetTextColor(hdc, t.text);
+      RECT brc = {text_left, y, text_right, rc.bottom - 6};
+      DrawTextW(hdc, wbody.c_str(), -1, &brc, DT_LEFT | DT_TOP | DT_WORDBREAK | DT_NOPREFIX);
+    }
+  }
+
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+  if (old_font) SelectObject(hdc, old_font);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

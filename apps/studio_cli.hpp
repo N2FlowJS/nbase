@@ -2141,6 +2141,26 @@ inline std::vector<StudioTimelineEntry> build_studio_timeline(
   return items;
 }
 
+struct StudioCalloutCopy {
+  std::string title;
+  std::string body;
+  const char *tone = "neutral";
+};
+
+inline StudioCalloutCopy format_token_callout(bool has_token) {
+  StudioCalloutCopy out;
+  if (has_token) {
+    out.title = "API Token Configured";
+    out.body = "Requests require Authorization: Bearer <token>. Keep nbase.env private and out of git.";
+    out.tone = "ok";
+  } else {
+    out.title = "API Token Not Set";
+    out.body = "Generate a token and save nbase.env before exposing the HTTP server beyond localhost.";
+    out.tone = "warn";
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

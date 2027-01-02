@@ -237,6 +237,11 @@ inline GtkWidget *build(State &s) {
   gtk_box_pack_start(GTK_BOX(tok_row), btn_gen, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(tok_row), btn_cp, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(card1), tok_row, FALSE, FALSE, 0);
+  const auto tok_co = nbase_studio_cli::format_token_callout(!s.api_token.empty());
+  gtk_box_pack_start(
+      GTK_BOX(card1),
+      ui::make_callout(tok_co.title.c_str(), tok_co.body.c_str(), tok_co.tone),
+      FALSE, FALSE, 0);
   GtkWidget *curl_block = ui::make_code_block(
       "cURL Quickstart",
       nbase_studio_cli::build_curl_quickstart(s.url, s.api_token).c_str(),
