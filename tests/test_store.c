@@ -1,5 +1,7 @@
 #include "test_common.h"
+#include "nbase_internal.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -214,8 +216,71 @@ static void test_store_mmap_empty_and_crc_corruption(void) {
   test_rm_rf(dir);
 }
 
+static void test_store_load_rejects_overflow_headers(void) {
+  char dir[256];
+  ASSERT_TRUE(test_make_tmpdir(dir, sizeof(dir)));
+  char path[320];
+  snprintf(path, sizeof(path), "%s/bad.nbv", dir);
+
+  /* 1. Crafted active_count > slot_count with valid header CRC. */
+  nbv_header_t hdr;
+  memset(&hdr, 0, sizeof(hdr));
+  memcpy(hdr.magic, NBASE_NBV_MAGIC, 8);
+  hdr.version = NBASE_NBV_VERSION;
+  hdr.dim = 4U;
+  hdr.metric = (uint32_t)NBASE_METRIC_EUCLIDEAN;
+  hdr.slot_count = 0ULL;
+  hdr.active_count = 1ULL;
+  hdr.vectors_offset = sizeof(nbv_header_t);
+  hdr.ids_offset = sizeof(nbv_header_t);
+  hdr.slot_flags_offset = sizeof(nbv_header_t);
+  hdr.payload_bytes = 0ULL;
+  hdr.header_crc32 = nbase_crc32(&hdr, offsetof(nbv_header_t, header_crc32));
+
+  FILE *fp = fopen(path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_TRUE(fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  fclose(fp);
+
+  nbase_store_t *st = NULL;
+  ASSERT_STATUS(nbase_store_load(path, false, &st), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_store_load(path, true, &st), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(st == NULL);
+
+  /* 2. Crafted payload_bytes wrapping sizeof(nbv_header_t) + payload_bytes. */
+  hdr.active_count = 0ULL;
+  hdr.payload_bytes = UINT64_MAX - (uint64_t)sizeof(nbv_header_t) + 1ULL;
+  hdr.header_crc32 = nbase_crc32(&hdr, offsetof(nbv_header_t, header_crc32));
+
+  fp = fopen(path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_TRUE(fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  fclose(fp);
+
+  ASSERT_STATUS(nbase_store_load(path, false, &st), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_store_load(path, true, &st), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(st == NULL);
+
+  /* 3. Crafted ids_offset misaligned from expected layout. */
+  hdr.payload_bytes = 0ULL;
+  hdr.ids_offset = sizeof(nbv_header_t) + 16ULL;
+  hdr.header_crc32 = nbase_crc32(&hdr, offsetof(nbv_header_t, header_crc32));
+
+  fp = fopen(path, "wb");
+  ASSERT_TRUE(fp != NULL);
+  ASSERT_TRUE(fwrite(&hdr, 1, sizeof(hdr), fp) == sizeof(hdr));
+  fclose(fp);
+
+  ASSERT_STATUS(nbase_store_load(path, false, &st), NBASE_ERR_CORRUPT);
+  ASSERT_STATUS(nbase_store_load(path, true, &st), NBASE_ERR_CORRUPT);
+  ASSERT_TRUE(st == NULL);
+
+  test_rm_rf(dir);
+}
+
 void test_store_run(void) {
   RUN_TEST(test_store_boundary_ids_and_validation);
   RUN_TEST(test_store_exact_oracle_and_filter);
   RUN_TEST(test_store_mmap_empty_and_crc_corruption);
+  RUN_TEST(test_store_load_rejects_overflow_headers);
 }

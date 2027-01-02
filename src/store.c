@@ -1024,15 +1024,44 @@ nbase_status_t nbase_store_load(const char *file_path, bool mmap_mode, nbase_sto
     return NBASE_ERR_CORRUPT;
   }
 
-  uint64_t vec_bytes = hdr.slot_count * (uint64_t)hdr.dim * sizeof(float);
+  uint64_t vec_bytes = 0ULL;
+  if (hdr.slot_count > UINT64_MAX / ((uint64_t)hdr.dim * sizeof(float))) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
+  vec_bytes = hdr.slot_count * (uint64_t)hdr.dim * sizeof(float);
+  if (vec_bytes > UINT64_MAX - 7ULL) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
   uint64_t ids_rel = (vec_bytes + 7ULL) & ~7ULL;
   uint64_t pad_bytes = ids_rel - vec_bytes;
+  if (hdr.slot_count > UINT64_MAX / sizeof(uint64_t)) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
   uint64_t ids_bytes = hdr.slot_count * sizeof(uint64_t);
+  if (ids_rel > UINT64_MAX - ids_bytes) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
   uint64_t flags_rel = ids_rel + ids_bytes;
   uint64_t flags_bytes = hdr.slot_count * sizeof(uint8_t);
+  if (flags_rel > UINT64_MAX - flags_bytes) {
+    close(fd);
+    return NBASE_ERR_CORRUPT;
+  }
   uint64_t expected_payload = flags_rel + flags_bytes;
+  uint64_t file_payload = file_size - (uint64_t)sizeof(nbv_header_t);
 
-  if (hdr.vectors_offset != sizeof(nbv_header_t) || hdr.ids_offset != sizeof(nbv_header_t) + ids_rel || hdr.slot_flags_offset != sizeof(nbv_header_t) + flags_rel || hdr.payload_bytes != expected_payload || file_size != sizeof(nbv_header_t) + expected_payload) {
+  if (expected_payload > (uint64_t)SIZE_MAX ||
+      hdr.vectors_offset != sizeof(nbv_header_t) ||
+      hdr.ids_offset < sizeof(nbv_header_t) ||
+      hdr.ids_offset - (uint64_t)sizeof(nbv_header_t) != ids_rel ||
+      hdr.slot_flags_offset < sizeof(nbv_header_t) ||
+      hdr.slot_flags_offset - (uint64_t)sizeof(nbv_header_t) != flags_rel ||
+      hdr.payload_bytes != expected_payload ||
+      file_payload != expected_payload) {
     close(fd);
     return NBASE_ERR_CORRUPT;
   }
@@ -1140,6 +1169,12 @@ nbase_status_t nbase_store_load(const char *file_path, bool mmap_mode, nbase_sto
     }
   }
 
+#if defined(SIZE_MAX) && defined(UINT32_MAX) && (SIZE_MAX / 2U < UINT32_MAX)
+  if ((size_t)store->slot_count > SIZE_MAX / 2U) {
+    nbase_store_destroy(store);
+    return NBASE_ERR_NOMEM;
+  }
+#endif
   size_t map_cap = (size_t)store->slot_count * 2U;
   if (map_cap < 16U) {
     map_cap = 16U;

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Overflow-Safe `.nbv` Snapshot Layout & Pre-Allocation Bounds in `nbase_store_load()` (`src/store.c`, `tests/test_store.c`)**:
+  - Added overflow-checked multiplication/addition guards for `vec_bytes`, `ids_rel`, `ids_bytes`, `flags_rel`, `expected_payload`, and `map_cap`, and switched header offset / payload checks to subtraction against `file_size - sizeof(nbv_header_t)` (rejecting wrapped offsets and `expected_payload > SIZE_MAX`).
+  - Added `test_store_load_rejects_overflow_headers()` in `tests/test_store.c` (`nbase_suite`) covering both buffered and `mmap` load paths.
+
 - **Table Snapshot/WAL Pre-Allocation Bounds & `Transfer-Encoding: chunked` Token Matching (`src/rel_table.c`, `src/http_server.c`, `tests/test_rel_table.c`, `tests/test_server.c`)**:
   - Updated `rel_load_snapshot()` in `src/rel_table.c` to verify `fstat()` file size against `sizeof(rel_snap_hdr_t) + hdr.payload_bytes` before allocating the payload buffer and to reject trailing bytes after decoding `hdr.active_rows` (`NBASE_ERR_CORRUPT`).
   - Updated `rel_open_and_replay_wal()` in `src/rel_table.c` to verify `fh.payload_len` fits in the remaining file size before allocating the frame buffer, preventing up to 32 MiB pre-allocation on truncated/corrupt tail frames.
