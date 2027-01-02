@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` `Tag` Collection Filter Indicator in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `CollectionFilterTagCopy` and `format_collection_filter_tag()` in `apps/studio_cli.hpp` (tested via `test_format_collection_filter_tag()` in `nbase_studio_cli_suite`) mapping `CollectionFilterMode` and counts to semantic labels and tones (`All: V/T`, `Vector: V/T`, `Table: V/T`).
+  - Added `linux_studio::ui::make_tag()` / `ui::set_tag()` (`nui::gtk3::make_tag()` with GTK fallback) and a live `col_filter_tag_slot` inside the Collections toolbar synced in `sync_filter_chips()`.
+  - Added `win_studio::ui::draw_tag()` (`nui::win32::draw_tag()` with pure-GDI `RoundRect` fallback using `utf8_to_wide_kbd()`) displaying the active filter tag pill on the Collections tab.
+
 - **Shared `nui` `CopyButton` Integration in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `format_copy_button_label()` in `apps/studio_cli.hpp` (tested via `test_format_copy_button_label()` in `nbase_studio_cli_suite`) unifying idle/copied button labels across Linux and Win32 Studios.
   - Added `linux_studio::ui::make_copy_button()` and `ui::set_copy_button_text()` (`nui::gtk3::make_copy_button()` with GTK clipboard/timer fallback and destroy-time timer cleanup), wired into `show_info_dialog()` and Config tab buttons (`Copy cURL`, `Copy`, `Copy URL`) with live token/cURL text sync inside `refresh_curl_preview()`.

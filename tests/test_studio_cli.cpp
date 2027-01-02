@@ -1042,6 +1042,20 @@ static void test_format_copy_button_label() {
   CHECK(std::strcmp(format_copy_button_label(nullptr, true), "Copied!") == 0);
 }
 
+static void test_format_collection_filter_tag() {
+  using nbase_studio_cli::CollectionFilterMode;
+  using nbase_studio_cli::format_collection_filter_tag;
+
+  const auto all_t = format_collection_filter_tag(CollectionFilterMode::ALL, 3U, 3U);
+  CHECK(all_t.label == "All: 3/3" && std::strcmp(all_t.tone, "neutral") == 0);
+
+  const auto vec_t = format_collection_filter_tag(CollectionFilterMode::VECTOR, 2U, 3U);
+  CHECK(vec_t.label == "Vector: 2/3" && std::strcmp(vec_t.tone, "ok") == 0);
+
+  const auto tbl_t = format_collection_filter_tag(CollectionFilterMode::TABLE, 1U, 3U);
+  CHECK(tbl_t.label == "Table: 1/3" && std::strcmp(tbl_t.tone, "warn") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1074,6 +1088,7 @@ int main() {
   test_activity_spinner();
   test_studio_shortcuts();
   test_format_copy_button_label();
+  test_format_collection_filter_tag();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

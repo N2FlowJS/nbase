@@ -75,6 +75,11 @@ inline void sync_filter_chips(State &s, size_t visible) {
     std::string mlbl = std::to_string(visible) + " / " + std::to_string(s.col_counts.all) + " collections";
     gtk_label_set_text(GTK_LABEL(s.col_match_lbl), mlbl.c_str());
   }
+  if (s.col_filter_tag_slot) {
+    const auto ftag = nbase_studio_cli::format_collection_filter_tag(
+        s.col_filter, visible, s.col_counts.all);
+    ui::set_tag(s.col_filter_tag_slot, ftag.label.c_str(), ftag.tone);
+  }
 }
 
 inline void refresh(State &s) {
@@ -382,8 +387,12 @@ inline GtkWidget *build(State &s) {
   }
   s.col_match_lbl = gtk_label_new("0 / 0 collections");
   ui::add_class(s.col_match_lbl, "nb-muted");
+  s.col_filter_tag_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *col_meta_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_pack_start(GTK_BOX(col_meta_box), s.col_filter_tag_slot, FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(col_meta_box), s.col_match_lbl, FALSE, FALSE, 0);
   sync_filter_chips(s, 0U);
-  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(chip_group, s.col_match_lbl), FALSE, FALSE, 0);
+  gtk_box_pack_start(GTK_BOX(card), ui::make_toolbar(chip_group, col_meta_box), FALSE, FALSE, 0);
   size_t col_hdr_cnt = 0U;
   const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);
   gtk_box_pack_start(GTK_BOX(card), ui::make_table_row(col_hdr, col_hdr_cnt, true, false), FALSE, FALSE, 0);

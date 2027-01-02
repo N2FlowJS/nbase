@@ -189,14 +189,11 @@ inline void paint_main(HWND hwnd) {
       }
       const int summary_right = (cli.right > 80) ? (cli.right - 40) : 864;
       if (summary_right > chip_rc[2].right + 12) {
-        const std::string match_txt =
-            std::to_string(static_cast<unsigned long long>(g_state.col_visible_count)) + " / " +
-            std::to_string(static_cast<unsigned long long>(g_state.col_counts.all)) + " collections";
-        SelectObject(hdc, g_state.theme.font_ui);
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, g_state.theme.muted);
-        RECT mrc = {chip_rc[2].right + 12, 220, summary_right, 246};
-        DrawTextA(hdc, match_txt.c_str(), -1, &mrc, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        const auto ftag = nbase_studio_cli::format_collection_filter_tag(
+            g_state.col_filter, g_state.col_visible_count, g_state.col_counts.all);
+        const int tag_w = (summary_right - (chip_rc[2].right + 12) >= 132) ? 124 : (summary_right - (chip_rc[2].right + 12));
+        RECT trc = {summary_right - tag_w, 222, summary_right, 244};
+        ui::draw_tag(hdc, trc, ftag.label.c_str(), g_state.theme, ftag.tone, false);
       }
       size_t col_hdr_cnt = 0U;
       const char *const *col_hdr = nbase_studio_cli::collections_table_columns(&col_hdr_cnt);

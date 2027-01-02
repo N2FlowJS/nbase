@@ -2032,6 +2032,28 @@ inline const char *format_copy_button_label(const char *idle_label, bool copied)
   return (idle_label && idle_label[0] != '\0') ? idle_label : "Copy";
 }
 
+struct CollectionFilterTagCopy {
+  std::string label;
+  const char *tone;
+};
+
+inline CollectionFilterTagCopy format_collection_filter_tag(
+    CollectionFilterMode mode,
+    size_t visible,
+    size_t total) {
+  CollectionFilterTagCopy out;
+  const char *name = collection_filter_chip_label(collection_filter_index(mode));
+  out.label = std::string(name) + ": " + std::to_string(visible) + "/" + std::to_string(total);
+  if (mode == CollectionFilterMode::VECTOR) {
+    out.tone = "ok";
+  } else if (mode == CollectionFilterMode::TABLE) {
+    out.tone = "warn";
+  } else {
+    out.tone = "neutral";
+  }
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP
