@@ -1525,6 +1525,55 @@ inline void draw_tag(
 #endif
 }
 
+inline void draw_avatar(
+    HDC hdc,
+    const RECT &rc,
+    const char *label,
+    const Theme &t,
+    const char *tone = "neutral") {
+  if (!hdc || rc.right <= rc.left || rc.bottom <= rc.top) return;
+#ifdef NBASE_HAS_NUI
+  const std::wstring wlabel = utf8_to_wide_kbd(label ? label : "");
+  const nui::win32::Win32Theme nt = make_nui_theme(t);
+  nui::win32::draw_avatar(hdc, rc, wlabel.c_str(), nt, to_nui_tone(tone));
+#else
+  const bool is_ok = tone && std::strcmp(tone, "ok") == 0;
+  const bool is_err = tone && std::strcmp(tone, "err") == 0;
+  const COLORREF bg = is_ok ? t.green_bg : (is_err ? RGB(254, 226, 226) : t.surface_muted);
+  const COLORREF bd = is_ok ? t.green_bd : (is_err ? t.accent : t.border);
+  const COLORREF tx = is_ok ? t.green_tx : (is_err ? t.accent : t.muted);
+
+  const int w = rc.right - rc.left;
+  const int h = rc.bottom - rc.top;
+  const int d = (w < h) ? w : h;
+  const int x0 = rc.left + (w - d) / 2;
+  const int y0 = rc.top + (h - d) / 2;
+  RECT crc = {x0, y0, x0 + d, y0 + d};
+
+  HBRUSH br = CreateSolidBrush(bg);
+  HPEN pen = CreatePen(PS_SOLID, 1, bd);
+  HGDIOBJ obr = SelectObject(hdc, br);
+  HGDIOBJ open = SelectObject(hdc, pen);
+  Ellipse(hdc, crc.left, crc.top, crc.right, crc.bottom);
+  SelectObject(hdc, obr);
+  SelectObject(hdc, open);
+  DeleteObject(br);
+  DeleteObject(pen);
+
+  const auto av = nbase_studio_cli::format_collection_avatar(label ? label : "", is_ok);
+  const std::wstring winit = utf8_to_wide_kbd(av.initials.c_str());
+  HFONT f = t.font_bold ? t.font_bold : t.font_ui;
+  HGDIOBJ old_font = f ? SelectObject(hdc, f) : nullptr;
+  const int obk = SetBkMode(hdc, TRANSPARENT);
+  const COLORREF otx = SetTextColor(hdc, tx);
+  DrawTextW(hdc, winit.c_str(), -1, &crc,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+  if (old_font) SelectObject(hdc, old_font);
+  SetBkMode(hdc, obk);
+  SetTextColor(hdc, otx);
+#endif
+}
+
 }  // namespace win_studio::ui
 
 #endif  // _WIN32

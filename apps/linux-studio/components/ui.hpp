@@ -1169,6 +1169,41 @@ inline void set_tag(GtkWidget *slot, const char *label, const char *tone = "neut
   gtk_widget_show_all(slot);
 }
 
+inline GtkWidget *make_avatar(
+    const char *label,
+    const char *tone = "neutral",
+    int size_px = 32) {
+#ifdef NBASE_HAS_NUI
+  return nui::gtk3::make_avatar(label, to_nui_tone(tone), size_px);
+#else
+  const int sz = (size_px >= 16) ? size_px : 32;
+  const auto av = nbase_studio_cli::format_collection_avatar(
+      label ? label : "", tone && std::strcmp(tone, "ok") == 0);
+  GtkWidget *lbl = gtk_label_new(av.initials.c_str());
+  gtk_widget_set_size_request(lbl, sz, sz);
+  gtk_widget_set_halign(lbl, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(lbl, GTK_ALIGN_CENTER);
+  add_class(lbl, (tone && std::strcmp(tone, "ok") == 0) ? "nb-badge" : "nb-score-badge");
+  if (label && label[0] != '\0') {
+    gtk_widget_set_tooltip_text(lbl, label);
+  }
+  return lbl;
+#endif
+}
+
+inline void set_avatar(
+    GtkWidget *slot,
+    const char *label,
+    const char *tone = "neutral",
+    int size_px = 28) {
+  if (!slot) return;
+  clear_container(slot);
+  GtkWidget *av = make_avatar(label, tone, size_px);
+  gtk_widget_set_valign(av, GTK_ALIGN_CENTER);
+  gtk_box_pack_start(GTK_BOX(slot), av, FALSE, FALSE, 0);
+  gtk_widget_show_all(slot);
+}
+
 }  // namespace linux_studio::ui
 
 #endif  // !_WIN32

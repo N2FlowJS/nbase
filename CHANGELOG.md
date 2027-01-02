@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Switched top-level JSON-RPC `method` and `id` extraction in `main()` / `extract_id_raw()` from naive `strstr()` to `json_top_str()` / `find_json_top_value()` + `skip_json_value()` so decoy `"method"`/`"id"` keys inside nested `params` or escaped string IDs cannot hijack dispatch; added regression test in `nbase_mcp_smoke`.
 
 ### Added
+- **Shared `nui` `Avatar` Active Collection Indicator in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
+  - Added `CollectionAvatarCopy` and `format_collection_avatar()` in `apps/studio_cli.hpp` (tested via `test_format_collection_avatar()` in `nbase_studio_cli_suite`) producing collection label, uppercase initials, and semantic tone (`"ok"` when active else `"neutral"`).
+  - Added `linux_studio::ui::make_avatar()` / `ui::set_avatar()` (`nui::gtk3::make_avatar()` with GTK3 fallback) and a live `ov_col_avatar_slot` in the Overview card header updated on refresh and collection switch.
+  - Added `win_studio::ui::draw_avatar()` (`nui::win32::draw_avatar()` with pure-GDI `Ellipse` fallback using `utf8_to_wide_kbd()`) rendered cleanly beside the `SERVICE RUNNING` badge in the Win32 Studio header without overlap.
+
 - **Shared `nui` `Tag` Collection Filter Indicator in `nbase-studio` (`apps/studio_cli.hpp`, `apps/linux-studio/`, `apps/win-studio/`, `tests/test_studio_cli.cpp`)**:
   - Added `CollectionFilterTagCopy` and `format_collection_filter_tag()` in `apps/studio_cli.hpp` (tested via `test_format_collection_filter_tag()` in `nbase_studio_cli_suite`) mapping `CollectionFilterMode` and counts to semantic labels and tones (`All: V/T`, `Vector: V/T`, `Table: V/T`).
   - Added `linux_studio::ui::make_tag()` / `ui::set_tag()` (`nui::gtk3::make_tag()` with GTK fallback) and a live `col_filter_tag_slot` inside the Collections toolbar synced in `sync_filter_chips()`.

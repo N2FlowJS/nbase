@@ -185,6 +185,7 @@ inline void on_switch(GtkWidget *, gpointer data) {
   }
   s->db = new_db;
   s->active_collection = cname;
+  s->set_active_collection_avatar();
   nbase_http_config_t hcfg = nbase_http_config_default();
   hcfg.bind_host = "127.0.0.1";
   hcfg.port = s->port;

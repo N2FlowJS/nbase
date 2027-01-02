@@ -84,6 +84,7 @@ inline void refresh(State &s) {
   const uint64_t twal = nbase_studio_cli::inspect_data_dir(s.data_dir).table_wal_bytes;
   const auto hd = nbase_studio_cli::summarize_header_health_status(true, &st, twal);
   s.set_header_health(hd.label.c_str(), hd.tone);
+  s.set_active_collection_avatar();
   s.overview_loaded = true;
   if (s.ov_skeleton_slot) {
     gtk_widget_hide(s.ov_skeleton_slot);
@@ -250,6 +251,8 @@ inline GtkWidget *build(State &s) {
 
   /* Card 2: Persistence, Cache & Latency */
   GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+  s.ov_col_avatar_slot = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  s.set_active_collection_avatar();
   GtkWidget *btn_save = ui::make_button("Save Snapshot", true);
   GtkWidget *btn_ckpt = ui::make_button("Checkpoint");
   GtkWidget *btn_comp = ui::make_button("Compact");
@@ -260,6 +263,7 @@ inline GtkWidget *build(State &s) {
   g_signal_connect(btn_comp, "clicked", G_CALLBACK(on_compact), &s);
   g_signal_connect(btn_reb, "clicked", G_CALLBACK(on_rebuild), &s);
   g_signal_connect(btn_clr, "clicked", G_CALLBACK(on_clear_cache), &s);
+  gtk_box_pack_start(GTK_BOX(actions), s.ov_col_avatar_slot, FALSE, FALSE, 2);
   gtk_box_pack_start(GTK_BOX(actions), btn_save, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_ckpt, FALSE, FALSE, 0);
   gtk_box_pack_start(GTK_BOX(actions), btn_comp, FALSE, FALSE, 0);

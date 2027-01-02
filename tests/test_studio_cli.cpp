@@ -1056,6 +1056,26 @@ static void test_format_collection_filter_tag() {
   CHECK(tbl_t.label == "Table: 1/3" && std::strcmp(tbl_t.tone, "warn") == 0);
 }
 
+static void test_format_collection_avatar() {
+  using nbase_studio_cli::format_collection_avatar;
+
+  const auto def_active = format_collection_avatar("default", true);
+  CHECK(def_active.label == "default" && def_active.initials == "D" &&
+        std::strcmp(def_active.tone, "ok") == 0);
+
+  const auto snake_idle = format_collection_avatar("docs_v2", false);
+  CHECK(snake_idle.label == "docs_v2" && snake_idle.initials == "DV" &&
+        std::strcmp(snake_idle.tone, "neutral") == 0);
+
+  const auto dash_active = format_collection_avatar("my-index-prod", true);
+  CHECK(dash_active.label == "my-index-prod" && dash_active.initials == "MI" &&
+        std::strcmp(dash_active.tone, "ok") == 0);
+
+  const auto empty_idle = format_collection_avatar("", false);
+  CHECK(empty_idle.label == "?" && empty_idle.initials == "?" &&
+        std::strcmp(empty_idle.tone, "neutral") == 0);
+}
+
 int main() {
   test_parse_valid_and_flags();
   test_parse_rejections();
@@ -1089,6 +1109,7 @@ int main() {
   test_studio_shortcuts();
   test_format_copy_button_label();
   test_format_collection_filter_tag();
+  test_format_collection_avatar();
   std::printf("test_studio_cli: ALL PASSED\n");
   return 0;
 }

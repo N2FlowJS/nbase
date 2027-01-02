@@ -2054,6 +2054,35 @@ inline CollectionFilterTagCopy format_collection_filter_tag(
   return out;
 }
 
+struct CollectionAvatarCopy {
+  std::string label;
+  std::string initials;
+  const char *tone = "neutral";
+};
+
+inline CollectionAvatarCopy format_collection_avatar(
+    const std::string &name,
+    bool is_active) {
+  CollectionAvatarCopy out;
+  out.label = name.empty() ? "?" : name;
+  bool take_next = true;
+  for (unsigned char ch : name) {
+    if (ch == ' ' || ch == '\t' || ch == '-' || ch == '_') {
+      take_next = true;
+      continue;
+    }
+    if (take_next && out.initials.size() < 2U) {
+      char c = static_cast<char>(ch);
+      if (c >= 'a' && c <= 'z') c = static_cast<char>(c - ('a' - 'A'));
+      out.initials.push_back(c);
+      take_next = false;
+    }
+  }
+  if (out.initials.empty()) out.initials = "?";
+  out.tone = is_active ? "ok" : "neutral";
+  return out;
+}
+
 }  // namespace nbase_studio_cli
 
 #endif  // NBASE_APPS_STUDIO_CLI_HPP

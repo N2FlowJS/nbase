@@ -111,9 +111,15 @@ inline void paint_main(HWND hwnd) {
   char sub[160];
   std::snprintf(sub, sizeof(sub), "v%s  |  " NBASE_COMPANY_NAME "  |  %s  |  127.0.0.1:%u",
                 nbase_version(), nbase_simd_backend(), static_cast<unsigned int>(g_state.port));
-  RECT rsub = {64, 38, cli.right - 404, 58};
+  RECT rsub = {64, 38, cli.right - 442, 58};
   DrawTextA(hdc, sub, -1, &rsub, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
 
+  {
+    const std::string col = g_state.active_collection.empty() ? "default" : g_state.active_collection;
+    const auto av = nbase_studio_cli::format_collection_avatar(col, g_state.db != nullptr);
+    RECT av_rc = {cli.right - 432, 21, cli.right - 402, 51};
+    ui::draw_avatar(hdc, av_rc, av.label.c_str(), g_state.theme, av.tone);
+  }
   RECT badge = {cli.right - 390, 21, cli.right - 232, 51};
   ui::draw_badge_tone(hdc, badge, "SERVICE RUNNING", "ok", g_state.theme);
 
